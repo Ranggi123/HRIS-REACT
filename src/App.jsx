@@ -77,7 +77,7 @@ function App() {
             <Route path="approval" element={<Approval />} />
             <Route path="directory" element={<EmployeeDirectory />} />
             <Route path="account" element={<Account />} />
-            <Route path="humanresources" element={<humanresources />} />
+            <Route path="humanresources" element={<humanresources.jsx />} />
             <Route path="hr-employee" element={<HREmployee.jsx />} />
             <Route path="payroll" element={<Payroll.jsx />} />
             <Route path="organisation" element={<organisation.jsx />} />
