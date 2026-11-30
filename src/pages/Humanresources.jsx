@@ -1,183 +1,100 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useOutletContext } from 'react-router-dom';
+import {
+  Users,
+  UserCheck,
+  UserX,
+  RefreshCw,
+  Calendar,
+  BarChart3,
+  PieChart,
+  Filter
+} from 'lucide-react';
 import { supabase } from '../lib/supabase';
 
 const TABLE_EMPLOYEES = ['employee_directory', 'employee directory', 'Employee Directory', 'employees'];
-const ITEMS_PER_PAGE = 12; // Jumlah kartu per halaman agar pas 3 baris x 4 kolom
 
-// Helper function untuk memformat URL WhatsApp
-const formatWhatsappUrl = (phone) => {
-  if (!phone || phone === '-') return '#';
-  let clean = phone.replace(/[^0-9]/g, '');
-  if (clean.startsWith('0')) clean = '62' + clean.slice(1);
-  return `https://wa.me/${clean}`;
-};
-
-// Komponen Kartu Karyawan (Bisa di-expand/collapse)
-const EmployeeCard = ({ emp, t }) => {
-  const [isExpanded, setIsExpanded] = useState(false);
-  const s = emp.status.toLowerCase();
-  const isActive = !s.includes('inactive') && !s.includes('resign') && !s.includes('off');
-  const stripColor = isActive ? 'bg-green-500' : 'bg-red-500';
-  const initials = emp.name ? emp.name.split(' ').map(n => n[0]).slice(0, 2).join('').toUpperCase() : '?';
-
-  return (
-    <div 
-      onClick={() => setIsExpanded(!isExpanded)}
-      className="bg-white rounded-2xl p-4 sm:p-5 border border-gray-200 shadow-xs hover:shadow-md transition-all duration-200 flex flex-col relative overflow-hidden group cursor-pointer"
-    >
-      {/* Top Colored Status Strip */}
-      <div className={`absolute top-0 left-0 right-0 h-1.5 ${stripColor}`}></div>
-
-      {/* Avatar + Name + Emp ID */}
-      <div className="flex items-start justify-between mb-3 mt-1">
-        <div className="flex items-center space-x-3 min-w-0 pr-2">
-          <div className="relative shrink-0">
-            <img 
-              src={emp.photo} 
-              alt="Photo" 
-              className="w-12 h-12 rounded-full object-cover border-2 border-gray-100 bg-gray-50"
-              onError={(e) => {
-                e.target.onerror = null;
-                e.target.src = `https://ui-avatars.com/api/?name=${initials}&background=e0e7ff&color=4f46e5&bold=true`;
-              }} 
-            />
-            <span className={`absolute bottom-0 right-0 w-3 h-3 border-2 border-white rounded-full ${stripColor}`}></span>
-          </div>
-          <div className="min-w-0">
-            <h4 className="text-sm font-bold text-gray-800 leading-tight break-words whitespace-normal" title={emp.name}>
-              {emp.name}
-            </h4>
-            <span className="text-[10px] text-gray-500 font-mono bg-gray-50 px-1.5 py-0.5 rounded border border-gray-100 mt-1 inline-block">
-              {emp.empId}
-            </span>
-          </div>
-        </div>
-        {/* Icon Indikator Expand/Collapse */}
-        <div className="shrink-0 pt-1">
-          <svg className={`w-4 h-4 text-gray-400 transition-transform duration-200 ${isExpanded ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7"></path>
-          </svg>
-        </div>
-      </div>
-
-      {/* Job Title & Department */}
-      <div className="space-y-2 mt-auto">
-        <div className="flex items-start space-x-2 text-xs">
-          <svg className="w-4 h-4 text-blue-500 shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M21 13.255A23.931 23.931 0 0112 15c-3.183 0-6.22-.62-9-1.745M16 6V4a2 2 0 00-2-2h-4a2 2 0 00-2 2v2m4 6h.01M5 20h14a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"></path>
-          </svg>
-          <div className="min-w-0">
-            <p className="font-semibold text-gray-700 leading-tight truncate">{emp.jobTitle}</p>
-            <p className="text-[10px] text-gray-500 uppercase tracking-wider truncate">{emp.dept}</p>
-          </div>
-        </div>
-
-        {/* Email & Phone WhatsApp Button - Muncul jika diklik */}
-        {isExpanded && (
-          <div className="pt-3 mt-3 border-t border-gray-100 space-y-1.5">
-            <div className="flex items-center space-x-2 text-xs text-gray-600 truncate" title={emp.workEmail}>
-              <svg className="w-3.5 h-3.5 text-gray-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"></path>
-              </svg>
-              <span className="truncate">{emp.workEmail}</span>
-            </div>
-
-            <a 
-              href={formatWhatsappUrl(emp.phone)} 
-              target="_blank" 
-              rel="noreferrer" 
-              onClick={(e) => e.stopPropagation()} // Mencegah card tertutup saat link diklik
-              className="flex items-center space-x-2 text-xs text-gray-600 hover:text-green-600 truncate transition-colors cursor-pointer group w-fit"
-              title={t.chatWa}
-            >
-              <div className="bg-gray-100 group-hover:bg-green-100 p-1 rounded-full transition-colors flex items-center justify-center shrink-0">
-                <svg className="w-3.5 h-3.5 text-gray-500 group-hover:text-green-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z"></path>
-                </svg>
-              </div>
-              <span className="truncate font-medium">{emp.phone}</span>
-            </a>
-          </div>
-        )}
-      </div>
-    </div>
-  );
-};
-
-
-export default function EmployeeDirectory() {
+export default function HREmployee() {
   const context = useOutletContext() || {};
   const currentUser = context.currentUser;
-  const currentLang = context.currentLang || 'en';
+  const currentLang = context.currentLang || 'id';
 
   const t = currentLang === 'id' ? {
-    loadingRec: 'Memuat data direktori...',
-    title: 'Direktori Karyawan',
-    subtitle: 'Lihat daftar karyawan',
+    title: 'Analitik & Statistik Karyawan',
+    subtitle: 'Ringkasan data SDM aktif, resign, komposisi gender, departemen, dan pengajuan cuti',
     btnRefresh: 'Muat Ulang',
     btnLoading: 'Memuat...',
-    newEmpTitle: 'Karyawan Baru (Bulan Ini)',
-    offEmpTitle: 'Resign / Off-Boarding',
-    allDepts: 'Semua Departemen',
-    searchPh: 'Cari karyawan...',
-    tabTotal: 'Total',
-    tabActive: 'Aktif',
-    tabInactive: 'Tidak Aktif',
-    noMatch: 'Tidak ada data karyawan yang cocok.',
-    showing: 'Menampilkan',
-    of: 'dari',
-    empStr: 'karyawan',
-    prev: 'Sebelumnya',
-    next: 'Selanjutnya',
-    chatWa: 'Chat via WhatsApp'
+    loadingData: 'Memuat data analitik SDM...',
+    activeEmp: 'Karyawan Aktif',
+    resignEmp: 'Karyawan Resign',
+    genderTitle: 'Komposisi Gender (Karyawan Aktif)',
+    maleLabel: 'Laki-laki (Male)',
+    femaleLabel: 'Perempuan (Female)',
+    deptChartTitle: 'Total Karyawan Aktif per Departemen',
+    deptChartSub: 'Distribusi jumlah karyawan berstatus aktif pada setiap departemen',
+    noDeptData: 'Tidak ada data departemen aktif.',
+    leaveListTitle: 'Daftar Pengajuan Cuti (Leave Requests)',
+    leaveListSub: 'Karyawan di perusahaan yang sama yang mengajukan cuti pada bulan terpilih',
+    filterMonthLabel: 'Pilih Bulan & Tahun:',
+    colEmployee: 'Karyawan',
+    colDept: 'Departemen',
+    colLeaveType: 'Jenis Cuti',
+    colDate: 'Tanggal Cuti',
+    colStatus: 'Status',
+    noLeaveData: 'Tidak ada pengajuan cuti pada bulan yang dipilih.',
+    empUnit: 'Karyawan'
   } : {
-    loadingRec: 'Loading directory records...',
-    title: 'Employee Directory',
-    subtitle: 'View list of employees',
+    title: 'HR Employee Analytics',
+    subtitle: 'Overview of active headcount, resignations, gender ratio, department bars, and leave requests',
     btnRefresh: 'Refresh',
     btnLoading: 'Loading...',
-    newEmpTitle: 'New Employees (This Month)',
-    offEmpTitle: 'Resign / Off-Boarding',
-    allDepts: 'All Departments',
-    searchPh: 'Search employee...',
-    tabTotal: 'Total',
-    tabActive: 'Active',
-    tabInactive: 'Inactive',
-    noMatch: 'No employee records matched.',
-    showing: 'Showing',
-    of: 'of',
-    empStr: 'employees',
-    prev: 'Previous',
-    next: 'Next',
-    chatWa: 'Chat via WhatsApp'
+    loadingData: 'Loading HR analytics data...',
+    activeEmp: 'Active Employees',
+    resignEmp: 'Resigned Employees',
+    genderTitle: 'Gender Composition (Active)',
+    maleLabel: 'Male',
+    femaleLabel: 'Female',
+    deptChartTitle: 'Active Employees by Department',
+    deptChartSub: 'Distribution of active headcount across departments',
+    noDeptData: 'No active department data available.',
+    leaveListTitle: 'Leave Requests List',
+    leaveListSub: 'Employees in the same company requesting leave in the selected month',
+    filterMonthLabel: 'Filter Month:',
+    colEmployee: 'Employee',
+    colDept: 'Department',
+    colLeaveType: 'Leave Type',
+    colDate: 'Leave Date',
+    colStatus: 'Status',
+    noLeaveData: 'No leave requests found for the selected month.',
+    empUnit: 'Employees'
   };
 
   const [employees, setEmployees] = useState([]);
+  const [leaveRequests, setLeaveRequests] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
-  const [departments, setDepartments] = useState([]);
 
-  const [deptFilter, setDeptFilter] = useState('');
-  const [statusFilter, setStatusFilter] = useState('All');
-  const [searchQuery, setSearchQuery] = useState('');
+  // Default filter bulan ke bulan ini (format YYYY-MM)
+  const [selectedMonth, setSelectedMonth] = useState(() => {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    return `${y}-${m}`;
+  });
 
-  const [currentPage, setCurrentPage] = useState(1);
-
-  const [showNewEmp, setShowNewEmp] = useState(true);
-  const [showOffEmp, setShowOffEmp] = useState(true);
-
-  const getPropCaseInsensitive = (obj, candidateNames, fallback = '') => {
+  const getCleanProp = (obj, candidateNames, fallback = '') => {
     if (!obj) return fallback;
     const keys = Object.keys(obj);
     for (const cand of candidateNames) {
-      const normalizedCand = cand.toLowerCase().replace(/[\s_-]/g, '');
-      const found = keys.find(k => k.toLowerCase().replace(/[\s_-]/g, '') === normalizedCand);
+      const normalizedCand = cand.toLowerCase().replace(/[^a-z0-9]/g, '');
+      const found = keys.find(k => k.toLowerCase().replace(/[^a-z0-9]/g, '') === normalizedCand);
       if (found && obj[found] !== null && obj[found] !== undefined && String(obj[found]).trim() !== '') {
         return String(obj[found]).trim();
       }
     }
     return fallback;
   };
+
+  const normalizeText = (val) => String(val || '').replace(/\s+/g, ' ').trim().toLowerCase();
 
   const parseFlexibleDate = (dateVal) => {
     if (!dateVal) return null;
@@ -186,7 +103,7 @@ export default function EmployeeDirectory() {
 
     const parsed = new Date(str);
     if (!isNaN(parsed.getTime())) return parsed;
-    
+
     const mIso = str.match(/^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})/);
     if (mIso) {
       return new Date(parseInt(mIso[1], 10), parseInt(mIso[2], 10) - 1, parseInt(mIso[3], 10));
@@ -194,452 +111,470 @@ export default function EmployeeDirectory() {
 
     const mSlash = str.match(/^(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})/);
     if (mSlash) {
-      const n1 = parseInt(mSlash[1], 10);
-      const n2 = parseInt(mSlash[2], 10);
-      const y = parseInt(mSlash[3], 10);
-      return new Date(y, n2 - 1, n1);
+      return new Date(parseInt(mSlash[3], 10), parseInt(mSlash[2], 10) - 1, parseInt(mSlash[1], 10));
     }
     return null;
   };
 
-  const fetchDirectory = useCallback(async () => {
+  const fetchAnalyticsData = useCallback(async () => {
     if (!currentUser) return;
     setIsLoading(true);
 
-    const userCompany = getPropCaseInsensitive(currentUser, ['company', 'Company Name', 'companyuid']).trim().toLowerCase();
+    const userCompany = normalizeText(
+      getCleanProp(currentUser, ['company', 'Company Name', 'companyuid', 'company_uid', 'company_id'])
+    );
 
     try {
-      let rawData = [];
+      // 1. Ambil data karyawan dari employee_directory
+      let rawEmp = [];
       for (const tbl of TABLE_EMPLOYEES) {
-        const { data: resData, error } = await supabase.from(tbl).select('*').limit(3000);
+        const { data: resData, error } = await supabase.from(tbl).select('*').limit(5000);
         if (!error && resData && resData.length > 0) {
-          rawData = resData;
+          rawEmp = resData;
           break;
         }
       }
 
-      if (rawData.length > 0) {
-        const defaultAvatar = 'https://cdn-icons-png.flaticon.com/128/1077/1077063.png';
+      const defaultAvatar = 'https://cdn-icons-png.flaticon.com/128/1077/1077063.png';
 
-        let formattedData = rawData.map(emp => {
-          const name = getPropCaseInsensitive(emp, ['name', 'nama', 'fullname', 'full_name'], 'User');
-          const dept = getPropCaseInsensitive(emp, ['department', 'Department', 'dept'], 'General');
-          const jobTitle = getPropCaseInsensitive(emp, ['job title', 'job_title', 'Job Title', 'position'], '-');
-          const empId = getPropCaseInsensitive(emp, ['employee id', 'employee_id', 'employeeid', 'id'], '-');
-          const email = getPropCaseInsensitive(emp, ['email', 'Email', 'user_uid'], '-');
-          const workEmail = getPropCaseInsensitive(emp, ['Employee work email', 'work_email', 'work email'], email);
-          const phone = getPropCaseInsensitive(emp, ['phone number', 'phone_number', 'phone', 'telepon'], '-');
-          const status = getPropCaseInsensitive(emp, ['status', 'Status', 'STATUS'], 'Active');
-          const photo = getPropCaseInsensitive(emp, ['link', 'Link', 'photo', 'picture', 'avatar'], defaultAvatar);
-          const comp = getPropCaseInsensitive(emp, ['company', 'Company Name', 'companyuid', 'company_uid'], '').trim().toLowerCase();
-          const joinDate = getPropCaseInsensitive(emp, ['join date', 'joindate', 'Join Date', 'date_of_joining'], '');
+      const formattedEmp = rawEmp
+        .map(emp => ({
+          name: getCleanProp(emp, ['name', 'nama', 'fullname', 'full_name'], 'Employee'),
+          dept: getCleanProp(emp, ['department', 'Department', 'dept'], 'General'),
+          jobTitle: getCleanProp(emp, ['job title', 'job_title', 'position'], '-'),
+          empId: getCleanProp(emp, ['employee id', 'employee_id', 'barcode', 'id'], '-'),
+          email: getCleanProp(emp, ['email', 'Email', 'user_uid'], '').toLowerCase(),
+          workEmail: getCleanProp(emp, ['Employee work email', 'work_email', 'work email'], '').toLowerCase(),
+          status: getCleanProp(emp, ['status', 'Status', 'STATUS'], 'Active'),
+          gender: getCleanProp(emp, ['gender', 'Gender', 'jenis kelamin', 'sex'], ''),
+          photo: getCleanProp(emp, ['link', 'Link', 'photo', 'avatar'], defaultAvatar),
+          comp: normalizeText(getCleanProp(emp, ['company', 'Company Name', 'companyuid', 'company_uid', 'company_id']))
+        }))
+        .filter(emp => userCompany !== '' && emp.comp === userCompany);
 
-          return { name, dept, jobTitle, empId, email, workEmail, phone, status, photo, comp, joinDate, raw: emp };
+      setEmployees(formattedEmp);
+
+      // 2. Ambil data pengajuan cuti dari leave_requests
+      const { data: rawLeaves, error: leaveErr } = await supabase
+        .from('leave_requests')
+        .select('*')
+        .limit(5000);
+
+      if (!leaveErr && Array.isArray(rawLeaves)) {
+        // Buat lookup karyawan company yang sama berdasarkan email / workEmail / nama / empId
+        const empLookup = new Map();
+        formattedEmp.forEach(e => {
+          if (e.email) empLookup.set(e.email, e);
+          if (e.workEmail) empLookup.set(e.workEmail, e);
+          if (e.empId && e.empId !== '-') empLookup.set(normalizeText(e.empId), e);
+          if (e.name) empLookup.set(normalizeText(e.name), e);
         });
 
-        if (userCompany) {
-          formattedData = formattedData.filter(emp => 
-            emp.comp === userCompany || 
-            emp.comp.includes(userCompany) || 
-            userCompany.includes(emp.comp)
-          );
-        }
+        const companyLeaves = rawLeaves
+          .map(row => {
+            const rowComp = normalizeText(
+              getCleanProp(row, ['company', 'Company Name', 'companyuid', 'company_uid', 'company_id'])
+            );
+            const rowEmpIdentifier = normalizeText(
+              getCleanProp(row, [
+                'employee', 'Employee', 'employee_email', 'Employee Email',
+                'email', 'Email', 'work_email', 'Employee work email',
+                'user_uid', 'employee_id', 'Barcode', 'Name', 'name'
+              ])
+            );
+            const rowEmpName = normalizeText(
+              getCleanProp(row, ['Name', 'name', 'nama', 'fullname', 'employee_name'])
+            );
 
-        const depts = [...new Set(formattedData.map(e => e.dept))].filter(d => d && d !== '-').sort();
-        setDepartments(depts);
-        setEmployees(formattedData);
+            const matchedEmp = empLookup.get(rowEmpIdentifier) || empLookup.get(rowEmpName) || null;
+
+            // Pastikan milik company yang sama dengan user
+            const isSameCompany = rowComp ? rowComp === userCompany : Boolean(matchedEmp);
+            if (!isSameCompany) return null;
+
+            const startDateRaw = getCleanProp(row, [
+              'start date', 'start_date', 'Start Date', 'from_date', 'From Date',
+              'date', 'Date', 'leave_date', 'tanggal', 'created_at'
+            ]);
+            const endDateRaw = getCleanProp(row, [
+              'end date', 'end_date', 'End Date', 'to_date', 'To Date'
+            ]);
+            const leaveType = getCleanProp(row, [
+              'leave type', 'leave_type', 'Leave Type', 'type', 'Type', 'category', 'jenis_cuti', 'reason'
+            ], 'Leave');
+            const status = getCleanProp(row, [
+              'status', 'Status', 'approval_status', 'Approval Status'
+            ], 'Pending');
+
+            return {
+              id: row.id || `${rowEmpIdentifier}-${startDateRaw}`,
+              name: matchedEmp?.name || getCleanProp(row, ['Name', 'name', 'employee_name', 'Employee'], 'Employee'),
+              dept: matchedEmp?.dept || getCleanProp(row, ['department', 'Department', 'dept'], '-'),
+              jobTitle: matchedEmp?.jobTitle || '-',
+              photo: matchedEmp?.photo || defaultAvatar,
+              leaveType,
+              startDateRaw,
+              endDateRaw,
+              parsedDate: parseFlexibleDate(startDateRaw),
+              status
+            };
+          })
+          .filter(Boolean);
+
+        setLeaveRequests(companyLeaves);
       }
-    } catch (e) {
-      console.warn("Gagal mengambil data direktori:", e);
+    } catch (err) {
+      console.warn('Gagal mengambil data analitik HR:', err);
     } finally {
       setIsLoading(false);
     }
   }, [currentUser]);
 
   useEffect(() => {
-    fetchDirectory();
-  }, [fetchDirectory]);
+    fetchAnalyticsData();
+  }, [fetchAnalyticsData]);
 
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [deptFilter, statusFilter, searchQuery]);
+  // 1. Kalkulasi KPI Utama: Active, Resign, Male, Female (di company yang sama)
+  const summaryStats = useMemo(() => {
+    let activeCount = 0;
+    let resignCount = 0;
+    let maleCount = 0;
+    let femaleCount = 0;
 
-  const newEmployees = useMemo(() => {
-    const today = new Date();
-    const curM = today.getMonth();
-    const curY = today.getFullYear();
+    employees.forEach(emp => {
+      const s = emp.status.toLowerCase().replace(/[\s_-]/g, '');
+      const isResign = s.includes('resign') || s.includes('offboarding') || s.includes('inactive');
+      const isActive = s === 'active' || (!isResign && s !== '');
 
-    return employees.filter(emp => {
-      if (!emp.joinDate || emp.joinDate === '-') return false;
-      const pDate = parseFlexibleDate(emp.joinDate);
-      return pDate && pDate.getMonth() === curM && pDate.getFullYear() === curY;
+      if (isActive) {
+        activeCount++;
+        const g = emp.gender.toLowerCase().trim();
+        if (g === 'male' || g === 'm' || g === 'laki-laki' || g === 'lakilaki' || g === 'pria') {
+          maleCount++;
+        } else if (g === 'female' || g === 'f' || g === 'perempuan' || g === 'wanita') {
+          femaleCount++;
+        }
+      } else if (s.includes('resign')) {
+        resignCount++;
+      }
     });
+
+    const totalGender = maleCount + femaleCount;
+    const malePct = totalGender > 0 ? Math.round((maleCount / totalGender) * 100) : 0;
+    const femalePct = totalGender > 0 ? 100 - malePct : 0;
+
+    return {
+      activeCount,
+      resignCount,
+      maleCount,
+      femaleCount,
+      malePct,
+      femalePct
+    };
   }, [employees]);
 
-  const offBoardingEmployees = useMemo(() => {
-    return employees.filter(emp => {
-      const s = emp.status.toLowerCase();
-      return s.includes('resign') || s.includes('off-boarding') || s.includes('off boarding');
+  // 2. Kalkulasi Bar Chart Department (hanya Employee Active di company yang sama)
+  const departmentBars = useMemo(() => {
+    const deptMap = {};
+    employees.forEach(emp => {
+      const s = emp.status.toLowerCase().replace(/[\s_-]/g, '');
+      if (s === 'active') {
+        const dName = emp.dept && emp.dept !== '-' ? emp.dept : 'General';
+        deptMap[dName] = (deptMap[dName] || 0) + 1;
+      }
     });
+
+    const sorted = Object.entries(deptMap)
+      .map(([dept, count]) => ({ dept, count }))
+      .sort((a, b) => b.count - a.count);
+
+    const maxCount = sorted.length > 0 ? sorted[0].count : 1;
+    return sorted.map(item => ({
+      ...item,
+      percentage: Math.max(6, Math.round((item.count / maxCount) * 100))
+    }));
   }, [employees]);
 
-  const summaryBase = useMemo(() => {
-    return employees.filter(emp => {
-      if (deptFilter && emp.dept !== deptFilter) return false;
-      if (searchQuery) {
-        const q = searchQuery.toLowerCase();
-        if (!emp.name.toLowerCase().includes(q) && 
-            !emp.empId.toLowerCase().includes(q) && 
-            !emp.email.toLowerCase().includes(q)) {
-          return false;
-        }
-      }
-      return true;
-    });
-  }, [employees, deptFilter, searchQuery]);
+  // 3. Filter Leave Requests berdasarkan bulan yang dipilih (selectedMonth = "YYYY-MM")
+  const filteredLeaves = useMemo(() => {
+    if (!selectedMonth) return leaveRequests;
+    const [selYearStr, selMonthStr] = selectedMonth.split('-');
+    const targetYear = parseInt(selYearStr, 10);
+    const targetMonth = parseInt(selMonthStr, 10);
 
-  const totalCount = summaryBase.length;
-  const activeCount = summaryBase.filter(emp => {
-    const s = emp.status.toLowerCase();
-    return !s.includes('inactive') && !s.includes('resign') && !s.includes('off');
-  }).length;
-  const inactiveCount = totalCount - activeCount;
+    return leaveRequests
+      .filter(item => {
+        if (!item.parsedDate) return false;
+        return (
+          item.parsedDate.getFullYear() === targetYear &&
+          item.parsedDate.getMonth() + 1 === targetMonth
+        );
+      })
+      .sort((a, b) => (b.parsedDate?.getTime() || 0) - (a.parsedDate?.getTime() || 0));
+  }, [leaveRequests, selectedMonth]);
 
-  const filteredList = useMemo(() => {
-    const today = new Date();
-    const curM = today.getMonth();
-    const curY = today.getFullYear();
-
-    return employees.filter(emp => {
-      const s = emp.status.toLowerCase();
-      const isOff = s.includes('resign') || s.includes('off-boarding') || s.includes('off boarding');
-      if (isOff) return false;
-
-      if (emp.joinDate && emp.joinDate !== '-') {
-        const pDate = parseFlexibleDate(emp.joinDate);
-        if (pDate && pDate.getMonth() === curM && pDate.getFullYear() === curY) {
-          return false;
-        }
-      }
-
-      if (deptFilter && emp.dept !== deptFilter) return false;
-
-      if (statusFilter === 'Active') {
-        if (s.includes('inactive') || s.includes('resign') || s.includes('off')) return false;
-      } else if (statusFilter === 'Inactive') {
-        if (!s.includes('inactive') && !s.includes('resign') && !s.includes('off')) return false;
-      }
-
-      if (searchQuery) {
-        const q = searchQuery.toLowerCase();
-        if (!emp.name.toLowerCase().includes(q) && 
-            !emp.empId.toLowerCase().includes(q) && 
-            !emp.email.toLowerCase().includes(q)) {
-          return false;
-        }
-      }
-
-      return true;
-    }).sort((a, b) => a.name.localeCompare(b.name));
-  }, [employees, deptFilter, statusFilter, searchQuery]);
-
-  const totalPages = Math.ceil(filteredList.length / ITEMS_PER_PAGE) || 1;
-  const paginatedEmployees = useMemo(() => {
-    const startIndex = (currentPage - 1) * ITEMS_PER_PAGE;
-    return filteredList.slice(startIndex, startIndex + ITEMS_PER_PAGE);
-  }, [filteredList, currentPage]);
-
-  const startIndexDisplay = filteredList.length === 0 ? 0 : (currentPage - 1) * ITEMS_PER_PAGE + 1;
-  const endIndexDisplay = Math.min(currentPage * ITEMS_PER_PAGE, filteredList.length);
+  const getStatusBadgeStyle = (status) => {
+    const s = String(status || '').toLowerCase();
+    if (s.includes('approv') || s.includes('disetujui')) {
+      return 'bg-emerald-50 text-emerald-700 border-emerald-200';
+    }
+    if (s.includes('reject') || s.includes('tolak') || s.includes('cancel')) {
+      return 'bg-red-50 text-red-700 border-red-200';
+    }
+    return 'bg-amber-50 text-amber-700 border-amber-200';
+  };
 
   return (
-    <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-3.5 sm:p-6 relative">
+    <div className="space-y-5 relative">
+      {/* Loading Overlay */}
       {isLoading && (
-        <div className="absolute inset-0 bg-white bg-opacity-70 z-20 flex flex-col items-center justify-center rounded-2xl backdrop-blur-sm">
-          <svg className="animate-spin h-8 w-8 text-blue-600 mb-2" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
-            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-          </svg>
-          <span className="text-xs font-semibold text-blue-600">{t.loadingRec}</span>
+        <div className="fixed inset-0 bg-white/60 z-30 flex items-center justify-center backdrop-blur-xs">
+          <div className="bg-white px-5 py-4 rounded-2xl shadow-lg border border-gray-100 flex items-center gap-3">
+            <RefreshCw className="w-5 h-5 text-[#5558E3] animate-spin" />
+            <span className="text-xs font-bold text-gray-700">{t.loadingData}</span>
+          </div>
         </div>
       )}
 
-      {/* Header */}
-      <div className="flex justify-between items-start pb-4 border-b border-gray-100 mb-4 sm:mb-5">
+      {/* Header Section */}
+      <div className="bg-white rounded-3xl p-5 border border-gray-100 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h3 className="text-base sm:text-lg font-bold text-gray-900 leading-tight">
-            {t.title}
-          </h3>
-          <p className="text-xs text-gray-500 mt-0.5">
-            {t.subtitle}
-          </p>
+          <h2 className="text-base sm:text-lg font-bold text-gray-900">{t.title}</h2>
+          <p className="text-xs text-gray-500 mt-0.5">{t.subtitle}</p>
         </div>
-        <button 
-          onClick={fetchDirectory} 
+
+        <button
+          onClick={fetchAnalyticsData}
           disabled={isLoading}
-          className="px-3.5 py-2 border border-gray-200 hover:bg-gray-50 text-gray-700 rounded-xl text-xs font-semibold transition flex items-center gap-2 shadow-sm cursor-pointer active:scale-95 disabled:opacity-50"
-          title="Refresh Data"
+          className="self-start sm:self-center px-3.5 py-2 bg-[#F5F6FA] hover:bg-indigo-50 text-gray-700 hover:text-[#5558E3] rounded-xl text-xs font-semibold transition flex items-center gap-2 cursor-pointer border border-gray-200/70"
         >
-          <svg className={`w-4 h-4 ${isLoading ? 'animate-spin text-blue-600' : 'text-gray-500'}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path>
-          </svg>
+          <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin text-[#5558E3]' : ''}`} />
           <span>{isLoading ? t.btnLoading : t.btnRefresh}</span>
         </button>
       </div>
 
-      {/* Accordion 1: New Employees (This Month) */}
-      {newEmployees.length > 0 && (
-        <div className="mb-3.5 border-l-4 border-indigo-500 bg-indigo-50/50 rounded-r-xl overflow-hidden shadow-xs">
-          <div 
-            onClick={() => setShowNewEmp(!showNewEmp)}
-            className="w-full flex items-center justify-between p-3 sm:p-4 hover:bg-indigo-100/60 transition cursor-pointer select-none"
-          >
-            <div className="flex items-center gap-2">
-              <svg className="w-5 h-5 text-indigo-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 10V3L4 14h7v7l9-11h-7z"></path>
-              </svg>
-              <h4 className="font-bold text-indigo-900 text-sm">
-                {t.newEmpTitle}
-              </h4>
-              <span className="bg-indigo-200 text-indigo-800 text-[10px] font-black px-2 py-0.5 rounded-full ml-1">
-                {newEmployees.length}
-              </span>
+      {/* ROW 1: Kartu Grafik Metrik Utama (Active, Resign, Male & Female Donut Chart) */}
+      <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
+        {/* Card 1: Total Employee Active */}
+        <div className="md:col-span-3 bg-white rounded-3xl p-5 border border-gray-100 shadow-xs flex flex-col justify-between">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-gray-500">{t.activeEmp}</span>
+            <div className="w-10 h-10 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
+              <UserCheck className="w-5 h-5" />
             </div>
-            <svg className={`w-5 h-5 text-indigo-600 transition-transform duration-200 ${showNewEmp ? 'transform rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7"></path>
-            </svg>
+          </div>
+          <div className="mt-4">
+            <p className="text-3xl font-extrabold text-gray-900">{summaryStats.activeCount}</p>
+            <span className="inline-block mt-1.5 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700">
+              Active Status
+            </span>
+          </div>
+        </div>
+
+        {/* Card 2: Total Employee Resign */}
+        <div className="md:col-span-3 bg-white rounded-3xl p-5 border border-gray-100 shadow-xs flex flex-col justify-between">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-gray-500">{t.resignEmp}</span>
+            <div className="w-10 h-10 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center">
+              <UserX className="w-5 h-5" />
+            </div>
+          </div>
+          <div className="mt-4">
+            <p className="text-3xl font-extrabold text-gray-900">{summaryStats.resignCount}</p>
+            <span className="inline-block mt-1.5 text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-50 text-rose-700">
+              Resign Status
+            </span>
+          </div>
+        </div>
+
+        {/* Card 3: Grafik Donut Male & Female */}
+        <div className="md:col-span-6 bg-white rounded-3xl p-5 border border-gray-100 shadow-xs flex flex-col justify-between">
+          <div className="flex items-center justify-between mb-3">
+            <h3 className="text-xs font-bold text-gray-800 flex items-center gap-1.5">
+              <PieChart className="w-4 h-4 text-[#5558E3]" />
+              <span>{t.genderTitle}</span>
+            </h3>
+            <span className="text-[11px] font-bold text-gray-400">
+              Total: {summaryStats.maleCount + summaryStats.femaleCount}
+            </span>
           </div>
 
-          {showNewEmp && (
-            <div className="p-3 sm:p-4 pt-0 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
-              {newEmployees.map((emp, i) => (
-                <div key={i} className="bg-white border border-gray-100 rounded-lg p-2.5 flex items-center justify-between shadow-xs">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <img 
-                      src={emp.photo} 
-                      alt={emp.name} 
-                      className="w-10 h-10 rounded-full object-cover border border-gray-200 bg-gray-50 shrink-0" 
-                      onError={(e) => { e.target.src = 'https://cdn-icons-png.flaticon.com/128/1077/1077063.png'; }} 
-                    />
-                    <div className="min-w-0">
-                      <p className="text-xs font-bold text-gray-900 break-words whitespace-normal">{emp.name}</p>
-                      <p className="text-[11px] text-gray-500 truncate">{emp.jobTitle}</p>
-                    </div>
-                  </div>
-                  <a 
-                    href={formatWhatsappUrl(emp.phone)} 
-                    target="_blank" 
-                    rel="noreferrer" 
-                    className="w-8 h-8 rounded-full bg-green-50 flex items-center justify-center text-green-600 hover:bg-green-100 transition shrink-0 ml-2"
-                    title={t.chatWa}
-                  >
-                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z"></path>
-                    </svg>
-                  </a>
-                </div>
-              ))}
+          <div className="flex items-center gap-6">
+            {/* CSS Conic-Gradient Donut Chart */}
+            <div
+              className="w-24 h-24 rounded-full shrink-0 flex items-center justify-center relative shadow-inner"
+              style={{
+                background:
+                  summaryStats.maleCount + summaryStats.femaleCount > 0
+                    ? `conic-gradient(#5558E3 0% ${summaryStats.malePct}%, #EC4899 ${summaryStats.malePct}% 100%)`
+                    : '#E5E7EB'
+              }}
+            >
+              <div className="w-14 h-14 bg-white rounded-full flex flex-col items-center justify-center shadow-xs">
+                <span className="text-[11px] font-extrabold text-gray-800">
+                  {summaryStats.malePct}%
+                </span>
+                <span className="text-[8px] text-gray-400 uppercase font-bold">Male</span>
+              </div>
             </div>
-          )}
-        </div>
-      )}
 
-      {/* Accordion 2: Resign / Off-Boarding */}
-      {offBoardingEmployees.length > 0 && (
-        <div className="mb-4 sm:mb-5 border-l-4 border-red-500 bg-red-50/40 rounded-r-xl overflow-hidden shadow-xs">
-          <div 
-            onClick={() => setShowOffEmp(!showOffEmp)}
-            className="w-full flex items-center justify-between p-3 sm:p-4 hover:bg-red-100/60 transition cursor-pointer select-none"
-          >
-            <div className="flex items-center gap-2">
-              <svg className="w-5 h-5 text-red-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path>
-              </svg>
-              <h4 className="font-bold text-red-900 text-sm">{t.offEmpTitle}</h4>
-              <span className="bg-red-200 text-red-800 text-[10px] font-black px-2 py-0.5 rounded-full ml-1">
-                {offBoardingEmployees.length}
-              </span>
+            {/* Legend Male & Female */}
+            <div className="flex-1 space-y-2.5">
+              <div className="flex items-center justify-between p-2 rounded-xl bg-[#F8F9FC]">
+                <div className="flex items-center gap-2">
+                  <span className="w-3 h-3 rounded-full bg-[#5558E3]" />
+                  <span className="text-xs font-semibold text-gray-700">{t.maleLabel}</span>
+                </div>
+                <div className="text-right">
+                  <span className="text-sm font-extrabold text-gray-900">{summaryStats.maleCount}</span>
+                  <span className="text-[10px] text-gray-400 ml-1">({summaryStats.malePct}%)</span>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between p-2 rounded-xl bg-[#F8F9FC]">
+                <div className="flex items-center gap-2">
+                  <span className="w-3 h-3 rounded-full bg-[#EC4899]" />
+                  <span className="text-xs font-semibold text-gray-700">{t.femaleLabel}</span>
+                </div>
+                <div className="text-right">
+                  <span className="text-sm font-extrabold text-gray-900">{summaryStats.femaleCount}</span>
+                  <span className="text-[10px] text-gray-400 ml-1">({summaryStats.femalePct}%)</span>
+                </div>
+              </div>
             </div>
-            <svg className={`w-5 h-5 text-red-600 transition-transform duration-200 ${showOffEmp ? 'transform rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7"></path>
-            </svg>
           </div>
-
-          {showOffEmp && (
-            <div className="p-3 sm:p-4 pt-0 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
-              {offBoardingEmployees.map((emp, i) => (
-                <div key={i} className="bg-white border border-gray-100 rounded-lg p-2.5 flex items-center justify-between shadow-xs">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <img 
-                      src={emp.photo} 
-                      alt={emp.name} 
-                      className="w-10 h-10 rounded-full object-cover border border-gray-200 bg-gray-50 shrink-0" 
-                      onError={(e) => { e.target.src = 'https://cdn-icons-png.flaticon.com/128/1077/1077063.png'; }} 
-                    />
-                    <div className="min-w-0">
-                      <p className="text-xs font-bold text-gray-900 break-words whitespace-normal">{emp.name}</p>
-                      <p className="text-[11px] text-gray-500 truncate">{emp.jobTitle}</p>
-                    </div>
-                  </div>
-                  <a 
-                    href={formatWhatsappUrl(emp.phone)} 
-                    target="_blank" 
-                    rel="noreferrer" 
-                    className="w-8 h-8 rounded-full bg-green-50 flex items-center justify-center text-green-600 hover:bg-green-100 transition shrink-0 ml-2"
-                    title={t.chatWa}
-                  >
-                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z"></path>
-                    </svg>
-                  </a>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Filter Row */}
-      <div className="flex flex-col sm:flex-row gap-2.5 sm:gap-3 mb-4 sm:mb-5">
-        <div className="w-full sm:w-1/2">
-          <select 
-            value={deptFilter} 
-            onChange={(e) => setDeptFilter(e.target.value)}
-            className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none text-gray-700 shadow-xs cursor-pointer"
-          >
-            <option value="">{t.allDepts}</option>
-            {departments.map(d => <option key={d} value={d}>{d}</option>)}
-          </select>
-        </div>
-
-        <div className="w-full sm:w-1/2">
-          <input 
-            type="text" 
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder={t.searchPh}
-            className="w-full px-3.5 py-2 border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none shadow-xs"
-          />
         </div>
       </div>
 
-      {/* Summary Tabs */}
-      <div className="mb-4 sm:mb-6">
-        <div className="flex bg-slate-100 rounded-xl p-1 sm:p-1.5 w-full sm:w-fit gap-1">
-          <button
-            type="button"
-            onClick={() => setStatusFilter('All')}
-            className={`flex-1 sm:flex-none whitespace-nowrap px-3 sm:px-4 py-2 sm:py-1.5 rounded-lg text-xs sm:text-sm text-center transition-all cursor-pointer ${
-              statusFilter === 'All' 
-                ? 'bg-white text-slate-900 font-bold shadow-sm' 
-                : 'text-blue-700 font-semibold hover:bg-slate-200/60'
-            }`}
-          >
-            {t.tabTotal} ({totalCount})
-          </button>
-          <button
-            type="button"
-            onClick={() => setStatusFilter('Active')}
-            className={`flex-1 sm:flex-none whitespace-nowrap px-3 sm:px-4 py-2 sm:py-1.5 rounded-lg text-xs sm:text-sm text-center transition-all cursor-pointer ${
-              statusFilter === 'Active' 
-                ? 'bg-white text-slate-900 font-bold shadow-sm' 
-                : 'text-blue-700 font-semibold hover:bg-slate-200/60'
-            }`}
-          >
-            {t.tabActive} ({activeCount})
-          </button>
-          <button
-            type="button"
-            onClick={() => setStatusFilter('Inactive')}
-            className={`flex-1 sm:flex-none whitespace-nowrap px-3 sm:px-4 py-2 sm:py-1.5 rounded-lg text-xs sm:text-sm text-center transition-all cursor-pointer ${
-              statusFilter === 'Inactive' 
-                ? 'bg-white text-slate-900 font-bold shadow-sm' 
-                : 'text-blue-700 font-semibold hover:bg-slate-200/60'
-            }`}
-          >
-            {t.tabInactive} ({inactiveCount})
-          </button>
+      {/* ROW 2: Bar Chart Total Employee Active per Department */}
+      <div className="bg-white rounded-3xl p-5 sm:p-6 border border-gray-100 shadow-xs">
+        <div className="flex items-center justify-between mb-5">
+          <div>
+            <h3 className="text-sm sm:text-base font-bold text-gray-900 flex items-center gap-2">
+              <BarChart3 className="w-4 h-4 text-[#5558E3]" />
+              <span>{t.deptChartTitle}</span>
+            </h3>
+            <p className="text-xs text-gray-400 mt-0.5">{t.deptChartSub}</p>
+          </div>
+          <span className="text-xs font-bold px-3 py-1 rounded-full bg-indigo-50 text-[#5558E3]">
+            {departmentBars.length} Dept
+          </span>
         </div>
-      </div>
 
-      {/* Grid Kartu Karyawan */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
-        {paginatedEmployees.map((emp, idx) => (
-          <EmployeeCard key={idx} emp={emp} t={t} />
-        ))}
-
-        {filteredList.length === 0 && !isLoading && (
-          <div className="col-span-full p-8 text-center text-gray-400 text-sm border border-dashed border-gray-200 rounded-2xl italic">
-            {t.noMatch}
+        {departmentBars.length > 0 ? (
+          <div className="space-y-3.5">
+            {departmentBars.map((item, idx) => (
+              <div key={idx} className="group">
+                <div className="flex items-center justify-between text-xs mb-1.5">
+                  <span className="font-bold text-gray-700 group-hover:text-[#5558E3] transition">
+                    {item.dept}
+                  </span>
+                  <span className="font-extrabold text-gray-900">
+                    {item.count} <span className="text-[10px] font-medium text-gray-400">{t.empUnit}</span>
+                  </span>
+                </div>
+                <div className="w-full h-3 bg-[#F3F4F8] rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-gradient-to-r from-[#5558E3] to-[#7D7FF6] rounded-full transition-all duration-500"
+                    style={{ width: `${item.percentage}%` }}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="py-8 text-center text-xs text-gray-400 italic border border-dashed border-gray-200 rounded-2xl">
+            {t.noDeptData}
           </div>
         )}
       </div>
 
-      {/* Pagination Controls */}
-      {filteredList.length > 0 && (
-        <div className="flex flex-col sm:flex-row items-center justify-between border-t border-gray-100 pt-5 mt-6 gap-3">
-          <p className="text-xs text-gray-500 font-medium">
-            {t.showing} <span className="font-bold text-gray-800">{startIndexDisplay}</span> - <span className="font-bold text-gray-800">{endIndexDisplay}</span> {t.of} <span className="font-bold text-gray-800">{filteredList.length}</span> {t.empStr}
-          </p>
+      {/* ROW 3: List Karyawan yang Mengajukan Leave di Bulan Terpilih */}
+      <div className="bg-white rounded-3xl p-5 sm:p-6 border border-gray-100 shadow-xs">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-gray-100 mb-4">
+          <div>
+            <h3 className="text-sm sm:text-base font-bold text-gray-900 flex items-center gap-2">
+              <Calendar className="w-4 h-4 text-[#5558E3]" />
+              <span>{t.leaveListTitle}</span>
+              <span className="bg-indigo-100 text-[#5558E3] text-[11px] font-extrabold px-2.5 py-0.5 rounded-full">
+                {filteredLeaves.length}
+              </span>
+            </h3>
+            <p className="text-xs text-gray-400 mt-0.5">{t.leaveListSub}</p>
+          </div>
 
-          <div className="flex items-center space-x-1.5">
-            <button
-              onClick={() => setCurrentPage(prev => Math.max(prev - 1, 1))}
-              disabled={currentPage === 1}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1 transition ${
-                currentPage === 1 
-                  ? 'bg-gray-100 text-gray-300 cursor-not-allowed' 
-                  : 'bg-white border border-gray-300 text-gray-700 hover:bg-gray-50 active:scale-95 shadow-xs cursor-pointer'
-              }`}
-            >
-              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M15 19l-7-7 7-7" />
-              </svg>
-              <span>{t.prev}</span>
-            </button>
-
-            <div className="flex items-center space-x-1">
-              {Array.from({ length: totalPages }, (_, i) => i + 1)
-                .filter(page => page === 1 || page === totalPages || Math.abs(page - currentPage) <= 1)
-                .map((page, idx, arr) => {
-                  const prevPage = arr[idx - 1];
-                  const showEllipsis = prevPage && page - prevPage > 1;
-
-                  return (
-                    <React.Fragment key={page}>
-                      {showEllipsis && <span className="px-1 text-xs text-gray-400">...</span>}
-                      <button
-                        onClick={() => setCurrentPage(page)}
-                        className={`w-7 h-7 sm:w-8 sm:h-8 rounded-lg text-xs font-bold transition flex items-center justify-center cursor-pointer ${
-                          currentPage === page
-                            ? 'bg-blue-600 text-white shadow-xs'
-                            : 'bg-white border border-gray-200 text-gray-700 hover:bg-gray-50'
-                        }`}
-                      >
-                        {page}
-                      </button>
-                    </React.Fragment>
-                  );
-                })}
-            </div>
-
-            <button
-              onClick={() => setCurrentPage(prev => Math.min(prev + 1, totalPages))}
-              disabled={currentPage === totalPages}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1 transition ${
-                currentPage === totalPages 
-                  ? 'bg-gray-100 text-gray-300 cursor-not-allowed' 
-                  : 'bg-white border border-gray-300 text-gray-700 hover:bg-gray-50 active:scale-95 shadow-xs cursor-pointer'
-              }`}
-            >
-              <span>{t.next}</span>
-              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M9 5l7 7-7 7" />
-              </svg>
-            </button>
+          {/* Filter Bulan */}
+          <div className="flex items-center gap-2">
+            <label htmlFor="leave-month-filter" className="text-xs font-semibold text-gray-500 flex items-center gap-1">
+              <Filter className="w-3.5 h-3.5 text-gray-400" />
+              <span>{t.filterMonthLabel}</span>
+            </label>
+            <input
+              id="leave-month-filter"
+              type="month"
+              value={selectedMonth}
+              onChange={(e) => setSelectedMonth(e.target.value)}
+              className="px-3 py-1.5 bg-[#F5F6FA] border border-gray-200 rounded-xl text-xs font-bold text-gray-800 focus:border-[#5558E3] focus:bg-white outline-none cursor-pointer"
+            />
           </div>
         </div>
-      )}
+
+        {/* Tabel Daftar Leave Requests */}
+        {filteredLeaves.length > 0 ? (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-gray-100 text-[11px] font-bold uppercase tracking-wider text-gray-400">
+                  <th className="py-3 px-3">{t.colEmployee}</th>
+                  <th className="py-3 px-3">{t.colDept}</th>
+                  <th className="py-3 px-3">{t.colLeaveType}</th>
+                  <th className="py-3 px-3">{t.colDate}</th>
+                  <th className="py-3 px-3 text-right">{t.colStatus}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100 text-xs">
+                {filteredLeaves.map((item, idx) => (
+                  <tr key={item.id || idx} className="hover:bg-[#F8F9FC] transition">
+                    <td className="py-3 px-3">
+                      <div className="flex items-center gap-2.5">
+                        <img
+                          src={item.photo}
+                          alt={item.name}
+                          className="w-8 h-8 rounded-full object-cover border border-gray-200 shrink-0"
+                          onError={(e) => { e.target.src = 'https://cdn-icons-png.flaticon.com/128/1077/1077063.png'; }}
+                        />
+                        <div className="min-w-0">
+                          <p className="font-bold text-gray-800 truncate">{item.name}</p>
+                          <p className="text-[10px] text-gray-400 truncate">{item.jobTitle}</p>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="py-3 px-3 text-gray-600 font-medium">{item.dept}</td>
+                    <td className="py-3 px-3">
+                      <span className="px-2.5 py-1 rounded-lg bg-indigo-50 text-[#5558E3] font-semibold text-[11px]">
+                        {item.leaveType}
+                      </span>
+                    </td>
+                    <td className="py-3 px-3 text-gray-600 font-mono text-[11px]">
+                      {item.startDateRaw}
+                      {item.endDateRaw && item.endDateRaw !== item.startDateRaw ? ` → ${item.endDateRaw}` : ''}
+                    </td>
+                    <td className="py-3 px-3 text-right">
+                      <span className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${getStatusBadgeStyle(item.status)}`}>
+                        {item.status}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="py-8 text-center text-xs text-gray-400 italic border border-dashed border-gray-200 rounded-2xl">
+            {t.noLeaveData}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
