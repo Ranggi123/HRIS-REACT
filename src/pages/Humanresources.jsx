@@ -1,18 +1,21 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { useOutletContext } from 'react-router-dom';
+import { useOutletContext, Link } from 'react-router-dom';
 import {
   UserCheck,
   UserX,
   UserPlus,
   RefreshCw,
   Calendar,
+  CalendarDays,
   BarChart3,
   PieChart,
-  Filter,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Phone,
   AlertTriangle,
-  Clock
+  Clock,
+  Gift
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 
@@ -32,7 +35,7 @@ export default function HumanResourcesDashboard() {
 
   const t = currentLang === 'id' ? {
     title: 'Analitik & Statistik Karyawan',
-    subtitle: 'Ringkasan data SDM aktif, off-boarding/resign, komposisi gender, departemen, dan pengajuan cuti',
+    subtitle: 'Ringkasan data SDM aktif, off-boarding/resign, komposisi gender, departemen, dan jadwal HR',
     btnRefresh: 'Muat Ulang',
     btnLoading: 'Memuat...',
     loadingData: 'Memuat data analitik SDM...',
@@ -51,19 +54,10 @@ export default function HumanResourcesDashboard() {
     deptChartTitle: 'Total Karyawan Aktif per Departemen',
     deptChartSub: 'Distribusi jumlah karyawan berstatus aktif pada setiap departemen',
     noDeptData: 'Tidak ada data departemen aktif.',
-    leaveListTitle: 'Daftar Pengajuan Cuti (Leave Requests)',
-    leaveListSub: 'Karyawan di perusahaan yang sama yang mengajukan cuti pada bulan terpilih',
-    filterMonthLabel: 'Pilih Bulan & Tahun:',
-    colEmployee: 'Karyawan',
-    colDept: 'Departemen',
-    colLeaveType: 'Jenis Cuti',
-    colDate: 'Tanggal Cuti',
-    colStatus: 'Status',
-    noLeaveData: 'Tidak ada pengajuan cuti pada bulan yang dipilih.',
     empUnit: 'Karyawan'
   } : {
     title: 'HR Employee Analytics',
-    subtitle: 'Overview of active headcount, off-boarding/resignations, gender ratio, department bars, and leave requests',
+    subtitle: 'Overview of active headcount, off-boarding/resignations, gender ratio, department bars, and HR schedules',
     btnRefresh: 'Refresh',
     btnLoading: 'Loading...',
     loadingData: 'Loading HR analytics data...',
@@ -82,30 +76,17 @@ export default function HumanResourcesDashboard() {
     deptChartTitle: 'Active Employees by Department',
     deptChartSub: 'Distribution of active headcount across departments',
     noDeptData: 'No active department data available.',
-    leaveListTitle: 'Leave Requests List',
-    leaveListSub: 'Employees in the same company requesting leave in the selected month',
-    filterMonthLabel: 'Filter Month:',
-    colEmployee: 'Employee',
-    colDept: 'Department',
-    colLeaveType: 'Leave Type',
-    colDate: 'Leave Date',
-    colStatus: 'Status',
-    noLeaveData: 'No leave requests found for the selected month.',
     empUnit: 'Employees'
   };
 
   const [employees, setEmployees] = useState([]);
   const [leaveRequests, setLeaveRequests] = useState([]);
+  const [publicHolidays, setPublicHolidays] = useState([]);
+  const [calDate, setCalDate] = useState(new Date());
+
   const [isLoading, setIsLoading] = useState(false);
   const [showOffBoardingList, setShowOffBoardingList] = useState(false);
   const [showNewEmpList, setShowNewEmpList] = useState(false);
-
-  const [selectedMonth, setSelectedMonth] = useState(() => {
-    const now = new Date();
-    const y = now.getFullYear();
-    const m = String(now.getMonth() + 1).padStart(2, '0');
-    return `${y}-${m}`;
-  });
 
   const getCleanProp = (obj, candidateNames, fallback = '') => {
     if (!obj) return fallback;
@@ -151,6 +132,7 @@ export default function HumanResourcesDashboard() {
     );
 
     try {
+      // 1. Ambil data karyawan dari employee_directory
       let rawEmp = [];
       for (const tbl of TABLE_EMPLOYEES) {
         const { data: resData, error } = await supabase.from(tbl).select('*').limit(5000);
@@ -173,6 +155,7 @@ export default function HumanResourcesDashboard() {
           phone: getCleanProp(emp, ['phone number', 'phone_number', 'phone', 'telepon', 'no hp'], '-'),
           status: getCleanProp(emp, ['status', 'Status', 'STATUS'], 'Active'),
           gender: getCleanProp(emp, ['gender', 'Gender', 'jenis kelamin', 'sex'], ''),
+          dob: getCleanProp(emp, ['date of birth', 'dob', 'birthday', 'tanggal lahir', 'birth_date'], ''),
           joinDate: getCleanProp(emp, [
             'join date', 'join_date', 'Join Date', 'date_of_joining', 'date of joining', 'tanggal masuk'
           ], ''),
@@ -188,6 +171,25 @@ export default function HumanResourcesDashboard() {
 
       setEmployees(formattedEmp);
 
+      // 2. Ambil data public_holidays
+      const { data: holData, error: holErr } = await supabase
+        .from('public_holidays')
+        .select('*')
+        .limit(500);
+
+      if (!holErr && Array.isArray(holData)) {
+        const filteredHol = holData.filter(h => {
+          const holComp = normalizeText(
+            getCleanProp(h, ['company', 'Company Name', 'companyuid', 'company_uid', 'company_id'])
+          );
+          return !holComp || holComp === userCompany;
+        });
+        setPublicHolidays(filteredHol);
+      } else {
+        setPublicHolidays([]);
+      }
+
+      // 3. Ambil data pengajuan cuti dari leave_requests
       const { data: rawLeaves, error: leaveErr } = await supabase
         .from('leave_requests')
         .select('*')
@@ -264,7 +266,7 @@ export default function HumanResourcesDashboard() {
     fetchAnalyticsData();
   }, [fetchAnalyticsData]);
 
-  // Daftar Karyawan Off-Boarding (status === "Off-Boarding" / offboarding) di company yang sama
+  // Daftar Karyawan Off-Boarding (status === "Off-Boarding") di company yang sama
   const offBoardingEmployees = useMemo(() => {
     return employees.filter(emp => {
       const s = emp.status.toLowerCase().replace(/[\s_-]/g, '');
@@ -338,32 +340,86 @@ export default function HumanResourcesDashboard() {
     }));
   }, [employees]);
 
-  // Filter Leave Requests berdasarkan bulan yang dipilih
-  const filteredLeaves = useMemo(() => {
-    if (!selectedMonth) return leaveRequests;
-    const [selYearStr, selMonthStr] = selectedMonth.split('-');
-    const targetYear = parseInt(selYearStr, 10);
-    const targetMonth = parseInt(selMonthStr, 10);
-
-    return leaveRequests
-      .filter(item => {
-        if (!item.parsedDate) return false;
-        return (
-          item.parsedDate.getFullYear() === targetYear &&
-          item.parsedDate.getMonth() + 1 === targetMonth
-        );
+  // Hari libur bulan kalender terpilih (mengambil kolom Remarks untuk judul bold)
+  const monthHolidays = useMemo(() => {
+    const targetYear = calDate.getFullYear();
+    const targetMonth = calDate.getMonth();
+    return publicHolidays
+      .map(hol => {
+        const rawDate = getCleanProp(hol, ['date', 'holiday_date', 'Date', 'Holiday Date', 'tanggal', 'start_date'], '');
+        const title = getCleanProp(hol, ['Remarks', 'remarks', 'remark', 'Remark', 'name', 'holiday_name', 'Name', 'Holiday Name', 'title', 'Title', 'keterangan', 'event', 'description'], 'Public Holiday');
+        const parsed = parseFlexibleDate(rawDate);
+        return { raw: hol, title, rawDate, parsed };
       })
-      .sort((a, b) => (b.parsedDate?.getTime() || 0) - (a.parsedDate?.getTime() || 0));
-  }, [leaveRequests, selectedMonth]);
+      .filter(item => item.parsed && item.parsed.getFullYear() === targetYear && item.parsed.getMonth() === targetMonth)
+      .sort((a, b) => a.parsed.getDate() - b.parsed.getDate());
+  }, [publicHolidays, calDate]);
 
-  const getStatusBadgeStyle = (status) => {
+  const holidayDaySet = useMemo(() => {
+    return new Set(monthHolidays.map(h => h.parsed.getDate()));
+  }, [monthHolidays]);
+
+  // Kalender Mini
+  const calendarDays = useMemo(() => {
+    const year = calDate.getFullYear();
+    const month = calDate.getMonth();
+    const firstDay = new Date(year, month, 1).getDay();
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const cells = [];
+    for (let i = 0; i < firstDay; i++) cells.push(null);
+    for (let d = 1; d <= daysInMonth; d++) cells.push(d);
+    return cells;
+  }, [calDate]);
+
+  // Leave Requests mengikuti bulan pada kalender
+  const filteredCalendarLeaves = useMemo(() => {
+    const targetYear = calDate.getFullYear();
+    const targetMonth = calDate.getMonth() + 1;
+    return leaveRequests
+      .filter(item => item.parsedDate && item.parsedDate.getFullYear() === targetYear && item.parsedDate.getMonth() + 1 === targetMonth)
+      .sort((a, b) => (b.parsedDate?.getTime() || 0) - (a.parsedDate?.getTime() || 0));
+  }, [leaveRequests, calDate]);
+
+  // Birthdays (status Active / Off-Boarding, company sama, mengikuti bulan kalender)
+  const birthdayEmployees = useMemo(() => {
+    const targetMonth = calDate.getMonth() + 1;
+    return employees
+      .map(emp => {
+        const statusRaw = emp.status.toLowerCase().replace(/[\s_-]/g, '');
+        if (statusRaw !== 'active' && statusRaw !== 'offboarding') return null;
+        if (!emp.dob) return null;
+
+        let bMonth = null;
+        let bDay = null;
+        const parsed = new Date(emp.dob);
+        if (!isNaN(parsed.getTime())) {
+          bMonth = parsed.getMonth() + 1;
+          bDay = parsed.getDate();
+        } else {
+          const mSlash = emp.dob.match(/^(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})/);
+          if (mSlash) {
+            bDay = parseInt(mSlash[1], 10);
+            bMonth = parseInt(mSlash[2], 10);
+          }
+        }
+
+        if (bMonth !== targetMonth || !bDay) return null;
+
+        const displayDate = new Date(calDate.getFullYear(), targetMonth - 1, bDay).toLocaleDateString(
+          currentLang === 'id' ? 'id-ID' : 'en-GB',
+          { day: '2-digit', month: 'short' }
+        );
+
+        return { emp, bDay, displayDate };
+      })
+      .filter(Boolean)
+      .sort((a, b) => a.bDay - b.bDay);
+  }, [employees, calDate, currentLang]);
+
+  const getLeaveStatusStyle = (status) => {
     const s = String(status || '').toLowerCase();
-    if (s.includes('approv') || s.includes('disetujui')) {
-      return 'bg-emerald-50 text-emerald-700 border-emerald-200';
-    }
-    if (s.includes('reject') || s.includes('tolak') || s.includes('cancel')) {
-      return 'bg-red-50 text-red-700 border-red-200';
-    }
+    if (s.includes('approv') || s.includes('disetujui')) return 'bg-emerald-50 text-emerald-700 border-emerald-200';
+    if (s.includes('reject') || s.includes('tolak') || s.includes('cancel')) return 'bg-red-50 text-red-700 border-red-200';
     return 'bg-amber-50 text-amber-700 border-amber-200';
   };
 
@@ -379,7 +435,7 @@ export default function HumanResourcesDashboard() {
         </div>
       )}
 
-      {/* Header Section */}
+      {/* Full-Width Header Section */}
       <div className="bg-white rounded-3xl p-5 border border-gray-100 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2 className="text-base sm:text-lg font-bold text-gray-900">{t.title}</h2>
@@ -396,328 +452,553 @@ export default function HumanResourcesDashboard() {
         </button>
       </div>
 
-      {/* ROW 1: Kartu Grafik Metrik Utama (Active, New Employee, Off-Boarding, Gender) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-4">
-        {/* Card 1: Total Employee Active */}
-        <div className="lg:col-span-4 bg-white rounded-3xl p-5 border border-gray-100 shadow-xs flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-gray-500">{t.activeEmp}</span>
-            <div className="w-10 h-10 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
-              <UserCheck className="w-5 h-5" />
-            </div>
-          </div>
-          <div className="mt-4">
-            <p className="text-3xl font-extrabold text-gray-900">{summaryStats.activeCount}</p>
-            <span className="inline-block mt-1.5 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700">
-              Active Status
-            </span>
-          </div>
-        </div>
-
-        {/* Card 2: New Employee (month(Join Date) === month(today)) */}
-        <div
-          onClick={() => setShowNewEmpList(!showNewEmpList)}
-          className={`lg:col-span-4 bg-white rounded-3xl p-5 border transition-all duration-200 flex flex-col justify-between cursor-pointer select-none ${
-            showNewEmpList
-              ? 'border-indigo-300 ring-2 ring-indigo-100 shadow-md'
-              : 'border-gray-100 shadow-xs hover:border-indigo-200 hover:shadow-sm'
-          }`}
-        >
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-gray-500">{t.newEmpCard}</span>
-            <div className="w-10 h-10 rounded-2xl bg-indigo-50 text-[#5558E3] flex items-center justify-center shrink-0">
-              <UserPlus className="w-5 h-5" />
-            </div>
-          </div>
-          <div className="mt-4">
-            <div className="flex items-baseline justify-between">
-              <p className="text-3xl font-extrabold text-gray-900">{newEmployees.length}</p>
-              <ChevronDown
-                className={`w-4 h-4 text-[#5558E3] transition-transform duration-200 ${
-                  showNewEmpList ? 'rotate-180' : ''
-                }`}
-              />
-            </div>
-            <div className="mt-1.5 flex items-center justify-between gap-1">
-              <span className="inline-block text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-[#5558E3]">
-                New Hire
-              </span>
-              <span className="text-[10px] text-gray-400 font-medium">{t.clickToView}</span>
-            </div>
-          </div>
-        </div>
-
-        {/* Card 3: Total Off-Boarding (Klik untuk expand list) */}
-        <div
-          onClick={() => setShowOffBoardingList(!showOffBoardingList)}
-          className={`lg:col-span-4 bg-white rounded-3xl p-5 border transition-all duration-200 flex flex-col justify-between cursor-pointer select-none ${
-            showOffBoardingList
-              ? 'border-rose-300 ring-2 ring-rose-100 shadow-md'
-              : 'border-gray-100 shadow-xs hover:border-rose-200 hover:shadow-sm'
-          }`}
-        >
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-gray-500">{t.resignEmp}</span>
-            <div className="w-10 h-10 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
-              <UserX className="w-5 h-5" />
-            </div>
-          </div>
-          <div className="mt-4">
-            <div className="flex items-baseline justify-between">
-              <p className="text-3xl font-extrabold text-gray-900">{summaryStats.offBoardingCount}</p>
-              <ChevronDown
-                className={`w-4 h-4 text-rose-500 transition-transform duration-200 ${
-                  showOffBoardingList ? 'rotate-180' : ''
-                }`}
-              />
-            </div>
-            <div className="mt-1.5 flex items-center justify-between gap-1">
-              <span className="inline-block text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-50 text-rose-700">
-                Off-Boarding
-              </span>
-              <span className="text-[10px] text-gray-400 font-medium">{t.clickToView}</span>
-            </div>
-          </div>
-        </div>
-
-        {/* Card 4: Grafik Donut Male & Female */}
-        <div className="sm:col-span-2 lg:col-span-12 bg-white rounded-3xl p-5 border border-gray-100 shadow-xs flex flex-col justify-between">
-          <div className="flex items-center justify-between mb-3">
-            <h3 className="text-xs font-bold text-gray-800 flex items-center gap-1.5">
-              <PieChart className="w-4 h-4 text-[#5558E3]" />
-              <span>{t.genderTitle}</span>
-            </h3>
-            <span className="text-[11px] font-bold text-gray-400">
-              Total: {summaryStats.maleCount + summaryStats.femaleCount}
-            </span>
-          </div>
-
-          <div className="flex items-center gap-6">
-            <div
-              className="w-24 h-24 rounded-full shrink-0 flex items-center justify-center relative shadow-inner"
-              style={{
-                background:
-                  summaryStats.maleCount + summaryStats.femaleCount > 0
-                    ? `conic-gradient(#5558E3 0% ${summaryStats.malePct}%, #EC4899 ${summaryStats.malePct}% 100%)`
-                    : '#E5E7EB'
-              }}
-            >
-              <div className="w-14 h-14 bg-white rounded-full flex flex-col items-center justify-center shadow-xs">
-                <span className="text-[11px] font-extrabold text-gray-800">
-                  {summaryStats.malePct}%
+      {/* 2-COLUMN DASHBOARD SPLIT (Khusus di halaman Dashboard Humanresources.jsx) */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+        {/* KOLOM KIRI (8 Kolom): KPI Cards, Expandable Lists, Gender Composition, Department Bars */}
+        <div className="xl:col-span-8 space-y-5 min-w-0">
+          {/* ROW 1: 3 Kartu Metrik Utama */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            {/* Card 1: Total Employee Active */}
+            <div className="bg-white rounded-3xl p-5 border border-gray-100 shadow-xs flex flex-col justify-between">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-gray-500">{t.activeEmp}</span>
+                <div className="w-10 h-10 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+                  <UserCheck className="w-5 h-5" />
+                </div>
+              </div>
+              <div className="mt-4">
+                <p className="text-3xl font-extrabold text-gray-900">{summaryStats.activeCount}</p>
+                <span className="inline-block mt-1.5 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700">
+                  Active Status
                 </span>
-                <span className="text-[8px] text-gray-400 uppercase font-bold">Male</span>
               </div>
             </div>
 
-            <div className="flex-1 space-y-2.5">
-              <div className="flex items-center justify-between p-2 rounded-xl bg-[#F8F9FC]">
-                <div className="flex items-center gap-2">
-                  <span className="w-3 h-3 rounded-full bg-[#5558E3]" />
-                  <span className="text-xs font-semibold text-gray-700">{t.maleLabel}</span>
-                </div>
-                <div className="text-right">
-                  <span className="text-sm font-extrabold text-gray-900">{summaryStats.maleCount}</span>
-                  <span className="text-[10px] text-gray-400 ml-1">({summaryStats.malePct}%)</span>
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between p-2 rounded-xl bg-[#F8F9FC]">
-                <div className="flex items-center gap-2">
-                  <span className="w-3 h-3 rounded-full bg-[#EC4899]" />
-                  <span className="text-xs font-semibold text-gray-700">{t.femaleLabel}</span>
-                </div>
-                <div className="text-right">
-                  <span className="text-sm font-extrabold text-gray-900">{summaryStats.femaleCount}</span>
-                  <span className="text-[10px] text-gray-400 ml-1">({summaryStats.femalePct}%)</span>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* PANEL EXPAND: Daftar Karyawan Baru Bulan Ini (Muncul saat Card New Employee diklik) */}
-      {showNewEmpList && (
-        <div className="border-l-4 border-[#5558E3] bg-indigo-50/50 rounded-r-2xl rounded-l-md p-4 sm:p-5 shadow-xs transition-all">
-          <div className="flex items-center justify-between mb-3.5">
-            <div className="flex items-center gap-2">
-              <UserPlus className="w-4 h-4 text-[#5558E3]" />
-              <h4 className="font-bold text-indigo-950 text-sm">{t.newEmpTitle}</h4>
-              <span className="bg-indigo-200 text-indigo-900 text-[10px] font-black px-2 py-0.5 rounded-full">
-                {newEmployees.length}
-              </span>
-            </div>
-            <button
-              onClick={() => setShowNewEmpList(false)}
-              className="text-xs font-semibold text-[#5558E3] hover:underline cursor-pointer"
+            {/* Card 2: New Employee (month(Join Date) === month(today)) */}
+            <div
+              onClick={() => setShowNewEmpList(!showNewEmpList)}
+              className={`bg-white rounded-3xl p-5 border transition-all duration-200 flex flex-col justify-between cursor-pointer select-none ${
+                showNewEmpList
+                  ? 'border-indigo-300 ring-2 ring-indigo-100 shadow-md'
+                  : 'border-gray-100 shadow-xs hover:border-indigo-200 hover:shadow-sm'
+              }`}
             >
-              {currentLang === 'id' ? 'Tutup' : 'Close'}
-            </button>
-          </div>
-
-          {newEmployees.length > 0 ? (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-              {newEmployees.map((emp, idx) => (
-                <div
-                  key={idx}
-                  className="bg-white border border-indigo-100 rounded-xl p-3 flex items-center justify-between shadow-xs"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <img
-                      src={emp.photo}
-                      alt={emp.name}
-                      className="w-10 h-10 rounded-full object-cover border border-gray-200 bg-gray-50 shrink-0"
-                      onError={(e) => {
-                        e.target.src = 'https://cdn-icons-png.flaticon.com/128/1077/1077063.png';
-                      }}
-                    />
-                    <div className="min-w-0">
-                      <p className="text-xs font-bold text-gray-900 truncate">{emp.name}</p>
-                      <p className="text-[11px] text-gray-500 truncate">{emp.jobTitle}</p>
-                      <div className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-50 text-[#5558E3] text-[10px] font-semibold">
-                        <Calendar className="w-3 h-3 shrink-0" />
-                        <span>
-                          {t.joinDateLabel}: <strong>{emp.joinDate}</strong>
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <a
-                    href={formatWhatsappUrl(emp.phone)}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="w-8 h-8 rounded-full bg-green-50 flex items-center justify-center text-green-600 hover:bg-green-100 transition shrink-0 ml-2"
-                    title={t.chatWa}
-                  >
-                    <Phone className="w-4 h-4" />
-                  </a>
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-gray-500">{t.newEmpCard}</span>
+                <div className="w-10 h-10 rounded-2xl bg-indigo-50 text-[#5558E3] flex items-center justify-center shrink-0">
+                  <UserPlus className="w-5 h-5" />
                 </div>
-              ))}
-            </div>
-          ) : (
-            <p className="text-xs text-indigo-900/70 italic py-2">
-              {currentLang === 'id'
-                ? 'Tidak ada karyawan baru pada bulan ini.'
-                : 'No new employees joined this month.'}
-            </p>
-          )}
-        </div>
-      )}
-
-      {/* PANEL EXPAND: Daftar Karyawan Resign / Off-Boarding (Muncul saat Card Off-Boarding diklik) */}
-      {showOffBoardingList && (
-        <div className="border-l-4 border-red-500 bg-red-50/50 rounded-r-2xl rounded-l-md p-4 sm:p-5 shadow-xs transition-all">
-          <div className="flex items-center justify-between mb-3.5">
-            <div className="flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 text-red-600" />
-              <h4 className="font-bold text-red-900 text-sm">{t.offBoardingTitle}</h4>
-              <span className="bg-red-200 text-red-800 text-[10px] font-black px-2 py-0.5 rounded-full">
-                {offBoardingEmployees.length}
-              </span>
-            </div>
-            <button
-              onClick={() => setShowOffBoardingList(false)}
-              className="text-xs font-semibold text-red-700 hover:underline cursor-pointer"
-            >
-              {currentLang === 'id' ? 'Tutup' : 'Close'}
-            </button>
-          </div>
-
-          {offBoardingEmployees.length > 0 ? (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-              {offBoardingEmployees.map((emp, idx) => (
-                <div
-                  key={idx}
-                  className="bg-white border border-red-100 rounded-xl p-3 flex items-center justify-between shadow-xs"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <img
-                      src={emp.photo}
-                      alt={emp.name}
-                      className="w-10 h-10 rounded-full object-cover border border-gray-200 bg-gray-50 shrink-0"
-                      onError={(e) => {
-                        e.target.src = 'https://cdn-icons-png.flaticon.com/128/1077/1077063.png';
-                      }}
-                    />
-                    <div className="min-w-0">
-                      <p className="text-xs font-bold text-gray-900 truncate">{emp.name}</p>
-                      <p className="text-[11px] text-gray-500 truncate">{emp.jobTitle}</p>
-                      <div className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-50 text-rose-700 text-[10px] font-semibold">
-                        <Clock className="w-3 h-3 shrink-0" />
-                        <span>
-                          {t.lastWorkingDay}: <strong>{emp.lastWorkingDay}</strong>
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <a
-                    href={formatWhatsappUrl(emp.phone)}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="w-8 h-8 rounded-full bg-green-50 flex items-center justify-center text-green-600 hover:bg-green-100 transition shrink-0 ml-2"
-                    title={t.chatWa}
-                  >
-                    <Phone className="w-4 h-4" />
-                  </a>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <p className="text-xs text-red-800/70 italic py-2">
-              {currentLang === 'id'
-                ? 'Tidak ada karyawan berstatus Off-Boarding saat ini.'
-                : 'No employees with Off-Boarding status.'}
-            </p>
-          )}
-        </div>
-      )}
-
-      {/* ROW 2: Bar Chart Total Employee Active per Department */}
-      <div className="bg-white rounded-3xl p-5 sm:p-6 border border-gray-100 shadow-xs">
-        <div className="flex items-center justify-between mb-5">
-          <div>
-            <h3 className="text-sm sm:text-base font-bold text-gray-900 flex items-center gap-2">
-              <BarChart3 className="w-4 h-4 text-[#5558E3]" />
-              <span>{t.deptChartTitle}</span>
-            </h3>
-            <p className="text-xs text-gray-400 mt-0.5">{t.deptChartSub}</p>
-          </div>
-          <span className="text-xs font-bold px-3 py-1 rounded-full bg-indigo-50 text-[#5558E3]">
-            {departmentBars.length} Dept
-          </span>
-        </div>
-
-        {departmentBars.length > 0 ? (
-          <div className="space-y-3.5">
-            {departmentBars.map((item, idx) => (
-              <div key={idx} className="group">
-                <div className="flex items-center justify-between text-xs mb-1.5">
-                  <span className="font-bold text-gray-700 group-hover:text-[#5558E3] transition">
-                    {item.dept}
-                  </span>
-                  <span className="font-extrabold text-gray-900">
-                    {item.count} <span className="text-[10px] font-medium text-gray-400">{t.empUnit}</span>
-                  </span>
-                </div>
-                <div className="w-full h-3 bg-[#F3F4F8] rounded-full overflow-hidden">
-                  <div
-                    className="h-full bg-gradient-to-r from-[#5558E3] to-[#7D7FF6] rounded-full transition-all duration-500"
-                    style={{ width: `${item.percentage}%` }}
+              </div>
+              <div className="mt-4">
+                <div className="flex items-baseline justify-between">
+                  <p className="text-3xl font-extrabold text-gray-900">{newEmployees.length}</p>
+                  <ChevronDown
+                    className={`w-4 h-4 text-[#5558E3] transition-transform duration-200 ${
+                      showNewEmpList ? 'rotate-180' : ''
+                    }`}
                   />
                 </div>
+                <div className="mt-1.5 flex items-center justify-between gap-1">
+                  <span className="inline-block text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-[#5558E3]">
+                    New Hire
+                  </span>
+                  <span className="text-[10px] text-gray-400 font-medium">{t.clickToView}</span>
+                </div>
               </div>
-            ))}
-          </div>
-        ) : (
-          <div className="py-8 text-center text-xs text-gray-400 italic border border-dashed border-gray-200 rounded-2xl">
-            {t.noDeptData}
-          </div>
-        )}
-      </div>
+            </div>
 
+            {/* Card 3: Total Off-Boarding */}
+            <div
+              onClick={() => setShowOffBoardingList(!showOffBoardingList)}
+              className={`bg-white rounded-3xl p-5 border transition-all duration-200 flex flex-col justify-between cursor-pointer select-none ${
+                showOffBoardingList
+                  ? 'border-rose-300 ring-2 ring-rose-100 shadow-md'
+                  : 'border-gray-100 shadow-xs hover:border-rose-200 hover:shadow-sm'
+              }`}
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-gray-500">{t.resignEmp}</span>
+                <div className="w-10 h-10 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
+                  <UserX className="w-5 h-5" />
+                </div>
+              </div>
+              <div className="mt-4">
+                <div className="flex items-baseline justify-between">
+                  <p className="text-3xl font-extrabold text-gray-900">{summaryStats.offBoardingCount}</p>
+                  <ChevronDown
+                    className={`w-4 h-4 text-rose-500 transition-transform duration-200 ${
+                      showOffBoardingList ? 'rotate-180' : ''
+                    }`}
+                  />
+                </div>
+                <div className="mt-1.5 flex items-center justify-between gap-1">
+                  <span className="inline-block text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-50 text-rose-700">
+                    Off-Boarding
+                  </span>
+                  <span className="text-[10px] text-gray-400 font-medium">{t.clickToView}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* PANEL EXPAND: Daftar Karyawan Baru Bulan Ini */}
+          {showNewEmpList && (
+            <div className="border-l-4 border-[#5558E3] bg-indigo-50/50 rounded-r-2xl rounded-l-md p-4 sm:p-5 shadow-xs transition-all">
+              <div className="flex items-center justify-between mb-3.5">
+                <div className="flex items-center gap-2">
+                  <UserPlus className="w-4 h-4 text-[#5558E3]" />
+                  <h4 className="font-bold text-indigo-950 text-sm">{t.newEmpTitle}</h4>
+                  <span className="bg-indigo-200 text-indigo-900 text-[10px] font-black px-2 py-0.5 rounded-full">
+                    {newEmployees.length}
+                  </span>
+                </div>
+                <button
+                  onClick={() => setShowNewEmpList(false)}
+                  className="text-xs font-semibold text-[#5558E3] hover:underline cursor-pointer"
+                >
+                  {currentLang === 'id' ? 'Tutup' : 'Close'}
+                </button>
+              </div>
+
+              {newEmployees.length > 0 ? (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {newEmployees.map((emp, idx) => (
+                    <div
+                      key={idx}
+                      className="bg-white border border-indigo-100 rounded-xl p-3 flex items-center justify-between shadow-xs"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <img
+                          src={emp.photo}
+                          alt={emp.name}
+                          className="w-10 h-10 rounded-full object-cover border border-gray-200 bg-gray-50 shrink-0"
+                          onError={(e) => {
+                            e.target.src = 'https://cdn-icons-png.flaticon.com/128/1077/1077063.png';
+                          }}
+                        />
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-gray-900 truncate">{emp.name}</p>
+                          <p className="text-[11px] text-gray-500 truncate">{emp.jobTitle}</p>
+                          <div className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-50 text-[#5558E3] text-[10px] font-semibold">
+                            <Calendar className="w-3 h-3 shrink-0" />
+                            <span>
+                              {t.joinDateLabel}: <strong>{emp.joinDate}</strong>
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <a
+                        href={formatWhatsappUrl(emp.phone)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="w-8 h-8 rounded-full bg-green-50 flex items-center justify-center text-green-600 hover:bg-green-100 transition shrink-0 ml-2"
+                        title={t.chatWa}
+                      >
+                        <Phone className="w-4 h-4" />
+                      </a>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs text-indigo-900/70 italic py-2">
+                  {currentLang === 'id'
+                    ? 'Tidak ada karyawan baru pada bulan ini.'
+                    : 'No new employees joined this month.'}
+                </p>
+              )}
+            </div>
+          )}
+
+          {/* PANEL EXPAND: Daftar Karyawan Off-Boarding */}
+          {showOffBoardingList && (
+            <div className="border-l-4 border-red-500 bg-red-50/50 rounded-r-2xl rounded-l-md p-4 sm:p-5 shadow-xs transition-all">
+              <div className="flex items-center justify-between mb-3.5">
+                <div className="flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 text-red-600" />
+                  <h4 className="font-bold text-red-900 text-sm">{t.offBoardingTitle}</h4>
+                  <span className="bg-red-200 text-red-800 text-[10px] font-black px-2 py-0.5 rounded-full">
+                    {offBoardingEmployees.length}
+                  </span>
+                </div>
+                <button
+                  onClick={() => setShowOffBoardingList(false)}
+                  className="text-xs font-semibold text-red-700 hover:underline cursor-pointer"
+                >
+                  {currentLang === 'id' ? 'Tutup' : 'Close'}
+                </button>
+              </div>
+
+              {offBoardingEmployees.length > 0 ? (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {offBoardingEmployees.map((emp, idx) => (
+                    <div
+                      key={idx}
+                      className="bg-white border border-red-100 rounded-xl p-3 flex items-center justify-between shadow-xs"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <img
+                          src={emp.photo}
+                          alt={emp.name}
+                          className="w-10 h-10 rounded-full object-cover border border-gray-200 bg-gray-50 shrink-0"
+                          onError={(e) => {
+                            e.target.src = 'https://cdn-icons-png.flaticon.com/128/1077/1077063.png';
+                          }}
+                        />
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-gray-900 truncate">{emp.name}</p>
+                          <p className="text-[11px] text-gray-500 truncate">{emp.jobTitle}</p>
+                          <div className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-50 text-rose-700 text-[10px] font-semibold">
+                            <Clock className="w-3 h-3 shrink-0" />
+                            <span>
+                              {t.lastWorkingDay}: <strong>{emp.lastWorkingDay}</strong>
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <a
+                        href={formatWhatsappUrl(emp.phone)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="w-8 h-8 rounded-full bg-green-50 flex items-center justify-center text-green-600 hover:bg-green-100 transition shrink-0 ml-2"
+                        title={t.chatWa}
+                      >
+                        <Phone className="w-4 h-4" />
+                      </a>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs text-red-800/70 italic py-2">
+                  {currentLang === 'id'
+                    ? 'Tidak ada karyawan berstatus Off-Boarding saat ini.'
+                    : 'No employees with Off-Boarding status.'}
+                </p>
+              )}
+            </div>
+          )}
+
+          {/* ROW 2: Grafik Donut Male & Female */}
+          <div className="bg-white rounded-3xl p-5 border border-gray-100 shadow-xs flex flex-col justify-between">
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="text-xs font-bold text-gray-800 flex items-center gap-1.5">
+                <PieChart className="w-4 h-4 text-[#5558E3]" />
+                <span>{t.genderTitle}</span>
+              </h3>
+              <span className="text-[11px] font-bold text-gray-400">
+                Total: {summaryStats.maleCount + summaryStats.femaleCount}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-6">
+              <div
+                className="w-24 h-24 rounded-full shrink-0 flex items-center justify-center relative shadow-inner"
+                style={{
+                  background:
+                    summaryStats.maleCount + summaryStats.femaleCount > 0
+                      ? `conic-gradient(#5558E3 0% ${summaryStats.malePct}%, #EC4899 ${summaryStats.malePct}% 100%)`
+                      : '#E5E7EB'
+                }}
+              >
+                <div className="w-14 h-14 bg-white rounded-full flex flex-col items-center justify-center shadow-xs">
+                  <span className="text-[11px] font-extrabold text-gray-800">
+                    {summaryStats.malePct}%
+                  </span>
+                  <span className="text-[8px] text-gray-400 uppercase font-bold">Male</span>
+                </div>
+              </div>
+
+              <div className="flex-1 space-y-2.5">
+                <div className="flex items-center justify-between p-2 rounded-xl bg-[#F8F9FC]">
+                  <div className="flex items-center gap-2">
+                    <span className="w-3 h-3 rounded-full bg-[#5558E3]" />
+                    <span className="text-xs font-semibold text-gray-700">{t.maleLabel}</span>
+                  </div>
+                  <div className="text-right">
+                    <span className="text-sm font-extrabold text-gray-900">{summaryStats.maleCount}</span>
+                    <span className="text-[10px] text-gray-400 ml-1">({summaryStats.malePct}%)</span>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between p-2 rounded-xl bg-[#F8F9FC]">
+                  <div className="flex items-center gap-2">
+                    <span className="w-3 h-3 rounded-full bg-[#EC4899]" />
+                    <span className="text-xs font-semibold text-gray-700">{t.femaleLabel}</span>
+                  </div>
+                  <div className="text-right">
+                    <span className="text-sm font-extrabold text-gray-900">{summaryStats.femaleCount}</span>
+                    <span className="text-[10px] text-gray-400 ml-1">({summaryStats.femalePct}%)</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* ROW 3: Bar Chart Total Employee Active per Department */}
+          <div className="bg-white rounded-3xl p-5 sm:p-6 border border-gray-100 shadow-xs">
+            <div className="flex items-center justify-between mb-5">
+              <div>
+                <h3 className="text-sm sm:text-base font-bold text-gray-900 flex items-center gap-2">
+                  <BarChart3 className="w-4 h-4 text-[#5558E3]" />
+                  <span>{t.deptChartTitle}</span>
+                </h3>
+                <p className="text-xs text-gray-400 mt-0.5">{t.deptChartSub}</p>
+              </div>
+              <span className="text-xs font-bold px-3 py-1 rounded-full bg-indigo-50 text-[#5558E3]">
+                {departmentBars.length} Dept
+              </span>
+            </div>
+
+            {departmentBars.length > 0 ? (
+              <div className="space-y-3.5">
+                {departmentBars.map((item, idx) => (
+                  <div key={idx} className="group">
+                    <div className="flex items-center justify-between text-xs mb-1.5">
+                      <span className="font-bold text-gray-700 group-hover:text-[#5558E3] transition">
+                        {item.dept}
+                      </span>
+                      <span className="font-extrabold text-gray-900">
+                        {item.count} <span className="text-[10px] font-medium text-gray-400">{t.empUnit}</span>
+                      </span>
+                    </div>
+                    <div className="w-full h-3 bg-[#F3F4F8] rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-gradient-to-r from-[#5558E3] to-[#7D7FF6] rounded-full transition-all duration-500"
+                        style={{ width: `${item.percentage}%` }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="py-8 text-center text-xs text-gray-400 italic border border-dashed border-gray-200 rounded-2xl">
+                {t.noDeptData}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* KOLOM KANAN (4 Kolom): Calendar + Schedule & Holidays, Leave Requests List, Birthdays (Hanya tampil di halaman Dashboard ini!) */}
+        <aside className="xl:col-span-4 space-y-5">
+          {/* Card 1: Calendar + Schedule & Holidays */}
+          <div className="bg-white rounded-3xl p-5 border border-gray-100 shadow-xs">
+            <div className="flex items-center justify-between mb-4">
+              <button
+                onClick={() => setCalDate(new Date(calDate.getFullYear(), calDate.getMonth() - 1, 1))}
+                className="p-1.5 rounded-lg hover:bg-gray-100 text-gray-500 cursor-pointer"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <h3 className="text-xs font-bold text-gray-800">
+                {calDate.toLocaleDateString(currentLang === 'id' ? 'id-ID' : 'en-US', {
+                  month: 'long',
+                  year: 'numeric'
+                })}
+              </h3>
+              <button
+                onClick={() => setCalDate(new Date(calDate.getFullYear(), calDate.getMonth() + 1, 1))}
+                className="p-1.5 rounded-lg hover:bg-gray-100 text-gray-500 cursor-pointer"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-7 text-center text-[10px] font-bold text-gray-400 mb-2">
+              <span>S</span><span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span>
+            </div>
+            <div className="grid grid-cols-7 gap-y-1.5 text-center text-xs">
+              {calendarDays.map((day, idx) => {
+                const today = new Date();
+                const isToday =
+                  day &&
+                  day === today.getDate() &&
+                  calDate.getMonth() === today.getMonth() &&
+                  calDate.getFullYear() === today.getFullYear();
+                const isHoliday = day && holidayDaySet.has(day);
+
+                return (
+                  <div key={idx} className="flex items-center justify-center">
+                    {day ? (
+                      <span
+                        className={`w-7 h-7 flex items-center justify-center rounded-full text-[11px] font-semibold ${
+                          isToday
+                            ? 'bg-[#5558E3] text-white font-bold shadow-xs'
+                            : isHoliday
+                            ? 'bg-red-100 text-red-600 font-bold'
+                            : idx % 7 === 0
+                            ? 'text-red-500'
+                            : 'text-gray-700 hover:bg-indigo-50'
+                        }`}
+                      >
+                        {day}
+                      </span>
+                    ) : (
+                      <span className="w-7 h-7" />
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="mt-5 pt-4 border-t border-gray-100">
+              <div className="flex items-center justify-between mb-3">
+                <h4 className="text-xs font-bold text-gray-800">
+                  {currentLang === 'id' ? 'Jadwal & Hari Libur' : 'Schedule & Holidays'}
+                </h4>
+                <Link to="/public-holiday" className="text-[11px] font-semibold text-[#5558E3] hover:underline">
+                  {currentLang === 'id' ? 'Lihat Semua' : 'See All'}
+                </Link>
+              </div>
+
+              <div className="space-y-2.5">
+                {monthHolidays.length > 0 ? (
+                  monthHolidays.map((hol, idx) => (
+                    <div key={idx} className="flex items-center justify-between p-2.5 rounded-2xl bg-[#F8F9FC] border border-gray-100">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="w-8 h-8 rounded-xl bg-red-50 text-red-500 flex items-center justify-center shrink-0">
+                          <CalendarDays className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-gray-800 truncate">{hol.title}</p>
+                          <p className="text-[10px] text-gray-400">Public Holiday</p>
+                        </div>
+                      </div>
+                      <span className="text-[10px] font-semibold text-gray-500 shrink-0 ml-2">
+                        {hol.parsed.toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' })}
+                      </span>
+                    </div>
+                  ))
+                ) : (
+                  <div className="p-3 rounded-2xl bg-[#F8F9FC] text-center">
+                    <p className="text-[11px] text-gray-400">
+                      {currentLang === 'id' ? 'Tidak ada hari libur di bulan ini.' : 'No public holidays in this month.'}
+                    </p>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Card 2: Leave Requests List (mengikuti bulan kalender di atas) */}
+          <div className="bg-white rounded-3xl p-5 border border-gray-100 shadow-xs">
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <CalendarDays className="w-4 h-4 text-[#5558E3] shrink-0" />
+                <h4 className="text-xs font-bold text-gray-800 truncate">
+                  {currentLang === 'id' ? 'Pengajuan Cuti' : 'Leave Requests List'}
+                </h4>
+                <span className="bg-indigo-100 text-[#5558E3] text-[10px] font-extrabold px-2 py-0.5 rounded-full shrink-0">
+                  {filteredCalendarLeaves.length}
+                </span>
+              </div>
+
+              <span className="text-[10px] font-semibold px-2.5 py-1 rounded-full bg-indigo-50 text-[#5558E3] shrink-0">
+                {calDate.toLocaleDateString(currentLang === 'id' ? 'id-ID' : 'en-US', {
+                  month: 'short',
+                  year: 'numeric'
+                })}
+              </span>
+            </div>
+
+            <div className="space-y-2.5 max-h-[280px] overflow-y-auto pr-0.5">
+              {filteredCalendarLeaves.length > 0 ? (
+                filteredCalendarLeaves.map((item, idx) => (
+                  <div
+                    key={item.id || idx}
+                    className="p-2.5 rounded-2xl bg-[#F8F9FC] border border-gray-100 flex items-start justify-between gap-2"
+                  >
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <img
+                        src={item.photo}
+                        alt={item.name}
+                        className="w-8 h-8 rounded-full object-cover border border-gray-200 shrink-0 mt-0.5"
+                        onError={(e) => { e.target.src = 'https://cdn-icons-png.flaticon.com/128/1077/1077063.png'; }}
+                      />
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-gray-800 truncate">{item.name}</p>
+                        <p className="text-[10px] text-gray-400 truncate">{item.dept}</p>
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                          <span className="px-2 py-0.5 rounded-md bg-indigo-50 text-[#5558E3] font-semibold text-[10px]">
+                            {item.leaveType}
+                          </span>
+                          <span className="text-[10px] font-mono text-gray-500">
+                            {item.startDateRaw}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <span className={`px-2 py-0.5 rounded-full text-[9px] font-bold border shrink-0 ${getLeaveStatusStyle(item.status)}`}>
+                      {item.status}
+                    </span>
+                  </div>
+                ))
+              ) : (
+                <p className="text-[11px] text-gray-400 italic text-center py-3">
+                  {currentLang === 'id' ? 'Tidak ada pengajuan cuti bulan ini.' : 'No leave requests in this month.'}
+                </p>
+              )}
+            </div>
+          </div>
+
+          {/* Card 3: Birthdays (mengikuti bulan kalender di atas + tanggal lahir) */}
+          <div className="bg-white rounded-3xl p-5 border border-gray-100 shadow-xs">
+            <div className="flex items-center justify-between mb-3.5">
+              <h4 className="text-xs font-bold text-gray-800 flex items-center gap-1.5">
+                <Gift className="w-4 h-4 text-[#5558E3]" />
+                <span>{currentLang === 'id' ? 'Ulang Tahun' : 'Birthdays'}</span>
+              </h4>
+              <span className="text-[10px] font-semibold px-2.5 py-1 rounded-full bg-indigo-50 text-[#5558E3]">
+                {calDate.toLocaleDateString(currentLang === 'id' ? 'id-ID' : 'en-US', {
+                  month: 'short',
+                  year: 'numeric'
+                })}
+              </span>
+            </div>
+
+            <div className="space-y-3 max-h-[260px] overflow-y-auto pr-0.5">
+              {birthdayEmployees.length > 0 ? (
+                birthdayEmployees.map((item, idx) => {
+                  const emp = item.emp;
+                  return (
+                    <div key={idx} className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <img
+                          src={emp.photo}
+                          alt={emp.name}
+                          className="w-9 h-9 rounded-full object-cover border border-gray-200 shrink-0"
+                          onError={(e) => { e.target.src = 'https://cdn-icons-png.flaticon.com/128/1077/1077063.png'; }}
+                        />
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-gray-800 truncate">{emp.name}</p>
+                          <p className="text-[10px] text-gray-400 truncate">{emp.jobTitle}</p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200/80 text-[10px] font-bold">
+                          {item.displayDate}
+                        </span>
+                        <Link
+                          to="/hr-employee"
+                          className="px-2.5 py-1 rounded-full bg-[#5558E3] hover:bg-[#4346C8] text-white text-[10px] font-semibold transition"
+                        >
+                          {currentLang === 'id' ? 'Profil' : 'View'}
+                        </Link>
+                      </div>
+                    </div>
+                  );
+                })
+              ) : (
+                <p className="text-[11px] text-gray-400 italic text-center py-3">
+                  {currentLang === 'id' ? 'Tidak ada data ulang tahun bulan ini.' : 'No birthdays recorded this month.'}
+                </p>
+              )}
+            </div>
+          </div>
+        </aside>
+      </div>
     </div>
   );
 }
