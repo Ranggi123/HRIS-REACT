@@ -15,7 +15,8 @@ import {
   Phone,
   AlertTriangle,
   Clock,
-  Gift
+  Gift,
+  X
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 
@@ -87,6 +88,8 @@ export default function HumanResourcesDashboard() {
   const [isLoading, setIsLoading] = useState(false);
   const [showOffBoardingList, setShowOffBoardingList] = useState(false);
   const [showNewEmpList, setShowNewEmpList] = useState(false);
+  const [showLeaveModal, setShowLeaveModal] = useState(false);
+  const [showBirthdayModal, setShowBirthdayModal] = useState(false);
 
   const getCleanProp = (obj, candidateNames, fallback = '') => {
     if (!obj) return fallback;
@@ -895,12 +898,13 @@ export default function HumanResourcesDashboard() {
                 </span>
               </div>
 
-              <span className="text-[10px] font-semibold px-2.5 py-1 rounded-full bg-indigo-50 text-[#5558E3] shrink-0">
-                {calDate.toLocaleDateString(currentLang === 'id' ? 'id-ID' : 'en-US', {
-                  month: 'short',
-                  year: 'numeric'
-                })}
-              </span>
+              <button
+                type="button"
+                onClick={() => setShowLeaveModal(true)}
+                className="text-[11px] font-semibold text-[#5558E3] hover:underline cursor-pointer shrink-0"
+              >
+                {currentLang === 'id' ? 'Lihat Semua' : 'See All'}
+              </button>
             </div>
 
             <div className="space-y-2.5 max-h-[280px] overflow-y-auto pr-0.5">
@@ -944,19 +948,26 @@ export default function HumanResourcesDashboard() {
             </div>
           </div>
 
-          {/* Card 3: Birthdays (mengikuti bulan kalender di atas + tanggal lahir) */}
+          {/* Card 3: Birthdays (mengikuti bulan kalender di atas + tanggal lahir, tanpa tombol View) */}
           <div className="bg-white rounded-3xl p-5 border border-gray-100 shadow-xs">
             <div className="flex items-center justify-between mb-3.5">
-              <h4 className="text-xs font-bold text-gray-800 flex items-center gap-1.5">
-                <Gift className="w-4 h-4 text-[#5558E3]" />
-                <span>{currentLang === 'id' ? 'Ulang Tahun' : 'Birthdays'}</span>
-              </h4>
-              <span className="text-[10px] font-semibold px-2.5 py-1 rounded-full bg-indigo-50 text-[#5558E3]">
-                {calDate.toLocaleDateString(currentLang === 'id' ? 'id-ID' : 'en-US', {
-                  month: 'short',
-                  year: 'numeric'
-                })}
-              </span>
+              <div className="flex items-center gap-1.5 min-w-0">
+                <Gift className="w-4 h-4 text-[#5558E3] shrink-0" />
+                <h4 className="text-xs font-bold text-gray-800 truncate">
+                  {currentLang === 'id' ? 'Ulang Tahun' : 'Birthdays'}
+                </h4>
+                <span className="bg-indigo-100 text-[#5558E3] text-[10px] font-extrabold px-2 py-0.5 rounded-full shrink-0">
+                  {birthdayEmployees.length}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowBirthdayModal(true)}
+                className="text-[11px] font-semibold text-[#5558E3] hover:underline cursor-pointer shrink-0"
+              >
+                {currentLang === 'id' ? 'Lihat Semua' : 'See All'}
+              </button>
             </div>
 
             <div className="space-y-3 max-h-[260px] overflow-y-auto pr-0.5">
@@ -978,17 +989,9 @@ export default function HumanResourcesDashboard() {
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200/80 text-[10px] font-bold">
-                          {item.displayDate}
-                        </span>
-                        <Link
-                          to="/hr-employee"
-                          className="px-2.5 py-1 rounded-full bg-[#5558E3] hover:bg-[#4346C8] text-white text-[10px] font-semibold transition"
-                        >
-                          {currentLang === 'id' ? 'Profil' : 'View'}
-                        </Link>
-                      </div>
+                      <span className="px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200/80 text-[10px] font-bold shrink-0">
+                        {item.displayDate}
+                      </span>
                     </div>
                   );
                 })
@@ -1001,6 +1004,168 @@ export default function HumanResourcesDashboard() {
           </div>
         </aside>
       </div>
+
+      {/* MODAL TENGAH: See All Leave Requests List */}
+      {showLeaveModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setShowLeaveModal(false)}
+        >
+          <div
+            className="bg-white w-full max-w-2xl rounded-3xl shadow-2xl border border-gray-100 p-5 sm:p-6 max-h-[85vh] flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between pb-3.5 border-b border-gray-100">
+              <div className="flex items-center gap-2">
+                <div className="w-9 h-9 rounded-xl bg-indigo-50 text-[#5558E3] flex items-center justify-center">
+                  <CalendarDays className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm sm:text-base font-bold text-gray-900 flex items-center gap-2">
+                    <span>{currentLang === 'id' ? 'Daftar Pengajuan Cuti' : 'Leave Requests List'}</span>
+                    <span className="bg-indigo-100 text-[#5558E3] text-[11px] font-extrabold px-2.5 py-0.5 rounded-full">
+                      {filteredCalendarLeaves.length}
+                    </span>
+                  </h3>
+                  <p className="text-[11px] text-gray-400">
+                    {calDate.toLocaleDateString(currentLang === 'id' ? 'id-ID' : 'en-US', {
+                      month: 'long',
+                      year: 'numeric'
+                    })}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowLeaveModal(false)}
+                className="p-2 rounded-xl text-gray-400 hover:text-gray-700 hover:bg-gray-100 transition cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="mt-4 overflow-y-auto space-y-2.5 pr-1 flex-1">
+              {filteredCalendarLeaves.length > 0 ? (
+                filteredCalendarLeaves.map((item, idx) => (
+                  <div
+                    key={item.id || idx}
+                    className="p-3 rounded-2xl bg-[#F8F9FC] border border-gray-100 flex items-center justify-between gap-3"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <img
+                        src={item.photo}
+                        alt={item.name}
+                        className="w-10 h-10 rounded-full object-cover border border-gray-200 shrink-0"
+                        onError={(e) => { e.target.src = 'https://cdn-icons-png.flaticon.com/128/1077/1077063.png'; }}
+                      />
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-gray-900 truncate">{item.name}</p>
+                        <p className="text-[11px] text-gray-500 truncate">{item.dept} • {item.jobTitle}</p>
+                        <div className="mt-1 flex flex-wrap items-center gap-2">
+                          <span className="px-2.5 py-0.5 rounded-md bg-indigo-50 text-[#5558E3] font-semibold text-[10px]">
+                            {item.leaveType}
+                          </span>
+                          <span className="text-[11px] font-mono text-gray-600">
+                            {item.startDateRaw}
+                            {item.endDateRaw && item.endDateRaw !== item.startDateRaw ? ` → ${item.endDateRaw}` : ''}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold border shrink-0 ${getLeaveStatusStyle(item.status)}`}>
+                      {item.status}
+                    </span>
+                  </div>
+                ))
+              ) : (
+                <p className="text-xs text-gray-400 italic text-center py-8">
+                  {currentLang === 'id' ? 'Tidak ada pengajuan cuti pada bulan ini.' : 'No leave requests found for this month.'}
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL TENGAH: See All Birthdays */}
+      {showBirthdayModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setShowBirthdayModal(false)}
+        >
+          <div
+            className="bg-white w-full max-w-xl rounded-3xl shadow-2xl border border-gray-100 p-5 sm:p-6 max-h-[85vh] flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between pb-3.5 border-b border-gray-100">
+              <div className="flex items-center gap-2">
+                <div className="w-9 h-9 rounded-xl bg-indigo-50 text-[#5558E3] flex items-center justify-center">
+                  <Gift className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm sm:text-base font-bold text-gray-900 flex items-center gap-2">
+                    <span>{currentLang === 'id' ? 'Daftar Ulang Tahun Karyawan' : 'Employee Birthdays'}</span>
+                    <span className="bg-indigo-100 text-[#5558E3] text-[11px] font-extrabold px-2.5 py-0.5 rounded-full">
+                      {birthdayEmployees.length}
+                    </span>
+                  </h3>
+                  <p className="text-[11px] text-gray-400">
+                    {calDate.toLocaleDateString(currentLang === 'id' ? 'id-ID' : 'en-US', {
+                      month: 'long',
+                      year: 'numeric'
+                    })}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowBirthdayModal(false)}
+                className="p-2 rounded-xl text-gray-400 hover:text-gray-700 hover:bg-gray-100 transition cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="mt-4 overflow-y-auto space-y-2.5 pr-1 flex-1">
+              {birthdayEmployees.length > 0 ? (
+                birthdayEmployees.map((item, idx) => {
+                  const emp = item.emp;
+                  return (
+                    <div
+                      key={idx}
+                      className="p-3 rounded-2xl bg-[#F8F9FC] border border-gray-100 flex items-center justify-between gap-3"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <img
+                          src={emp.photo}
+                          alt={emp.name}
+                          className="w-10 h-10 rounded-full object-cover border border-gray-200 shrink-0"
+                          onError={(e) => { e.target.src = 'https://cdn-icons-png.flaticon.com/128/1077/1077063.png'; }}
+                        />
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-gray-900 truncate">{emp.name}</p>
+                          <p className="text-[11px] text-gray-500 truncate">{emp.jobTitle} • {emp.dept}</p>
+                        </div>
+                      </div>
+
+                      <span className="px-3 py-1 rounded-full bg-amber-50 text-amber-700 border border-amber-200/80 text-xs font-bold shrink-0">
+                        {item.displayDate}
+                      </span>
+                    </div>
+                  );
+                })
+              ) : (
+                <p className="text-xs text-gray-400 italic text-center py-8">
+                  {currentLang === 'id' ? 'Tidak ada data ulang tahun pada bulan ini.' : 'No birthdays recorded for this month.'}
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
