@@ -18,6 +18,9 @@ const ENUM_DESCRIPTION_CODE = ['TK/0', 'TK/1', 'TK/2', 'TK/3', 'K/0', 'K/1', 'K/
 const ENUM_STATUS = ['Active', 'Off-Boarding', 'Inactive'];
 const ENUM_BPJS_STATUS = ['Active', 'Inactive'];
 const ENUM_YES_NO = ['Yes', 'No'];
+const ENUM_TRUE_FALSE = ['True', 'False'];
+const ENUM_EDUCATION_LEVEL = ['SD', 'SMP', 'SMA', 'D1', 'D2', 'D3', 'D4', 'S1', 'S2', 'S3'];
+const ENUM_NATIONALITY = ['Indonesian', 'Foreigner'];
 
 // Helper function untuk memformat URL WhatsApp
 const formatWhatsappUrl = (phone) => {
@@ -110,6 +113,11 @@ export default function EmployeeDirectory() {
   const context = useOutletContext() || {};
   const currentUser = context.currentUser;
   const currentLang = context.currentLang || 'en';
+  const isSuperAdminActive = Boolean(
+    context.superAdminMode ||
+    context.isSuperAdmin ||
+    (currentUser && ['true', '1', 'yes', 'active'].includes(String(currentUser['Super Admin?'] ?? currentUser.super_admin ?? currentUser.is_super_admin ?? '').trim().toLowerCase()))
+  );
 
   const t = currentLang === 'id' ? {
     loadingRec: 'Memuat data direktori...',
@@ -365,7 +373,7 @@ export default function EmployeeDirectory() {
     const rawObj = selectedEmployee.raw || {};
     const existingPersonalEmail = getPropCaseInsensitive(
       rawObj,
-      ['Personal Email', 'personal_email', 'personalemail', 'email', 'Email'],
+      ['Personal Email', 'personal_email', 'personalemail', 'email', 'nationality', 'kewarganegaraan', 'Email'],
       selectedEmployee.email !== '-' ? selectedEmployee.email : ''
     );
     const existingBpjsTk = getPropCaseInsensitive(
@@ -529,6 +537,19 @@ export default function EmployeeDirectory() {
       }
     });
 
+    const loggedInUserName = getCurrentUserName();
+    const nowStr = getNowTimestamp();
+    const rawUserCompany = getPropCaseInsensitive(currentUser, ['company', 'Company Name', 'companyuid'], '');
+
+    colsToUse.forEach((col) => {
+      const norm = col.toLowerCase().replace(/[^a-z0-9]/g, '');
+      if (norm === 'lasteditby') initialEdit[col] = loggedInUserName;
+      if (norm === 'lasteditdate' || norm === 'refresh') initialEdit[col] = nowStr;
+      if ((norm === 'company' || norm === 'companyname' || norm === 'companyuid') && rawUserCompany) {
+        initialEdit[col] = rawUserCompany;
+      }
+    });
+
     setEditForm(initialEdit);
     setIsEditingDetail(true);
   };
@@ -543,7 +564,28 @@ export default function EmployeeDirectory() {
       const rawObj = selectedEmployee.raw || {};
       const payload = {};
 
+      const loggedInUserName = getCurrentUserName();
+      const nowStr = getNowTimestamp();
+      const rawUserCompany = getPropCaseInsensitive(currentUser, ['company', 'Company Name', 'companyuid'], '');
+
       editableColumns.forEach((col) => {
+        const norm = col.toLowerCase().replace(/[^a-z0-9]/g, '');
+        // CreatedBy & CreatedDate hanya diisi saat pertama created (tidak ditimpa saat edit)
+        if (norm === 'createdby' || norm === 'createddate') return;
+
+        if (norm === 'lasteditby') {
+          payload[col] = loggedInUserName;
+          return;
+        }
+        if (norm === 'lasteditdate' || norm === 'refresh') {
+          payload[col] = nowStr;
+          return;
+        }
+        if ((norm === 'company' || norm === 'companyname' || norm === 'companyuid') && rawUserCompany) {
+          payload[col] = rawUserCompany;
+          return;
+        }
+
         if (Object.prototype.hasOwnProperty.call(editForm, col)) {
           const val = editForm[col];
           payload[col] = typeof val === 'string' ? (val.trim() === '' ? null : val.trim()) : val;
@@ -754,16 +796,22 @@ export default function EmployeeDirectory() {
     setFormError('');
     setActiveAddTab('personal');
     const rawUserCompany = getPropCaseInsensitive(currentUser, ['company', 'Company Name', 'companyuid'], '');
+    const loggedInUserName = getCurrentUserName();
+    const nowStr = getNowTimestamp();
     const initialValues = {};
 
     editableColumns.forEach(col => {
-      const norm = col.toLowerCase().replace(/[\s_-]/g, '');
+      const norm = col.toLowerCase().replace(/[^a-z0-9]/g, '');
       if (norm === 'status') {
         initialValues[col] = 'Active';
       } else if (norm.includes('employeetype') || norm === 'type' || norm.includes('employmenttype')) {
         initialValues[col] = 'Permanent';
       } else if (norm === 'company' || norm === 'companyname' || norm === 'companyuid') {
         initialValues[col] = rawUserCompany;
+      } else if (norm === 'lasteditby' || norm === 'createdby') {
+        initialValues[col] = loggedInUserName;
+      } else if (norm === 'lasteditdate' || norm === 'createddate' || norm === 'refresh') {
+        initialValues[col] = nowStr;
       } else if (norm.includes('joindate') || norm.includes('dateofjoining')) {
         initialValues[col] = new Date().toISOString().split('T')[0];
       } else {
@@ -784,10 +832,23 @@ export default function EmployeeDirectory() {
       const payload = {};
       let hasAnyValue = false;
 
+      const loggedInUserName = getCurrentUserName();
+      const nowStr = getNowTimestamp();
+      const rawUserCompany = getPropCaseInsensitive(currentUser, ['company', 'Company Name', 'companyuid'], '');
+
       Object.entries(dynamicForm).forEach(([key, val]) => {
-        if (val !== '' && val !== null && val !== undefined) {
+        const norm = key.toLowerCase().replace(/[^a-z0-9]/g, '');
+        if (norm === 'lasteditby' || norm === 'createdby') {
+          payload[key] = loggedInUserName;
+        } else if (norm === 'lasteditdate' || norm === 'createddate' || norm === 'refresh') {
+          payload[key] = nowStr;
+        } else if ((norm === 'company' || norm === 'companyname' || norm === 'companyuid') && rawUserCompany) {
+          payload[key] = rawUserCompany;
+        } else if (val !== '' && val !== null && val !== undefined) {
           payload[key] = typeof val === 'string' ? val.trim() : val;
-          hasAnyValue = true;
+          if (!['status', 'employeetype', 'joindate'].includes(norm)) {
+            hasAnyValue = true;
+          }
         }
       });
 
@@ -807,6 +868,25 @@ export default function EmployeeDirectory() {
     } finally {
       setIsSaving(false);
     }
+  };
+
+  const getCurrentUserName = useCallback(() => {
+    return getPropCaseInsensitive(
+      currentUser,
+      ['name', 'nama', 'fullname', 'full_name', 'username', 'user_name', 'email', 'Email'],
+      'System'
+    );
+  }, [currentUser]);
+
+  const getNowTimestamp = () => {
+    const now = new Date();
+    const dd = String(now.getDate()).padStart(2, '0');
+    const mm = String(now.getMonth() + 1).padStart(2, '0');
+    const yyyy = now.getFullYear();
+    const hh = String(now.getHours()).padStart(2, '0');
+    const min = String(now.getMinutes()).padStart(2, '0');
+    const ss = String(now.getSeconds()).padStart(2, '0');
+    return `${dd}/${mm}/${yyyy} ${hh}:${min}:${ss}`;
   };
 
   const getFieldInputType = (colName) => {
@@ -839,15 +919,20 @@ export default function EmployeeDirectory() {
       return null;
     };
 
-    const renderSelect = (options, includeEmpty = true, emptyLabel = '-- Pilih --') => (
+    const renderSelect = (options, includeEmpty = true, emptyLabel = '-- Pilih --', isDisabled = false) => (
       <div key={colKey}>
         <label className="block text-[11px] font-semibold text-gray-600 mb-1 truncate" title={colKey}>
           {labelText}
         </label>
         <select
           value={currentVal}
+          disabled={isDisabled}
           onChange={(e) => setFormState({ ...formState, [colKey]: e.target.value })}
-          className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none cursor-pointer"
+          className={`w-full px-3 py-2 border border-gray-300 rounded-xl text-xs sm:text-sm outline-none ${
+            isDisabled
+              ? 'bg-gray-100 text-gray-500 cursor-not-allowed'
+              : 'bg-white focus:ring-2 focus:ring-blue-500 cursor-pointer'
+          }`}
         >
           {includeEmpty && <option value="">{emptyLabel}</option>}
           {options.map(opt => (
@@ -857,32 +942,69 @@ export default function EmployeeDirectory() {
       </div>
     );
 
-    // 1. Job Structure ID -> Reference ke table organisation_structure (company = user company) & auto-fill Job Title, Job Level, Job Grade, Job Description, Department
-    if (norm === 'jobstructureid' || norm === 'structureid') {
-      const handleOrgStructureChange = (selectedStructId) => {
-        const updates = { [colKey]: selectedStructId };
+    const renderLockedInput = (displayValue = currentVal) => (
+      <div key={colKey}>
+        <label className="block text-[11px] font-semibold text-gray-600 mb-1 truncate" title={colKey}>
+          {labelText}
+        </label>
+        <input
+          type="text"
+          value={displayValue}
+          readOnly
+          disabled
+          className="w-full px-3 py-2 bg-gray-100 border border-gray-200 rounded-xl text-xs sm:text-sm text-gray-600 cursor-not-allowed outline-none"
+        />
+      </div>
+    );
+
+    // 1. Job Title -> Ambil dari database organisation_structure dimana company = user login company
+    // Saat Job Title dipilih, otomatis mengisi & mengunci field terkait dari organisation_structure
+    if (norm === 'jobtitle' || norm === 'position') {
+      const jobTitleOptions = [...new Set(
+        orgStructures
+          .map(o => getPropCaseInsensitive(o, ['Job Title', 'job_title', 'position'], ''))
+          .filter(Boolean)
+      )];
+      if (currentVal && !jobTitleOptions.includes(currentVal)) {
+        jobTitleOptions.unshift(currentVal);
+      }
+
+      const handleJobTitleChange = (selectedTitle) => {
+        const updates = { [colKey]: selectedTitle };
         const matchedOrg = orgStructures.find(item => {
-          const sId = getPropCaseInsensitive(item, ['Job Structure ID', 'job_structure_id', 'jobstructureid', 'structure_id', 'id'], '');
-          return sId === selectedStructId;
+          const tVal = getPropCaseInsensitive(item, ['Job Title', 'job_title', 'position'], '');
+          return tVal === selectedTitle;
         });
 
         if (matchedOrg) {
-          const titleKey = findSiblingKey(['Job Title', 'job_title', 'position']);
+          const structIdKey = findSiblingKey(['Job Structure ID', 'job_structure_id', 'jobstructureid', 'structure_id', 'structureID']);
           const levelKey = findSiblingKey(['Job Level', 'job_level', 'level']);
           const gradeKey = findSiblingKey(['Job Grade', 'job_grade', 'grade']);
+          const empTypeKey = findSiblingKey(['Employee Type', 'employee_type', 'employeetype', 'type', 'employment_type']);
           const descKey = findSiblingKey(['Job Description', 'job_description', 'job_desc']);
+          const qualKey = findSiblingKey(['Qualification', 'qualification']);
+          const reportLineKey = findSiblingKey(['Direct Reporting Line', 'direct_reporting_line', 'reporting_line']);
+          const lineMgrKey = findSiblingKey(['Line Manager', 'line_manager', 'manager']);
           const deptKey = findSiblingKey(['Department', 'department', 'dept']);
 
-          const orgTitle = getPropCaseInsensitive(matchedOrg, ['Job Title', 'job_title', 'position'], '');
-          const orgLevel = getPropCaseInsensitive(matchedOrg, ['Job Level', 'job_level', 'level'], '');
-          const orgGrade = getPropCaseInsensitive(matchedOrg, ['Job Grade', 'job_grade', 'grade'], '');
-          const orgDesc = getPropCaseInsensitive(matchedOrg, ['Job Description', 'job_description', 'job_desc'], '');
+          const orgStructId = getPropCaseInsensitive(matchedOrg, ['structureID', 'structure_id', 'Job Structure ID', 'job_structure_id', 'jobstructureid', 'id'], '');
+          const orgLevel = getPropCaseInsensitive(matchedOrg, ['job_level', 'Job Level', 'level'], '');
+          const orgGrade = getPropCaseInsensitive(matchedOrg, ['job_grade', 'Job Grade', 'grade'], '');
+          const orgContractType = getPropCaseInsensitive(matchedOrg, ['contract_type', 'Contract Type', 'employee_type', 'Employee Type'], '');
+          const orgKeyResp = getPropCaseInsensitive(matchedOrg, ['Key Responsibilities', 'key_responsibilities', 'Job Description', 'job_description'], '');
+          const orgQualExp = getPropCaseInsensitive(matchedOrg, ['Qualifications & Experience', 'qualifications_and_experience', 'qualifications_experience', 'Qualification', 'qualification'], '');
+          const orgReportLine = getPropCaseInsensitive(matchedOrg, ['Direct Reporting Line', 'direct_reporting_line', 'reporting_line'], '');
+          const orgLineMgr = getPropCaseInsensitive(matchedOrg, ['Line Manager', 'line_manager', 'manager'], '');
           const orgDept = getPropCaseInsensitive(matchedOrg, ['Department', 'department', 'dept'], '');
 
-          if (titleKey && orgTitle) updates[titleKey] = orgTitle;
-          if (levelKey && orgLevel) updates[levelKey] = orgLevel;
-          if (gradeKey && orgGrade) updates[gradeKey] = orgGrade;
-          if (descKey && orgDesc) updates[descKey] = orgDesc;
+          if (structIdKey) updates[structIdKey] = orgStructId;
+          if (levelKey) updates[levelKey] = orgLevel;
+          if (gradeKey) updates[gradeKey] = orgGrade;
+          if (empTypeKey && orgContractType) updates[empTypeKey] = orgContractType;
+          if (descKey) updates[descKey] = orgKeyResp;
+          if (qualKey) updates[qualKey] = orgQualExp;
+          if (reportLineKey) updates[reportLineKey] = orgReportLine;
+          if (lineMgrKey) updates[lineMgrKey] = orgLineMgr;
           if (deptKey && orgDept) updates[deptKey] = orgDept;
         }
 
@@ -896,63 +1018,77 @@ export default function EmployeeDirectory() {
           </label>
           <select
             value={currentVal}
-            onChange={(e) => handleOrgStructureChange(e.target.value)}
+            onChange={(e) => handleJobTitleChange(e.target.value)}
             className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none cursor-pointer"
           >
-            <option value="">-- Pilih Job Structure ID --</option>
-            {orgStructures.map((org, idx) => {
-              const sId = getPropCaseInsensitive(org, ['Job Structure ID', 'job_structure_id', 'jobstructureid', 'structure_id', 'id'], '');
-              const sTitle = getPropCaseInsensitive(org, ['Job Title', 'job_title', 'position'], '');
-              const sDept = getPropCaseInsensitive(org, ['Department', 'department', 'dept'], '');
-              if (!sId) return null;
-              const optionLabel = [sId, sTitle, sDept].filter(Boolean).join(' - ');
-              return (
-                <option key={`${sId}-${idx}`} value={sId}>
-                  {optionLabel}
-                </option>
-              );
-            })}
-            {currentVal && !orgStructures.some(org => getPropCaseInsensitive(org, ['Job Structure ID', 'job_structure_id', 'jobstructureid', 'structure_id', 'id'], '') === currentVal) && (
-              <option value={currentVal}>{currentVal}</option>
-            )}
+            <option value="">-- Pilih Job Title --</option>
+            {jobTitleOptions.map((titleOpt, idx) => (
+              <option key={`${titleOpt}-${idx}`} value={titleOpt}>
+                {titleOpt}
+              </option>
+            ))}
           </select>
         </div>
       );
     }
 
-    // 2. Job Title, Job Level, Job Grade, Job Description, Department -> Mengambil dari organisation_structure yang sesuai
-    if (norm === 'jobtitle' || norm === 'position') {
-      const options = [...new Set(orgStructures.map(o => getPropCaseInsensitive(o, ['Job Title', 'job_title', 'position'], '')).filter(Boolean))];
-      if (currentVal && !options.includes(currentVal)) options.unshift(currentVal);
-      if (options.length > 0) return renderSelect(options, true, '-- Pilih Job Title --');
+    // 2. Field yang di-lock dari [Job Title] (organisation_structure)
+    if (
+      norm === 'jobstructureid' ||
+      norm === 'structureid' ||
+      norm === 'joblevel' ||
+      norm === 'level' ||
+      norm === 'jobgrade' ||
+      norm === 'grade' ||
+      norm === 'jobdescription' ||
+      norm === 'jobdesc' ||
+      norm === 'qualification' ||
+      norm === 'directreportingline' ||
+      norm === 'reportingline' ||
+      norm === 'linemanager' ||
+      norm === 'manager'
+    ) {
+      return renderLockedInput(currentVal);
     }
 
-    if (norm === 'joblevel' || norm === 'level') {
-      const options = [...new Set(orgStructures.map(o => getPropCaseInsensitive(o, ['Job Level', 'job_level', 'level'], '')).filter(Boolean))];
-      if (currentVal && !options.includes(currentVal)) options.unshift(currentVal);
-      if (options.length > 0) return renderSelect(options, true, '-- Pilih Job Level --');
-    }
-
-    if (norm === 'jobgrade' || norm === 'grade') {
-      const options = [...new Set(orgStructures.map(o => getPropCaseInsensitive(o, ['Job Grade', 'job_grade', 'grade'], '')).filter(Boolean))];
-      if (currentVal && !options.includes(currentVal)) options.unshift(currentVal);
-      if (options.length > 0) return renderSelect(options, true, '-- Pilih Job Grade --');
-    }
-
-    if (norm === 'jobdescription' || norm === 'jobdesc') {
-      const options = [...new Set(orgStructures.map(o => getPropCaseInsensitive(o, ['Job Description', 'job_description', 'job_desc'], '')).filter(Boolean))];
-      if (currentVal && !options.includes(currentVal)) options.unshift(currentVal);
-      if (options.length > 0) return renderSelect(options, true, '-- Pilih Job Description --');
-    }
-
+    // 3. Department -> Mengambil dari database organisation_structure yang sesuai
     if (norm === 'department' || norm === 'dept') {
-      const orgDepts = orgStructures.map(o => getPropCaseInsensitive(o, ['Department', 'department', 'dept'], '')).filter(Boolean);
-      const options = [...new Set([...orgDepts, ...departments])].sort();
+      const orgDepts = orgStructures
+        .map(o => getPropCaseInsensitive(o, ['Department', 'department', 'dept'], ''))
+        .filter(Boolean);
+      const options = [...new Set(orgDepts.length > 0 ? orgDepts : departments)].sort();
       if (currentVal && !options.includes(currentVal)) options.unshift(currentVal);
-      if (options.length > 0) return renderSelect(options, true, '-- Pilih Department --');
+      return renderSelect(options, true, '-- Pilih Department --');
     }
 
-    // 3. BANK_UID -> Reference ke table banks
+    // 4. Company -> Di-lock isinya = User login Company
+    if (norm === 'company' || norm === 'companyname' || norm === 'companyuid') {
+      const userCompDisplay = currentVal || getPropCaseInsensitive(currentUser, ['company', 'Company Name', 'companyuid'], '');
+      return renderLockedInput(userCompDisplay);
+    }
+
+    // 5. Audit Fields yang di-lock (LastEditBy, LastEditDate, CreatedBy, CreatedDate, Refresh)
+    if (
+      norm === 'lasteditby' ||
+      norm === 'lasteditdate' ||
+      norm === 'createdby' ||
+      norm === 'createddate' ||
+      norm === 'refresh'
+    ) {
+      return renderLockedInput(currentVal);
+    }
+
+    // 6. Super Admin? -> Hanya bisa dirubah saat super admin mode active, isi enum = True, False
+    if (norm === 'superadmin' || norm === 'issuperadmin') {
+      return renderSelect(ENUM_TRUE_FALSE, true, '-- Pilih --', !isSuperAdminActive);
+    }
+
+    // 7. Authorised To Edit Schedule -> Enum = True, False
+    if (norm === 'authorisedtoeditschedule' || norm === 'authorizedtoeditschedule') {
+      return renderSelect(ENUM_TRUE_FALSE);
+    }
+
+    // 8. BANK_UID -> Reference ke table banks
     if (norm === 'bankuid' || norm === 'bankid') {
       const handleBankChange = (selectedBankUid) => {
         const updates = { [colKey]: selectedBankUid };
@@ -1002,9 +1138,15 @@ export default function EmployeeDirectory() {
       );
     }
 
-    // 4. Enum Fields
+    // 9. Enum Fields lainnya
     if (norm.includes('employeetype') || norm === 'type' || norm.includes('employmenttype')) {
       return renderSelect(EMPLOYEE_TYPES);
+    }
+    if (norm === 'educationlevel' || norm === 'education') {
+      return renderSelect(ENUM_EDUCATION_LEVEL);
+    }
+    if (norm === 'nationality' || norm === 'kewarganegaraan') {
+      return renderSelect(ENUM_NATIONALITY);
     }
     if (norm === 'gender' || norm === 'jeniskelamin') {
       return renderSelect(ENUM_GENDER);
@@ -1063,7 +1205,7 @@ export default function EmployeeDirectory() {
     );
   };
 
-  const newEmployees = useMemo(() => {
+    const newEmployees = useMemo(() => {
     const today = new Date();
     const curM = today.getMonth();
     const curY = today.getFullYear();
@@ -1881,6 +2023,7 @@ export default function EmployeeDirectory() {
                   { label: 'Full Name', cands: ['name', 'nama', 'fullname', 'full_name'] },
                   { label: 'Known As', cands: ['Known As', 'known_as', 'knownas', 'nickname'] },
                   { label: 'Personal Email', cands: ['Personal Email', 'personal_email', 'email', 'Email'] },
+                  { label: 'Nationality', cands: ['Nationality', 'nationality', 'kewarganegaraan'] },
                   { label: 'Phone Number', cands: ['Phone Number', 'phone_number', 'phone', 'telepon'] },
                   { label: 'Gender', cands: ['Gender', 'gender', 'jenis_kelamin'] },
                   { label: 'Date of Birth', cands: ['Date of Birth', 'date_of_birth', 'dob', 'birth_date'] },
@@ -2449,6 +2592,7 @@ export default function EmployeeDirectory() {
 
                               <div>
                                 <DetailRow label="Personal Email" value={getField(['Personal Email', 'personal_email', 'email', 'Email'])} />
+                                <DetailRow label="Nationality" value={getField(['Nationality', 'nationality', 'kewarganegaraan'])} />
                                 <DetailRow label="Gender" value={getField(['Gender', 'gender', 'jenis_kelamin'])} />
                                 <DetailRow label="Place of Birth" value={getField(['Place of Birth', 'place_of_birth', 'birth_place'])} />
                                 <DetailRow label="Blood Type" value={getField(['Blood Type', 'blood_type', 'golongan_darah'])} />
@@ -2860,6 +3004,7 @@ export default function EmployeeDirectory() {
           { label: 'Full Name', cands: ['name', 'nama', 'fullname', 'full_name'] },
           { label: 'Known As', cands: ['Known As', 'known_as', 'knownas', 'nickname'] },
           { label: 'Personal Email', cands: ['Personal Email', 'personal_email', 'email', 'Email'] },
+                  { label: 'Nationality', cands: ['Nationality', 'nationality', 'kewarganegaraan'] },
           { label: 'Phone Number', cands: ['Phone Number', 'phone_number', 'phone', 'telepon'] },
           { label: 'Gender', cands: ['Gender', 'gender', 'jenis_kelamin'] },
           { label: 'Date of Birth', cands: ['Date of Birth', 'date_of_birth', 'dob', 'birth_date'] },
