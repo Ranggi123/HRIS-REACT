@@ -359,10 +359,10 @@ export default function HRDashboardLayout() {
                 </p>
                 <div className="mt-4 flex flex-wrap gap-2">
                   <button
-                    onClick={() => navigate('/humanresources')}
+                    onClick={() => navigate('/')}
                     className="px-4 py-2 bg-white text-[#5558E3] hover:bg-indigo-50 rounded-xl text-xs font-bold shadow-xs transition cursor-pointer"
                   >
-                    {currentLang === 'id' ? 'Buka Dashboard HR' : 'Open HR Dashboard'}
+                    {currentLang === 'id' ? 'Buka Attendance System' : 'Open Attendance System'}
                   </button>
                 </div>
               </div>
