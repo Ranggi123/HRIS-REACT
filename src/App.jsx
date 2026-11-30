@@ -77,7 +77,11 @@ function App() {
             <Route path="approval" element={<Approval />} />
             <Route path="directory" element={<EmployeeDirectory />} />
             <Route path="account" element={<Account />} />
-          </Route>
+            <Route path="humanresources" element={<humanresources />} />
+            <Route path="hr-employee" element={<HREmployee.jsx />} />
+            <Route path="payroll" element={<Payroll.jsx />} />
+            <Route path="organisation" element={<organisation.jsx />} />
+            <Route path="public-holiday" element={<PublicHoliday.jsx />} />
         </Route>
         
         {/* Fallback ke halaman utama jika URL tidak ditemukan */}
