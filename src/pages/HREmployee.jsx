@@ -282,6 +282,7 @@ export default function EmployeeDirectory() {
 
   // State untuk Modal Add Employee
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [activeAddTab, setActiveAddTab] = useState('personal'); // 'personal' | 'details' | 'bank'
   const [isSaving, setIsSaving] = useState(false);
   const [formError, setFormError] = useState('');
   const [dynamicForm, setDynamicForm] = useState({});
@@ -711,6 +712,7 @@ export default function EmployeeDirectory() {
 
   const handleOpenAddModal = () => {
     setFormError('');
+    setActiveAddTab('personal');
     const rawUserCompany = getPropCaseInsensitive(currentUser, ['company', 'Company Name', 'companyuid'], '');
     const initialValues = {};
 
@@ -2014,8 +2016,7 @@ export default function EmployeeDirectory() {
                     </div>
                   </form>
                 );
-              })()
-              ) : (
+              })() : (
                 <>
                   {/* Navigation Tabs (Personal Information | Employee Details | Bank & Benefit | Payslip) */}
                   <div className="flex items-center border-b border-gray-200 px-5 overflow-x-auto bg-white shrink-0">
@@ -2619,145 +2620,474 @@ export default function EmployeeDirectory() {
         );
       })()}
 
-      {/* Modal Add Employee - Menampilkan Semua Kolom dari employee_directory */}
-      {isAddModalOpen && (
-        <div 
-          onClick={() => !isSaving && setIsAddModalOpen(false)}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4"
-        >
-          <div 
-            onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-2xl shadow-xl border border-gray-200 w-full max-w-3xl overflow-hidden"
-          >
-            <div className="flex items-center justify-between px-5 py-4 border-b border-gray-100">
-              <div>
-                <h4 className="text-base font-bold text-gray-900">{t.modalTitle}</h4>
-                <p className="text-[11px] text-gray-500 mt-0.5">
-                  {t.modalSubtitle} <span className="font-mono font-semibold text-gray-700">{activeTableName}</span> ({editableColumns.length} kolom)
-                </p>
+      {/* Modal Add Employee - Menampilkan Semua Kolom dari employee_directory dalam 3 Tab */}
+      {isAddModalOpen && (() => {
+        const allAvailableCols = editableColumns;
+
+        const findAddColKey = (candidates) => {
+          for (const cand of candidates) {
+            const normCand = cand.toLowerCase().replace(/[^a-z0-9]/g, '');
+            const found = allAvailableCols.find(k => k.toLowerCase().replace(/[^a-z0-9]/g, '') === normCand);
+            if (found) return found;
+          }
+          return null;
+        };
+
+        const renderAddFieldByKey = (colKey, fallbackLabel = null) => {
+          if (!colKey) return null;
+          const norm = colKey.toLowerCase().replace(/[\s_-]/g, '');
+          const labelText = fallbackLabel || formatColumnLabel(colKey);
+          const inputType = getFieldInputType(colKey);
+
+          if (norm.includes('employeetype') || norm === 'type' || norm.includes('employmenttype')) {
+            return (
+              <div key={colKey}>
+                <label className="block text-[11px] font-semibold text-gray-600 mb-1" title={colKey}>
+                  {labelText}
+                </label>
+                <select
+                  value={dynamicForm[colKey] ?? ''}
+                  onChange={(e) => setDynamicForm({ ...dynamicForm, [colKey]: e.target.value })}
+                  className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none cursor-pointer"
+                >
+                  <option value="">-- Pilih --</option>
+                  {EMPLOYEE_TYPES.map(type => (
+                    <option key={type} value={type}>{type}</option>
+                  ))}
+                </select>
               </div>
-              <button
-                type="button"
-                onClick={() => setIsAddModalOpen(false)}
-                className="text-gray-400 hover:text-gray-600 transition cursor-pointer"
-              >
-                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12" />
-                </svg>
-              </button>
+            );
+          }
+
+          if (norm === 'status') {
+            return (
+              <div key={colKey}>
+                <label className="block text-[11px] font-semibold text-gray-600 mb-1" title={colKey}>
+                  {labelText}
+                </label>
+                <select
+                  value={dynamicForm[colKey] ?? 'Active'}
+                  onChange={(e) => setDynamicForm({ ...dynamicForm, [colKey]: e.target.value })}
+                  className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none cursor-pointer"
+                >
+                  <option value="Active">Active</option>
+                  <option value="Inactive">Inactive</option>
+                  <option value="Resign">Resign</option>
+                  <option value="Off-Boarding">Off-Boarding</option>
+                </select>
+              </div>
+            );
+          }
+
+          if (norm === 'department' || norm === 'dept') {
+            return (
+              <div key={colKey}>
+                <label className="block text-[11px] font-semibold text-gray-600 mb-1" title={colKey}>
+                  {labelText}
+                </label>
+                <input
+                  type="text"
+                  list="dept-suggestions-all"
+                  value={dynamicForm[colKey] ?? ''}
+                  onChange={(e) => setDynamicForm({ ...dynamicForm, [colKey]: e.target.value })}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                />
+                <datalist id="dept-suggestions-all">
+                  {departments.map(d => <option key={d} value={d} />)}
+                </datalist>
+              </div>
+            );
+          }
+
+          return (
+            <div key={colKey}>
+              <label className="block text-[11px] font-semibold text-gray-600 mb-1 truncate" title={colKey}>
+                {labelText}
+              </label>
+              <input
+                type={inputType}
+                value={dynamicForm[colKey] ?? ''}
+                onChange={(e) => setDynamicForm({ ...dynamicForm, [colKey]: e.target.value })}
+                placeholder={colKey}
+                className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+              />
             </div>
+          );
+        };
 
-            <form onSubmit={handleSaveEmployee} className="p-5 space-y-4">
-              {formError && (
-                <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-medium">
-                  {formError}
+        const personalMainDefs = [
+          { label: 'Full Name', cands: ['name', 'nama', 'fullname', 'full_name'] },
+          { label: 'Known As', cands: ['Known As', 'known_as', 'knownas', 'nickname'] },
+          { label: 'Personal Email', cands: ['Personal Email', 'personal_email', 'email', 'Email'] },
+          { label: 'Phone Number', cands: ['Phone Number', 'phone_number', 'phone', 'telepon'] },
+          { label: 'Gender', cands: ['Gender', 'gender', 'jenis_kelamin'] },
+          { label: 'Date of Birth', cands: ['Date of Birth', 'date_of_birth', 'dob', 'birth_date'] },
+          { label: 'Place of Birth', cands: ['Place of Birth', 'place_of_birth', 'birth_place'] },
+          { label: 'Religion', cands: ['Religion', 'religion', 'agama'] },
+          { label: 'Blood Type', cands: ['Blood Type', 'blood_type', 'golongan_darah'] },
+          { label: 'Marital Status', cands: ['Marital Status', 'marital_status', 'maritalstatus'] },
+          { label: 'Residential Address', cands: ['Residential Address', 'residential_address', 'address'] },
+          { label: 'Size T-Shirt', cands: ['Size T-Shirt', 'size_t_shirt', 'tshirt_size', 'size_tshirt'] },
+          { label: 'Size Shoes', cands: ['Size Shoes', 'size_shoes', 'shoe_size'] },
+          { label: 'Education Level', cands: ['Education Level', 'education_level', 'education'] },
+        ];
+
+        const personalIdCardDefs = [
+          { label: 'KTP Number', cands: ['KTP Number', 'ktp_number', 'nik', 'id_card_number'] },
+          { label: 'KK Number', cands: ['KK Number', 'kk_number', 'family_card_number'] },
+          { label: 'Citizen ID Address', cands: ['Citizen ID Address', 'citizen_id_address', 'ktp_address'] },
+          { label: 'NPWP Number', cands: ['NPWP Number', 'npwp_number', 'npwp'] },
+          { label: 'NPWP Address', cands: ['NPWP Address', 'npwp_address'] },
+        ];
+
+        const personalEmergencyDefs = [
+          { label: 'Emergency Contact Name', cands: ['Emergency Contact Name', 'emergency_contact_name', 'emergency_name'] },
+          { label: 'Emergency Relationship', cands: ['Emergency Relationship', 'emergency_relationship', 'relationship'] },
+          { label: 'Emergency Contact Number', cands: ['Emergency Contact Number', 'emergency_contact_number', 'emergency_phone'] },
+        ];
+
+        const detailsMainDefs = [
+          { label: 'Employee ID', cands: ['Employee ID', 'employee_id', 'employeeid', 'id'] },
+          { label: 'Standart Working Day', cands: ['Standart Working Day', 'Standard Working Day', 'standart_working_day', 'standard_working_day', 'standartworkingday', 'standardworkingday'] },
+          { label: 'Job Structure ID', cands: ['Job Structure ID', 'job_structure_id', 'jobstructureid', 'structure_id'] },
+          { label: 'Department', cands: ['Department', 'department', 'dept'] },
+          { label: 'Job Title', cands: ['Job Title', 'job_title', 'position'] },
+          { label: 'Job Level', cands: ['Job Level', 'job_level', 'level'] },
+          { label: 'Job Grade', cands: ['Job Grade', 'job_grade', 'grade'] },
+          { label: 'Join Date', cands: ['Join Date', 'join_date', 'joindate', 'date_of_joining'] },
+          { label: 'Employee Type', cands: ['Employee Type', 'employee_type', 'employeetype', 'type', 'employment_type'] },
+          { label: 'Months Since Join Date', cands: ['Months Since Join Date', 'months_since_join_date', 'monthssincejoindate'] },
+          { label: 'Job Description', cands: ['Job Description', 'job_description', 'job_desc'] },
+          { label: 'No Of Days Worked On 1st Month', cands: ['No Of Days Worked On 1st Month', 'no_of_days_worked_on_1st_month', 'noofdaysworkedon1stmonth'] },
+          { label: 'Qualification', cands: ['Qualification', 'qualification'] },
+          { label: 'Status', cands: ['Status', 'status', 'STATUS'] },
+          { label: 'Employee Work Email', cands: ['Employee work email', 'work_email', 'work email'] },
+          { label: 'Direct Reporting Line', cands: ['Direct Reporting Line', 'direct_reporting_line', 'reporting_line'] },
+          { label: 'Line Manager', cands: ['Line Manager', 'line_manager', 'manager'] },
+          { label: 'Company', cands: ['Company', 'Company Name', 'companyuid', 'company_uid'] },
+          { label: 'Last Working Date', cands: ['Last Working Date', 'last_working_date', 'last working date', 'lastworkingdate', 'Last Working Day'] },
+        ];
+
+        const detailsLeaveDefs = [
+          { label: 'Annual Leave Balance', cands: ['Annual Leave Balance', 'annual_leave_balance', 'Annual Leave', 'annual_leave', 'cuti_tahunan'] },
+          { label: 'Day Off Payment Balance', cands: ['Day Off Payment Balance', 'day_off_payment_balance', 'Day Off Payment', 'day_off_payment', 'dp'] },
+          { label: 'Extra Off Balance', cands: ['Extra Off Balance', 'extra_off_balance', 'Extra Off', 'extra_off'] },
+        ];
+
+        const bankInfoDefs = [
+          { label: 'Bank Name', cands: ['Bank Name', 'bank_name', 'bank'] },
+          { label: 'Bank Code', cands: ['Bank Code', 'bank_code'] },
+          { label: 'Bank Account Name', cands: ['Bank Account Name', 'bank_account_name', 'account_name'] },
+          { label: 'Bank Account Number', cands: ['Bank Account Number', 'bank_account_number', 'account_number'] },
+        ];
+
+        const bankBpjsDefs = [
+          { label: 'Bpjs Ketenagakerjaan Number', cands: ['Bpjs Ketenagakerjaan Number', 'bpjs_ketenagakerjaan_number', 'bpjs_tk'] },
+          { label: 'Bpjs Health Number', cands: ['Bpjs Health Number', 'bpjs_health_number', 'bpjs_kesehatan_number', 'bpjs_kesehatan'] },
+          { label: 'BPJS Ketenagakerjaan Off-Boarded', cands: ['Have you off-boarded them for BPJS Ketenagakerjaan Status', 'bpjs_ketenagakerjaan_status', 'bpjs_tk_status'] },
+          { label: 'BPJS Kesehatan Off-Boarded', cands: ['Have you off-boarded them for BPJS Kesehatan Status', 'bpjs_kesehatan_status', 'bpjs_kes_status'] },
+        ];
+
+        const bankSalaryDefs = [
+          { label: 'Basic Salary', cands: ['Basic Salary', 'basic_salary', 'gaji_pokok'] },
+          { label: 'Position Allowance', cands: ['Position Allowance', 'position_allowance', 'tunjangan_jabatan'] },
+          { label: 'Travel & Communication Allowance', cands: ['Travel & Communication Allowance', 'travel_communication_allowance', 'travel_allowance'] },
+          { label: 'Meal Allowance', cands: ['Meal Allowance', 'meal_allowance', 'tunjangan_makan'] },
+          { label: 'Other Allowance', cands: ['Other Allowance', 'other_allowance'] },
+          { label: 'Last Service Charge Paid', cands: ['Have you paid the last Service charge?', 'Have you paid the last Service charge', 'paid_last_service_charge', 'service_charge_paid'] },
+        ];
+
+        const bankTaxDefs = [
+          { label: 'Ter', cands: ['Ter', 'TER', 'ter_category'] },
+          { label: 'Description Code', cands: ['Description Code', 'description_code', 'ptkp', 'tax_code'] },
+        ];
+
+        const usedAddKeys = new Set();
+        const mapAddDefsToKeys = (defs) => {
+          const mapped = [];
+          defs.forEach(d => {
+            const key = findAddColKey(d.cands);
+            if (key && !usedAddKeys.has(key)) {
+              usedAddKeys.add(key);
+              mapped.push({ key, label: d.label });
+            }
+          });
+          return mapped;
+        };
+
+        const addPersonalMain = mapAddDefsToKeys(personalMainDefs);
+        const addPersonalIdCard = mapAddDefsToKeys(personalIdCardDefs);
+        const addPersonalEmergency = mapAddDefsToKeys(personalEmergencyDefs);
+        const addDetailsMain = mapAddDefsToKeys(detailsMainDefs);
+        const addDetailsLeave = mapAddDefsToKeys(detailsLeaveDefs);
+        const addBankInfo = mapAddDefsToKeys(bankInfoDefs);
+        const addBankBpjs = mapAddDefsToKeys(bankBpjsDefs);
+        const addBankSalary = mapAddDefsToKeys(bankSalaryDefs);
+        const addBankTax = mapAddDefsToKeys(bankTaxDefs);
+
+        const extraAddPersonal = [];
+        const extraAddBank = [];
+        const extraAddDetails = [];
+
+        allAvailableCols.forEach(col => {
+          if (usedAddKeys.has(col)) return;
+          const norm = col.toLowerCase().replace(/[^a-z0-9]/g, '');
+          if (
+            norm.includes('bank') || norm.includes('salary') || norm.includes('allowance') ||
+            norm.includes('bpjs') || norm.includes('tax') || norm.includes('ter') ||
+            norm.includes('benefit') || norm.includes('ptkp') || norm.includes('npwp') ||
+            norm.includes('servicecharge') || norm.includes('payroll') || norm.includes('wage') ||
+            norm.includes('incentive') || norm.includes('bonus')
+          ) {
+            extraAddBank.push(col);
+          } else if (
+            norm.includes('ktp') || norm.includes('kk') || norm.includes('birth') ||
+            norm.includes('address') || norm.includes('emergency') || norm.includes('religion') ||
+            norm.includes('marital') || norm.includes('gender') || norm.includes('blood') ||
+            norm.includes('education') || norm.includes('shirt') || norm.includes('shoe') ||
+            norm.includes('personal') || norm.includes('phone') || norm.includes('family') ||
+            norm.includes('spouse') || norm.includes('child') || norm.includes('nationality') ||
+            norm.includes('citizen')
+          ) {
+            extraAddPersonal.push(col);
+          } else {
+            extraAddDetails.push(col);
+          }
+        });
+
+        const reorderAddExtra = (arr, targetNorms, anchorNorms) => {
+          const targetIdx = arr.findIndex(k => targetNorms.includes(k.toLowerCase().replace(/[^a-z0-9]/g, '')));
+          if (targetIdx === -1) return;
+          const [targetCol] = arr.splice(targetIdx, 1);
+          const anchorIdx = arr.findIndex(k => anchorNorms.includes(k.toLowerCase().replace(/[^a-z0-9]/g, '')));
+          if (anchorIdx !== -1) {
+            arr.splice(anchorIdx + 1, 0, targetCol);
+          } else {
+            arr.push(targetCol);
+          }
+        };
+        reorderAddExtra(extraAddDetails, ['refresh'], ['createddate', 'createdat']);
+        reorderAddExtra(extraAddDetails, ['eligibleforthr', 'eligiblethr'], ['superadmin', 'issuperadmin']);
+
+        return (
+          <div 
+            onClick={() => !isSaving && setIsAddModalOpen(false)}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-3 sm:p-4"
+          >
+            <div 
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white rounded-2xl shadow-xl border border-gray-200 w-full max-w-4xl overflow-hidden flex flex-col max-h-[90vh]"
+            >
+              {/* Modal Header */}
+              <div className="flex items-center justify-between px-5 py-3.5 border-b border-gray-100 bg-slate-50/70 shrink-0">
+                <div>
+                  <h4 className="text-base font-bold text-gray-900">{t.modalTitle}</h4>
+                  <p className="text-[11px] text-gray-500 mt-0.5">
+                    {t.modalSubtitle} <span className="font-mono font-semibold text-gray-700">{activeTableName}</span> ({allAvailableCols.length} kolom)
+                  </p>
                 </div>
-              )}
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 max-h-[65vh] overflow-y-auto pr-1">
-                {editableColumns.map((col) => {
-                  const norm = col.toLowerCase().replace(/[\s_-]/g, '');
-                  const labelText = formatColumnLabel(col);
-                  const inputType = getFieldInputType(col);
-
-                  if (norm.includes('employeetype') || norm === 'type' || norm.includes('employmenttype')) {
-                    return (
-                      <div key={col}>
-                        <label className="block text-xs font-semibold text-gray-700 mb-1" title={col}>
-                          {labelText}
-                        </label>
-                        <select
-                          value={dynamicForm[col] ?? ''}
-                          onChange={(e) => setDynamicForm({ ...dynamicForm, [col]: e.target.value })}
-                          className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none cursor-pointer"
-                        >
-                          <option value="">-- Pilih --</option>
-                          {EMPLOYEE_TYPES.map(type => (
-                            <option key={type} value={type}>{type}</option>
-                          ))}
-                        </select>
-                      </div>
-                    );
-                  }
-
-                  if (norm === 'status') {
-                    return (
-                      <div key={col}>
-                        <label className="block text-xs font-semibold text-gray-700 mb-1" title={col}>
-                          {labelText}
-                        </label>
-                        <select
-                          value={dynamicForm[col] ?? 'Active'}
-                          onChange={(e) => setDynamicForm({ ...dynamicForm, [col]: e.target.value })}
-                          className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none cursor-pointer"
-                        >
-                          <option value="Active">Active</option>
-                          <option value="Inactive">Inactive</option>
-                          <option value="Resign">Resign</option>
-                          <option value="Off-Boarding">Off-Boarding</option>
-                        </select>
-                      </div>
-                    );
-                  }
-
-                  if (norm === 'department' || norm === 'dept') {
-                    return (
-                      <div key={col}>
-                        <label className="block text-xs font-semibold text-gray-700 mb-1" title={col}>
-                          {labelText}
-                        </label>
-                        <input
-                          type="text"
-                          list="dept-suggestions-all"
-                          value={dynamicForm[col] ?? ''}
-                          onChange={(e) => setDynamicForm({ ...dynamicForm, [col]: e.target.value })}
-                          className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none"
-                        />
-                        <datalist id="dept-suggestions-all">
-                          {departments.map(d => <option key={d} value={d} />)}
-                        </datalist>
-                      </div>
-                    );
-                  }
-
-                  return (
-                    <div key={col}>
-                      <label className="block text-xs font-semibold text-gray-700 mb-1 truncate" title={col}>
-                        {labelText}
-                      </label>
-                      <input
-                        type={inputType}
-                        value={dynamicForm[col] ?? ''}
-                        onChange={(e) => setDynamicForm({ ...dynamicForm, [col]: e.target.value })}
-                        placeholder={col}
-                        className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none"
-                      />
-                    </div>
-                  );
-                })}
-              </div>
-
-              <div className="flex justify-end gap-2 pt-3 border-t border-gray-100">
                 <button
                   type="button"
                   onClick={() => setIsAddModalOpen(false)}
                   disabled={isSaving}
-                  className="px-4 py-2 border border-gray-200 hover:bg-gray-50 text-gray-700 rounded-xl text-xs font-semibold transition cursor-pointer"
+                  className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition cursor-pointer disabled:opacity-50"
                 >
-                  {t.btnCancel}
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSaving}
-                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold transition shadow-sm cursor-pointer disabled:opacity-50"
-                >
-                  {isSaving ? t.btnSaving : t.btnSave}
+                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12" />
+                  </svg>
                 </button>
               </div>
-            </form>
+
+              <form onSubmit={handleSaveEmployee} className="flex flex-col overflow-hidden flex-1">
+                {/* Add Mode Navigation Tabs (Personal Information | Employee Details | Bank & Benefit) */}
+                <div className="flex items-center border-b border-gray-200 px-5 overflow-x-auto bg-white shrink-0">
+                  {[
+                    { id: 'personal', label: t.tabPersonalInfo },
+                    { id: 'details', label: t.tabEmpDetails },
+                    { id: 'bank', label: t.tabBankBenefit },
+                  ].map(tab => {
+                    const active = activeAddTab === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setActiveAddTab(tab.id)}
+                        className={`px-4 py-3 text-xs sm:text-sm whitespace-nowrap border-b-2 transition-colors cursor-pointer ${
+                          active
+                            ? 'border-blue-600 text-blue-600 font-bold'
+                            : 'border-transparent text-gray-600 font-semibold hover:text-gray-900'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Add Tab Content */}
+                <div className="p-5 sm:p-6 overflow-y-auto flex-1 space-y-6">
+                  {formError && (
+                    <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-medium">
+                      {formError}
+                    </div>
+                  )}
+
+                  {activeAddTab === 'personal' && (
+                    <div className="space-y-6">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                        {addPersonalMain.map(item => renderAddFieldByKey(item.key, item.label))}
+                      </div>
+
+                      {addPersonalIdCard.length > 0 && (
+                        <div>
+                          <h5 className="text-xs sm:text-sm font-bold text-blue-600 mb-3">
+                            {t.secIdCard}
+                          </h5>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                            {addPersonalIdCard.map(item => renderAddFieldByKey(item.key, item.label))}
+                          </div>
+                        </div>
+                      )}
+
+                      {addPersonalEmergency.length > 0 && (
+                        <div>
+                          <h5 className="text-xs sm:text-sm font-bold text-blue-600 mb-3">
+                            {t.secEmergencyContact}
+                          </h5>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                            {addPersonalEmergency.map(item => renderAddFieldByKey(item.key, item.label))}
+                          </div>
+                        </div>
+                      )}
+
+                      {extraAddPersonal.length > 0 && (
+                        <div>
+                          <h5 className="text-xs sm:text-sm font-bold text-blue-600 mb-3">
+                            Additional Personal Data
+                          </h5>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                            {extraAddPersonal.map(col => renderAddFieldByKey(col))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {activeAddTab === 'details' && (
+                    <div className="space-y-6">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                        {addDetailsMain.map(item => renderAddFieldByKey(item.key, item.label))}
+                      </div>
+
+                      {addDetailsLeave.length > 0 && (
+                        <div>
+                          <h5 className="text-xs sm:text-sm font-bold text-blue-600 mb-3">
+                            {t.secLeaveBalance}
+                          </h5>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                            {addDetailsLeave.map(item => renderAddFieldByKey(item.key, item.label))}
+                          </div>
+                        </div>
+                      )}
+
+                      {extraAddDetails.length > 0 && (
+                        <div>
+                          <h5 className="text-xs sm:text-sm font-bold text-blue-600 mb-3">
+                            Other Employee Records
+                          </h5>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                            {extraAddDetails.map(col => renderAddFieldByKey(col))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {activeAddTab === 'bank' && (
+                    <div className="space-y-6">
+                      {addBankInfo.length > 0 && (
+                        <div>
+                          <div className="bg-blue-50/90 border border-blue-100 rounded-lg px-3.5 py-2 mb-3">
+                            <h5 className="text-xs sm:text-sm font-bold text-gray-800">
+                              {t.secBankInfo}
+                            </h5>
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                            {addBankInfo.map(item => renderAddFieldByKey(item.key, item.label))}
+                          </div>
+                        </div>
+                      )}
+
+                      {addBankBpjs.length > 0 && (
+                        <div>
+                          <h5 className="text-xs sm:text-sm font-bold text-blue-600 mb-3">
+                            {t.secBpjs}
+                          </h5>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                            {addBankBpjs.map(item => renderAddFieldByKey(item.key, item.label))}
+                          </div>
+                        </div>
+                      )}
+
+                      {addBankSalary.length > 0 && (
+                        <div>
+                          <h5 className="text-xs sm:text-sm font-bold text-blue-600 mb-3">
+                            {t.secSalary}
+                          </h5>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                            {addBankSalary.map(item => renderAddFieldByKey(item.key, item.label))}
+                          </div>
+                        </div>
+                      )}
+
+                      {addBankTax.length > 0 && (
+                        <div>
+                          <h5 className="text-xs sm:text-sm font-bold text-blue-600 mb-3">
+                            {t.secIncomeTax}
+                          </h5>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                            {addBankTax.map(item => renderAddFieldByKey(item.key, item.label))}
+                          </div>
+                        </div>
+                      )}
+
+                      {extraAddBank.length > 0 && (
+                        <div>
+                          <h5 className="text-xs sm:text-sm font-bold text-blue-600 mb-3">
+                            Additional Benefit & Payroll Data
+                          </h5>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                            {extraAddBank.map(col => renderAddFieldByKey(col))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Add Footer */}
+                <div className="flex justify-end gap-2 px-5 py-3.5 border-t border-gray-100 bg-gray-50/50 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setIsAddModalOpen(false)}
+                    disabled={isSaving}
+                    className="px-4 py-2 bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 rounded-xl text-xs font-semibold transition cursor-pointer disabled:opacity-50"
+                  >
+                    {t.btnCancel}
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSaving}
+                    className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold transition shadow-xs cursor-pointer disabled:opacity-50"
+                  >
+                    {isSaving ? t.btnSaving : t.btnSave}
+                  </button>
+                </div>
+              </form>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 }
