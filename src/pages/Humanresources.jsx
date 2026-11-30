@@ -160,6 +160,7 @@ export default function HumanResourcesDashboard() {
             'join date', 'join_date', 'Join Date', 'date_of_joining', 'date of joining', 'tanggal masuk'
           ], ''),
           lastWorkingDay: getCleanProp(emp, [
+            'Last Working Date', 'last working date', 'last_working_date',
             'last working day', 'last_working_day', 'Last Working Day',
             'last work day', 'last_work_day', 'resign date', 'resign_date',
             'end date', 'end_date', 'tanggal keluar', 'termination date'
