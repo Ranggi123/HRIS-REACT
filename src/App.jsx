@@ -10,7 +10,6 @@ import EmployeeDirectory from './pages/EmployeeDirectory';
 import Account from './pages/Account';
 import ProtectedRoute from './components/ProtectedRoute';
 import Humanresources from './pages/humanresources.jsx';
-import Dashboard from './pages/Dashboard';
 import HREmployee from './pages/HREmployee';
 import Payroll from './pages/Payroll';
 import Organisation from './pages/organisation';
@@ -75,7 +74,7 @@ function App() {
         <Route path="/login" element={<Login />} />
         
         {/* Rute Terproteksi (Wajib login untuk mengakses Dashboard dkk) */}
-        <Route element={<ProtectedRoute />}>
+        <Route element={<ProtectedRoute />}/>
           <Route path="/" element={<MainLayout />}>
             <Route index element={<Dashboard />} />
             <Route path="attendance" element={<Attendance />} />
