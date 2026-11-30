@@ -25,7 +25,10 @@ export default function HRDashboardLayout() {
   const [searchQuery, setSearchQuery] = useState('');
 
   const [dropdownOpen, setDropdownOpen] = useState(false);
-  const [isSuperAdminMode, setIsSuperAdminMode] = useState(localStorage.getItem('hris_super_admin_active') === 'true');
+  const [isSuperAdminMode, setIsSuperAdminMode] = useState(() => {
+    if (typeof parentContext.isSuperAdminMode === 'boolean') return parentContext.isSuperAdminMode;
+    return localStorage.getItem('hris_super_admin_active') === 'true';
+  });
   const [isSuperAdminEligible, setIsSuperAdminEligible] = useState(false);
   const [companies, setCompanies] = useState([]);
   const [allEmployees, setAllEmployees] = useState([]);
@@ -406,7 +409,14 @@ export default function HRDashboardLayout() {
                   <span className="absolute bottom-0 right-0 w-2.5 h-2.5 border-2 border-white rounded-full bg-green-500"></span>
                 </div>
                 <div className="hidden md:block text-left">
-                  <p className="text-xs font-bold text-gray-800 leading-tight truncate max-w-[140px]">{displayName}</p>
+                  <div className="flex items-center gap-1.5">
+                    <p className="text-xs font-bold text-gray-800 leading-tight truncate max-w-[140px]">{displayName}</p>
+                    {isSuperAdminMode && (
+                      <span className="px-1.5 py-0.2 rounded-full text-[8px] font-black bg-indigo-100 text-indigo-700 border border-indigo-200 uppercase tracking-wider shrink-0">
+                        SUPER ADMIN
+                      </span>
+                    )}
+                  </div>
                   <p className="text-[10px] text-gray-500 uppercase tracking-wider truncate max-w-[140px]">{jobTitle}</p>
                 </div>
                 <ChevronDown className={`w-3.5 h-3.5 text-gray-400 transition-transform ${dropdownOpen ? 'rotate-180' : ''}`} />
@@ -630,10 +640,17 @@ export default function HRDashboardLayout() {
           {/* FULL-WIDTH WELCOME BANNER */}
           <div className="bg-gradient-to-r from-[#5B5CE6] via-[#6869F0] to-[#7D7FF6] rounded-3xl p-5 sm:p-6 text-white shadow-md relative overflow-hidden flex items-center justify-between">
             <div className="relative z-10 max-w-2xl">
-              <h1 className="text-lg sm:text-xl font-bold">
-                {currentLang === 'id' ? 'Selamat Datang,' : 'Welcome,'}{' '}
-                <span className="font-extrabold">{displayName}!</span>
-              </h1>
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <h1 className="text-lg sm:text-xl font-bold">
+                  {currentLang === 'id' ? 'Selamat Datang,' : 'Welcome,'}{' '}
+                  <span className="font-extrabold">{displayName}!</span>
+                </h1>
+                {isSuperAdminMode && (
+                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-white/95 text-[#4D50D8] border border-white shadow-xs uppercase tracking-wider">
+                    SUPER ADMIN
+                  </span>
+                )}
+              </div>
               <p className="text-xs text-indigo-100 mt-1.5 leading-relaxed">
                 {currentLang === 'id'
                   ? 'Kelola data karyawan, penggajian, struktur organisasi, dan kalender libur nasional dalam satu portal HR.'
