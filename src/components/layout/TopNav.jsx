@@ -470,7 +470,7 @@ export default function TopNav({
 
                 {canShowHrd && (
                   <Link 
-                    to="/hrd" 
+                    to="/humanresources" 
                     onClick={() => setDropdownOpen(false)}
                     className="w-full text-left px-4 py-2.5 text-sm hover:bg-blue-50 hover:text-blue-600 flex items-center space-x-2.5 transition border-b border-gray-50"
                   >
