@@ -3,6 +3,7 @@ import { useOutletContext } from 'react-router-dom';
 import {
   UserCheck,
   UserX,
+  UserPlus,
   RefreshCw,
   Calendar,
   BarChart3,
@@ -37,6 +38,9 @@ export default function HREmployee() {
     loadingData: 'Memuat data analitik SDM...',
     activeEmp: 'Karyawan Aktif',
     resignEmp: 'Off-Boarding / Resign',
+    newEmpCard: 'Karyawan Baru (Bulan Ini)',
+    newEmpTitle: 'Karyawan Baru (Bulan Ini)',
+    joinDateLabel: 'Tgl Bergabung',
     clickToView: 'Klik untuk lihat daftar',
     offBoardingTitle: 'Resign / Off-Boarding',
     lastWorkingDay: 'Hari Kerja Terakhir',
@@ -65,6 +69,9 @@ export default function HREmployee() {
     loadingData: 'Loading HR analytics data...',
     activeEmp: 'Active Employees',
     resignEmp: 'Off-Boarding / Resign',
+    newEmpCard: 'New Employees (This Month)',
+    newEmpTitle: 'New Employees (This Month)',
+    joinDateLabel: 'Join Date',
     clickToView: 'Click to view list',
     offBoardingTitle: 'Resign / Off-Boarding',
     lastWorkingDay: 'Last Working Day',
@@ -91,6 +98,7 @@ export default function HREmployee() {
   const [leaveRequests, setLeaveRequests] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
   const [showOffBoardingList, setShowOffBoardingList] = useState(false);
+  const [showNewEmpList, setShowNewEmpList] = useState(false);
 
   const [selectedMonth, setSelectedMonth] = useState(() => {
     const now = new Date();
@@ -165,6 +173,9 @@ export default function HREmployee() {
           phone: getCleanProp(emp, ['phone number', 'phone_number', 'phone', 'telepon', 'no hp'], '-'),
           status: getCleanProp(emp, ['status', 'Status', 'STATUS'], 'Active'),
           gender: getCleanProp(emp, ['gender', 'Gender', 'jenis kelamin', 'sex'], ''),
+          joinDate: getCleanProp(emp, [
+            'join date', 'join_date', 'Join Date', 'date_of_joining', 'date of joining', 'tanggal masuk'
+          ], ''),
           lastWorkingDay: getCleanProp(emp, [
             'last working day', 'last_working_day', 'Last Working Day',
             'last work day', 'last_work_day', 'resign date', 'resign_date',
@@ -258,6 +269,17 @@ export default function HREmployee() {
     return employees.filter(emp => {
       const s = emp.status.toLowerCase().replace(/[\s_-]/g, '');
       return s === 'offboarding';
+    });
+  }, [employees]);
+
+  // Daftar Karyawan Baru: month(Join Date) === month(today) pada company yang sama
+  const newEmployees = useMemo(() => {
+    const today = new Date();
+    const curMonth = today.getMonth();
+    return employees.filter(emp => {
+      if (!emp.joinDate || emp.joinDate === '-') return false;
+      const pDate = parseFlexibleDate(emp.joinDate);
+      return pDate && pDate.getMonth() === curMonth;
     });
   }, [employees]);
 
@@ -374,13 +396,13 @@ export default function HREmployee() {
         </button>
       </div>
 
-      {/* ROW 1: Kartu Grafik Metrik Utama */}
-      <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
+      {/* ROW 1: Kartu Grafik Metrik Utama (Active, New Employee, Off-Boarding, Gender) */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-4">
         {/* Card 1: Total Employee Active */}
-        <div className="md:col-span-3 bg-white rounded-3xl p-5 border border-gray-100 shadow-xs flex flex-col justify-between">
+        <div className="lg:col-span-4 bg-white rounded-3xl p-5 border border-gray-100 shadow-xs flex flex-col justify-between">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-gray-500">{t.activeEmp}</span>
-            <div className="w-10 h-10 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
+            <div className="w-10 h-10 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
               <UserCheck className="w-5 h-5" />
             </div>
           </div>
@@ -392,10 +414,43 @@ export default function HREmployee() {
           </div>
         </div>
 
-        {/* Card 2: Total Off-Boarding (Klik untuk expand list) */}
+        {/* Card 2: New Employee (month(Join Date) === month(today)) */}
+        <div
+          onClick={() => setShowNewEmpList(!showNewEmpList)}
+          className={`lg:col-span-4 bg-white rounded-3xl p-5 border transition-all duration-200 flex flex-col justify-between cursor-pointer select-none ${
+            showNewEmpList
+              ? 'border-indigo-300 ring-2 ring-indigo-100 shadow-md'
+              : 'border-gray-100 shadow-xs hover:border-indigo-200 hover:shadow-sm'
+          }`}
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-gray-500">{t.newEmpCard}</span>
+            <div className="w-10 h-10 rounded-2xl bg-indigo-50 text-[#5558E3] flex items-center justify-center shrink-0">
+              <UserPlus className="w-5 h-5" />
+            </div>
+          </div>
+          <div className="mt-4">
+            <div className="flex items-baseline justify-between">
+              <p className="text-3xl font-extrabold text-gray-900">{newEmployees.length}</p>
+              <ChevronDown
+                className={`w-4 h-4 text-[#5558E3] transition-transform duration-200 ${
+                  showNewEmpList ? 'rotate-180' : ''
+                }`}
+              />
+            </div>
+            <div className="mt-1.5 flex items-center justify-between gap-1">
+              <span className="inline-block text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-[#5558E3]">
+                New Hire
+              </span>
+              <span className="text-[10px] text-gray-400 font-medium">{t.clickToView}</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Card 3: Total Off-Boarding (Klik untuk expand list) */}
         <div
           onClick={() => setShowOffBoardingList(!showOffBoardingList)}
-          className={`md:col-span-3 bg-white rounded-3xl p-5 border transition-all duration-200 flex flex-col justify-between cursor-pointer select-none ${
+          className={`lg:col-span-4 bg-white rounded-3xl p-5 border transition-all duration-200 flex flex-col justify-between cursor-pointer select-none ${
             showOffBoardingList
               ? 'border-rose-300 ring-2 ring-rose-100 shadow-md'
               : 'border-gray-100 shadow-xs hover:border-rose-200 hover:shadow-sm'
@@ -403,7 +458,7 @@ export default function HREmployee() {
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-gray-500">{t.resignEmp}</span>
-            <div className="w-10 h-10 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center">
+            <div className="w-10 h-10 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
               <UserX className="w-5 h-5" />
             </div>
           </div>
@@ -425,8 +480,8 @@ export default function HREmployee() {
           </div>
         </div>
 
-        {/* Card 3: Grafik Donut Male & Female */}
-        <div className="md:col-span-6 bg-white rounded-3xl p-5 border border-gray-100 shadow-xs flex flex-col justify-between">
+        {/* Card 4: Grafik Donut Male & Female */}
+        <div className="sm:col-span-2 lg:col-span-12 bg-white rounded-3xl p-5 border border-gray-100 shadow-xs flex flex-col justify-between">
           <div className="flex items-center justify-between mb-3">
             <h3 className="text-xs font-bold text-gray-800 flex items-center gap-1.5">
               <PieChart className="w-4 h-4 text-[#5558E3]" />
@@ -481,6 +536,75 @@ export default function HREmployee() {
           </div>
         </div>
       </div>
+
+      {/* PANEL EXPAND: Daftar Karyawan Baru Bulan Ini (Muncul saat Card New Employee diklik) */}
+      {showNewEmpList && (
+        <div className="border-l-4 border-[#5558E3] bg-indigo-50/50 rounded-r-2xl rounded-l-md p-4 sm:p-5 shadow-xs transition-all">
+          <div className="flex items-center justify-between mb-3.5">
+            <div className="flex items-center gap-2">
+              <UserPlus className="w-4 h-4 text-[#5558E3]" />
+              <h4 className="font-bold text-indigo-950 text-sm">{t.newEmpTitle}</h4>
+              <span className="bg-indigo-200 text-indigo-900 text-[10px] font-black px-2 py-0.5 rounded-full">
+                {newEmployees.length}
+              </span>
+            </div>
+            <button
+              onClick={() => setShowNewEmpList(false)}
+              className="text-xs font-semibold text-[#5558E3] hover:underline cursor-pointer"
+            >
+              {currentLang === 'id' ? 'Tutup' : 'Close'}
+            </button>
+          </div>
+
+          {newEmployees.length > 0 ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+              {newEmployees.map((emp, idx) => (
+                <div
+                  key={idx}
+                  className="bg-white border border-indigo-100 rounded-xl p-3 flex items-center justify-between shadow-xs"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <img
+                      src={emp.photo}
+                      alt={emp.name}
+                      className="w-10 h-10 rounded-full object-cover border border-gray-200 bg-gray-50 shrink-0"
+                      onError={(e) => {
+                        e.target.src = 'https://cdn-icons-png.flaticon.com/128/1077/1077063.png';
+                      }}
+                    />
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-gray-900 truncate">{emp.name}</p>
+                      <p className="text-[11px] text-gray-500 truncate">{emp.jobTitle}</p>
+                      <div className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-50 text-[#5558E3] text-[10px] font-semibold">
+                        <Calendar className="w-3 h-3 shrink-0" />
+                        <span>
+                          {t.joinDateLabel}: <strong>{emp.joinDate}</strong>
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <a
+                    href={formatWhatsappUrl(emp.phone)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="w-8 h-8 rounded-full bg-green-50 flex items-center justify-center text-green-600 hover:bg-green-100 transition shrink-0 ml-2"
+                    title={t.chatWa}
+                  >
+                    <Phone className="w-4 h-4" />
+                  </a>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="text-xs text-indigo-900/70 italic py-2">
+              {currentLang === 'id'
+                ? 'Tidak ada karyawan baru pada bulan ini.'
+                : 'No new employees joined this month.'}
+            </p>
+          )}
+        </div>
+      )}
 
       {/* PANEL EXPAND: Daftar Karyawan Resign / Off-Boarding (Muncul saat Card Off-Boarding diklik) */}
       {showOffBoardingList && (

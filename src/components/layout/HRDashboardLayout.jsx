@@ -322,7 +322,7 @@ export default function HRDashboardLayout() {
     return publicHolidays
       .map(hol => {
         const rawDate = getCleanProp(hol, ['date', 'holiday_date', 'Date', 'Holiday Date', 'tanggal', 'start_date'], '');
-        const title = getCleanProp(hol, ['name', 'holiday_name', 'Name', 'Holiday Name', 'title', 'Title', 'keterangan', 'event', 'description'], 'Public Holiday');
+        const title = getCleanProp(hol, ['Remarks', 'remarks', 'remark', 'Remark', 'name', 'holiday_name', 'Name', 'Holiday Name', 'title', 'Title', 'keterangan', 'event', 'description'], 'Public Holiday');
         const parsed = parseHolidayDate(rawDate);
         return { raw: hol, title, rawDate, parsed };
       })
