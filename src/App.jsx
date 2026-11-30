@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import MainLayout from './components/layout/MainLayout';
+import HRDashboardLayout from './components/layout/HRDashboardLayout';
 import Login from './pages/Login';
 import Dashboard from './pages/Dashboard';
 import Attendance from './pages/Attendance';
@@ -82,13 +83,14 @@ function App() {
             <Route path="approval" element={<Approval />} />
             <Route path="directory" element={<EmployeeDirectory />} />
             <Route path="account" element={<Account />} />
-            <Route path="humanresources" element={<Humanresources />} />
-            <Route path="hr-employee" element={<HREmployee />} />
-            <Route path="payroll" element={<Payroll />} />
-            <Route path="organisation" element={<Organisation />} />
-            <Route path="public-holiday" element={<PublicHoliday />} />
         </Route>
-        
+        <Route element={<HRDashboardLayout />}>
+           <Route path="humanresources" element={<Humanresources />} />
+           <Route path="/hr-employee" element={<HREmployee />} />
+           <Route path="/payroll" element={<Payroll />} />
+           <Route path="/organisation" element={<Organisation />} />
+           <Route path="/public-holiday" element={<PublicHoliday />} />
+        </Route>
         {/* Fallback ke halaman utama jika URL tidak ditemukan */}
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
