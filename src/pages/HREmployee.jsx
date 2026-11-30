@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 
-const TABLE_EMPLOYEES = ['employee_directory', 'employee directory', 'Employee Directory', 'employees'];
+const TABLE_EMPLOYEES = ['employee_directory', 'employee-directory', 'employee directory', 'Employee Directory', 'employees'];
 const ITEMS_PER_PAGE = 12; // Jumlah kartu per halaman agar pas 3 baris x 4 kolom
 const EMPLOYEE_TYPES = ['Permanent', 'Contract', 'Daily Worker', 'Intern', 'Outsource'];
 
@@ -12,6 +12,35 @@ const formatWhatsappUrl = (phone) => {
   let clean = phone.replace(/[^0-9]/g, '');
   if (clean.startsWith('0')) clean = '62' + clean.slice(1);
   return `https://wa.me/${clean}`;
+};
+
+// Helper function untuk memformat tanggal Last Working Date seperti 29/Sep/2026
+const formatDisplayDate = (dateVal) => {
+  if (!dateVal || dateVal === '-') return '-';
+  const str = String(dateVal).trim();
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+  let dObj = null;
+  const mIso = str.match(/^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})/);
+  const mSlash = str.match(/^(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})/);
+
+  if (mIso) {
+    dObj = new Date(parseInt(mIso[1], 10), parseInt(mIso[2], 10) - 1, parseInt(mIso[3], 10));
+  } else if (mSlash) {
+    dObj = new Date(parseInt(mSlash[3], 10), parseInt(mSlash[2], 10) - 1, parseInt(mSlash[1], 10));
+  } else {
+    const parsed = new Date(str);
+    if (!isNaN(parsed.getTime())) dObj = parsed;
+  }
+
+  if (dObj && !isNaN(dObj.getTime())) {
+    const day = String(dObj.getDate()).padStart(2, '0');
+    const month = months[dObj.getMonth()];
+    const year = dObj.getFullYear();
+    return `${day}/${month}/${year}`;
+  }
+
+  return str;
 };
 
 // Komponen Kartu Karyawan (Bisa di-expand/collapse)
@@ -128,6 +157,9 @@ export default function EmployeeDirectory() {
     btnAddEmp: 'Tambah Karyawan',
     newEmpTitle: 'Karyawan Baru (Bulan Ini)',
     offEmpTitle: 'Resign / Off-Boarding',
+    lastWorkingDay: 'Hari Kerja Terakhir:',
+    closeStr: 'Tutup',
+    openStr: 'Buka',
     allDepts: 'Semua Departemen',
     allTypes: 'Semua Tipe Karyawan',
     searchPh: 'Cari karyawan...',
@@ -142,19 +174,11 @@ export default function EmployeeDirectory() {
     next: 'Selanjutnya',
     chatWa: 'Chat via WhatsApp',
     modalTitle: 'Tambah Karyawan Baru',
-    labelName: 'Nama Lengkap *',
-    labelEmpId: 'ID Karyawan *',
-    labelDept: 'Departemen',
-    labelJobTitle: 'Jabatan / Job Title',
-    labelEmpType: 'Tipe Karyawan',
-    labelEmail: 'Email Kerja',
-    labelPhone: 'Nomor Telepon / WA',
-    labelJoinDate: 'Tanggal Bergabung',
-    labelStatus: 'Status',
+    modalSubtitle: 'Isi seluruh kolom dari tabel',
     btnCancel: 'Batal',
     btnSave: 'Simpan',
     btnSaving: 'Menyimpan...',
-    errRequired: 'Nama dan ID Karyawan wajib diisi.',
+    errRequired: 'Mohon isi minimal nama atau ID karyawan.',
     errSave: 'Gagal menyimpan data karyawan: '
   } : {
     loadingRec: 'Loading directory records...',
@@ -165,6 +189,9 @@ export default function EmployeeDirectory() {
     btnAddEmp: 'Add Employee',
     newEmpTitle: 'New Employees (This Month)',
     offEmpTitle: 'Resign / Off-Boarding',
+    lastWorkingDay: 'Last Working Day:',
+    closeStr: 'Close',
+    openStr: 'Open',
     allDepts: 'All Departments',
     allTypes: 'All Employee Types',
     searchPh: 'Search employee...',
@@ -179,26 +206,19 @@ export default function EmployeeDirectory() {
     next: 'Next',
     chatWa: 'Chat via WhatsApp',
     modalTitle: 'Add New Employee',
-    labelName: 'Full Name *',
-    labelEmpId: 'Employee ID *',
-    labelDept: 'Department',
-    labelJobTitle: 'Job Title',
-    labelEmpType: 'Employee Type',
-    labelEmail: 'Work Email',
-    labelPhone: 'Phone / WhatsApp',
-    labelJoinDate: 'Join Date',
-    labelStatus: 'Status',
+    modalSubtitle: 'Fill all columns from table',
     btnCancel: 'Cancel',
     btnSave: 'Save',
     btnSaving: 'Saving...',
-    errRequired: 'Name and Employee ID are required.',
+    errRequired: 'Please fill in at least a name or employee ID.',
     errSave: 'Failed to save employee: '
   };
 
   const [employees, setEmployees] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
   const [departments, setDepartments] = useState([]);
-  const [activeTableName, setActiveTableName] = useState(TABLE_EMPLOYEES[0]);
+  const [activeTableName, setActiveTableName] = useState('employee_directory');
+  const [tableColumns, setTableColumns] = useState([]);
 
   const [deptFilter, setDeptFilter] = useState('');
   const [empTypeFilter, setEmpTypeFilter] = useState('');
@@ -210,21 +230,11 @@ export default function EmployeeDirectory() {
   const [showNewEmp, setShowNewEmp] = useState(true);
   const [showOffEmp, setShowOffEmp] = useState(true);
 
-  // State untuk Modal Add Employee
+  // State untuk Modal Add Employee (dinamis mencakup semua kolom dari employee_directory)
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [formError, setFormError] = useState('');
-  const [newEmpForm, setNewEmpForm] = useState({
-    name: '',
-    empId: '',
-    dept: '',
-    jobTitle: '',
-    empType: 'Permanent',
-    workEmail: '',
-    phone: '',
-    joinDate: new Date().toISOString().split('T')[0],
-    status: 'Active'
-  });
+  const [dynamicForm, setDynamicForm] = useState({});
 
   const getPropCaseInsensitive = (obj, candidateNames, fallback = '') => {
     if (!obj) return fallback;
@@ -280,6 +290,13 @@ export default function EmployeeDirectory() {
       }
 
       if (rawData.length > 0) {
+        // Ambil semua nama kolom yang ada di tabel employee_directory
+        const allColSet = new Set();
+        rawData.forEach(row => {
+          Object.keys(row).forEach(k => allColSet.add(k));
+        });
+        setTableColumns(Array.from(allColSet));
+
         const defaultAvatar = 'https://cdn-icons-png.flaticon.com/128/1077/1077063.png';
 
         let formattedData = rawData.map(emp => {
@@ -295,8 +312,9 @@ export default function EmployeeDirectory() {
           const photo = getPropCaseInsensitive(emp, ['link', 'Link', 'photo', 'picture', 'avatar'], defaultAvatar);
           const comp = getPropCaseInsensitive(emp, ['company', 'Company Name', 'companyuid', 'company_uid'], '').trim().toLowerCase();
           const joinDate = getPropCaseInsensitive(emp, ['join date', 'joindate', 'Join Date', 'date_of_joining'], '');
+          const lastWorkingDate = getPropCaseInsensitive(emp, ['Last Working Date', 'last_working_date', 'last working date', 'lastworkingdate', 'Last Working Day', 'last_working_day'], '');
 
-          return { name, dept, jobTitle, empId, empType, email, workEmail, phone, status, photo, comp, joinDate, raw: emp };
+          return { name, dept, jobTitle, empId, empType, email, workEmail, phone, status, photo, comp, joinDate, lastWorkingDate, raw: emp };
         });
 
         if (userCompany) {
@@ -326,59 +344,71 @@ export default function EmployeeDirectory() {
     setCurrentPage(1);
   }, [deptFilter, empTypeFilter, statusFilter, searchQuery]);
 
+  // Daftar kolom form yang diurutkan dan menyertakan fallback jika tabel masih kosong
+  const editableColumns = useMemo(() => {
+    const fallbackCols = [
+      'employee_id', 'name', 'department', 'job_title', 'employee_type',
+      'email', 'work_email', 'phone_number', 'join_date', 'Last Working Date',
+      'status', 'company', 'link'
+    ];
+    const sourceCols = tableColumns.length > 0 ? tableColumns : fallbackCols;
+    // Sembunyikan kolom auto-generated system seperti id (jika numeric PK), created_at, updated_at
+    return sourceCols.filter(col => {
+      const norm = col.toLowerCase().replace(/[\s_-]/g, '');
+      if (norm === 'createdat' || norm === 'updatedat' || norm === 'uuid') return false;
+      if (norm === 'id') {
+        const sampleVal = employees[0]?.raw?.[col];
+        // Jika 'id' adalah angka auto-increment, lewati; jika string employee ID, tampilkan
+        if (typeof sampleVal === 'number') return false;
+      }
+      return true;
+    });
+  }, [tableColumns, employees]);
+
   const handleOpenAddModal = () => {
     setFormError('');
-    setNewEmpForm({
-      name: '',
-      empId: '',
-      dept: departments[0] || '',
-      jobTitle: '',
-      empType: 'Permanent',
-      workEmail: '',
-      phone: '',
-      joinDate: new Date().toISOString().split('T')[0],
-      status: 'Active'
+    const rawUserCompany = getPropCaseInsensitive(currentUser, ['company', 'Company Name', 'companyuid'], '');
+    const initialValues = {};
+
+    editableColumns.forEach(col => {
+      const norm = col.toLowerCase().replace(/[\s_-]/g, '');
+      if (norm === 'status') {
+        initialValues[col] = 'Active';
+      } else if (norm.includes('employeetype') || norm === 'type' || norm.includes('employmenttype')) {
+        initialValues[col] = 'Permanent';
+      } else if (norm === 'company' || norm === 'companyname' || norm === 'companyuid') {
+        initialValues[col] = rawUserCompany;
+      } else if (norm.includes('joindate') || norm.includes('dateofjoining')) {
+        initialValues[col] = new Date().toISOString().split('T')[0];
+      } else {
+        initialValues[col] = '';
+      }
     });
+
+    setDynamicForm(initialValues);
     setIsAddModalOpen(true);
   };
 
   const handleSaveEmployee = async (e) => {
     e.preventDefault();
-    if (!newEmpForm.name.trim() || !newEmpForm.empId.trim()) {
-      setFormError(t.errRequired);
-      return;
-    }
-
     setIsSaving(true);
     setFormError('');
 
-    const rawUserCompany = getPropCaseInsensitive(currentUser, ['company', 'Company Name', 'companyuid'], '');
-
     try {
-      // Menyesuaikan struktur kolom dari data yang sudah ada di tabel jika tersedia
-      const sampleKeys = employees[0]?.raw ? Object.keys(employees[0].raw) : [];
-      const resolveKey = (candidates, defaultKey) => {
-        for (const cand of candidates) {
-          const found = sampleKeys.find(k => k.toLowerCase().replace(/[\s_-]/g, '') === cand.toLowerCase().replace(/[\s_-]/g, ''));
-          if (found) return found;
+      const payload = {};
+      let hasAnyValue = false;
+
+      Object.entries(dynamicForm).forEach(([key, val]) => {
+        if (val !== '' && val !== null && val !== undefined) {
+          payload[key] = typeof val === 'string' ? val.trim() : val;
+          hasAnyValue = true;
         }
-        return defaultKey;
-      };
+      });
 
-      const payload = {
-        [resolveKey(['name', 'nama', 'fullname', 'full_name'], 'name')]: newEmpForm.name.trim(),
-        [resolveKey(['employee id', 'employee_id', 'employeeid'], 'employee_id')]: newEmpForm.empId.trim(),
-        [resolveKey(['department', 'Department', 'dept'], 'department')]: newEmpForm.dept.trim() || 'General',
-        [resolveKey(['job title', 'job_title', 'Job Title', 'position'], 'job_title')]: newEmpForm.jobTitle.trim() || '-',
-        [resolveKey(['employee type', 'employee_type', 'employeetype', 'type'], 'employee_type')]: newEmpForm.empType,
-        [resolveKey(['Employee work email', 'work_email', 'work email', 'email'], 'work_email')]: newEmpForm.workEmail.trim() || '-',
-        [resolveKey(['phone number', 'phone_number', 'phone', 'telepon'], 'phone_number')]: newEmpForm.phone.trim() || '-',
-        [resolveKey(['join date', 'joindate', 'Join Date', 'date_of_joining'], 'join_date')]: newEmpForm.joinDate,
-        [resolveKey(['status', 'Status'], 'status')]: newEmpForm.status,
-      };
-
-      if (rawUserCompany) {
-        payload[resolveKey(['company', 'Company Name', 'companyuid', 'company_uid'], 'company')] = rawUserCompany;
+      if (!hasAnyValue) {
+        setFormError(t.errRequired);
+        setIsSaving(false);
+        return;
       }
 
       const { error } = await supabase.from(activeTableName).insert([payload]);
@@ -391,6 +421,19 @@ export default function EmployeeDirectory() {
     } finally {
       setIsSaving(false);
     }
+  };
+
+  const formatColumnLabel = (colName) => {
+    return colName
+      .replace(/[_-]/g, ' ')
+      .replace(/\b\w/g, char => char.toUpperCase());
+  };
+
+  const getFieldInputType = (colName) => {
+    const norm = colName.toLowerCase().replace(/[\s_-]/g, '');
+    if (norm.includes('date') || norm.includes('dob') || norm.includes('birth')) return 'date';
+    if (norm.includes('email')) return 'email';
+    return 'text';
   };
 
   const newEmployees = useMemo(() => {
@@ -487,7 +530,7 @@ export default function EmployeeDirectory() {
     <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-3.5 sm:p-6 relative">
       {isLoading && (
         <div className="absolute inset-0 bg-white bg-opacity-70 z-20 flex flex-col items-center justify-center rounded-2xl backdrop-blur-sm">
-          <svg className="animate-spin h-8 w-8 text-blue-600 mb-2" xmlns="http://www.w3.org/200/svg" fill="none" viewBox="0 0 24 24">
+          <svg className="animate-spin h-8 w-8 text-blue-600 mb-2" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
             <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
             <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
           </svg>
@@ -603,32 +646,50 @@ export default function EmployeeDirectory() {
                 {offBoardingEmployees.length}
               </span>
             </div>
-            <svg className={`w-5 h-5 text-red-600 transition-transform duration-200 ${showOffEmp ? 'transform rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7"></path>
-            </svg>
+            <span className="text-xs font-semibold text-red-600 hover:text-red-700">
+              {showOffEmp ? t.closeStr : t.openStr}
+            </span>
           </div>
 
           {showOffEmp && (
-            <div className="p-3 sm:p-4 pt-0 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            <div className="p-3 sm:p-4 pt-0 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
               {offBoardingEmployees.map((emp, i) => (
-                <div key={i} className="bg-white border border-gray-100 rounded-lg p-2.5 flex items-center justify-between shadow-xs">
+                <div key={i} className="bg-white border border-red-100/80 rounded-2xl p-3.5 flex items-center justify-between shadow-xs">
                   <div className="flex items-center gap-3 min-w-0">
                     <img 
                       src={emp.photo} 
                       alt={emp.name} 
-                      className="w-10 h-10 rounded-full object-cover border border-gray-200 bg-gray-50 shrink-0" 
+                      className="w-12 h-12 rounded-full object-cover border border-gray-200 bg-gray-50 shrink-0" 
                       onError={(e) => { e.target.src = 'https://cdn-icons-png.flaticon.com/128/1077/1077063.png'; }} 
                     />
                     <div className="min-w-0">
-                      <p className="text-xs font-bold text-gray-900 break-words whitespace-normal">{emp.name}</p>
-                      <p className="text-[11px] text-gray-500 truncate">{emp.jobTitle}</p>
+                      <p className="text-sm font-bold text-gray-900 truncate" title={emp.name}>
+                        {emp.name}
+                      </p>
+                      <p className="text-xs text-gray-500 truncate mb-2" title={emp.jobTitle}>
+                        {emp.jobTitle}
+                      </p>
+
+                      {/* Badge Last Working Day sesuai gambar referensi */}
+                      <div className="bg-rose-50/90 border border-rose-100 rounded-xl px-2.5 py-1.5 flex items-center gap-2 w-fit">
+                        <svg className="w-4 h-4 text-rose-600 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path>
+                        </svg>
+                        <div className="text-[11px] leading-tight">
+                          <p className="text-rose-600 font-medium">{t.lastWorkingDay}</p>
+                          <p className="text-rose-700 font-bold mt-0.5">
+                            {formatDisplayDate(emp.lastWorkingDate)}
+                          </p>
+                        </div>
+                      </div>
                     </div>
                   </div>
+
                   <a 
                     href={formatWhatsappUrl(emp.phone)} 
                     target="_blank" 
                     rel="noreferrer" 
-                    className="w-8 h-8 rounded-full bg-green-50 flex items-center justify-center text-green-600 hover:bg-green-100 transition shrink-0 ml-2"
+                    className="w-9 h-9 rounded-full bg-green-50 flex items-center justify-center text-green-600 hover:bg-green-100 transition shrink-0 ml-2"
                     title={t.chatWa}
                   >
                     <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -795,12 +856,17 @@ export default function EmployeeDirectory() {
         </div>
       )}
 
-      {/* Modal Add Employee */}
+      {/* Modal Add Employee - Menampilkan Semua Kolom dari employee_directory */}
       {isAddModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4">
-          <div className="bg-white rounded-2xl shadow-xl border border-gray-200 w-full max-w-lg overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+          <div className="bg-white rounded-2xl shadow-xl border border-gray-200 w-full max-w-3xl overflow-hidden">
             <div className="flex items-center justify-between px-5 py-4 border-b border-gray-100">
-              <h4 className="text-base font-bold text-gray-900">{t.modalTitle}</h4>
+              <div>
+                <h4 className="text-base font-bold text-gray-900">{t.modalTitle}</h4>
+                <p className="text-[11px] text-gray-500 mt-0.5">
+                  {t.modalSubtitle} <span className="font-mono font-semibold text-gray-700">{activeTableName}</span> ({editableColumns.length} kolom)
+                </p>
+              </div>
               <button
                 type="button"
                 onClick={() => setIsAddModalOpen(false)}
@@ -812,120 +878,94 @@ export default function EmployeeDirectory() {
               </button>
             </div>
 
-            <form onSubmit={handleSaveEmployee} className="p-5 space-y-3.5 max-h-[80vh] overflow-y-auto">
+            <form onSubmit={handleSaveEmployee} className="p-5 space-y-4">
               {formError && (
                 <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-medium">
                   {formError}
                 </div>
               )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">{t.labelName}</label>
-                  <input
-                    type="text"
-                    required
-                    value={newEmpForm.name}
-                    onChange={(e) => setNewEmpForm({ ...newEmpForm, name: e.target.value })}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none"
-                  />
-                </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 max-h-[65vh] overflow-y-auto pr-1">
+                {editableColumns.map((col) => {
+                  const norm = col.toLowerCase().replace(/[\s_-]/g, '');
+                  const labelText = formatColumnLabel(col);
+                  const inputType = getFieldInputType(col);
 
-                <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">{t.labelEmpId}</label>
-                  <input
-                    type="text"
-                    required
-                    value={newEmpForm.empId}
-                    onChange={(e) => setNewEmpForm({ ...newEmpForm, empId: e.target.value })}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none"
-                  />
-                </div>
-              </div>
+                  if (norm.includes('employeetype') || norm === 'type' || norm.includes('employmenttype')) {
+                    return (
+                      <div key={col}>
+                        <label className="block text-xs font-semibold text-gray-700 mb-1" title={col}>
+                          {labelText}
+                        </label>
+                        <select
+                          value={dynamicForm[col] ?? ''}
+                          onChange={(e) => setDynamicForm({ ...dynamicForm, [col]: e.target.value })}
+                          className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none cursor-pointer"
+                        >
+                          <option value="">-- Pilih --</option>
+                          {EMPLOYEE_TYPES.map(type => (
+                            <option key={type} value={type}>{type}</option>
+                          ))}
+                        </select>
+                      </div>
+                    );
+                  }
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">{t.labelDept}</label>
-                  <input
-                    type="text"
-                    list="dept-suggestions"
-                    value={newEmpForm.dept}
-                    onChange={(e) => setNewEmpForm({ ...newEmpForm, dept: e.target.value })}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none"
-                  />
-                  <datalist id="dept-suggestions">
-                    {departments.map(d => <option key={d} value={d} />)}
-                  </datalist>
-                </div>
+                  if (norm === 'status') {
+                    return (
+                      <div key={col}>
+                        <label className="block text-xs font-semibold text-gray-700 mb-1" title={col}>
+                          {labelText}
+                        </label>
+                        <select
+                          value={dynamicForm[col] ?? 'Active'}
+                          onChange={(e) => setDynamicForm({ ...dynamicForm, [col]: e.target.value })}
+                          className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none cursor-pointer"
+                        >
+                          <option value="Active">Active</option>
+                          <option value="Inactive">Inactive</option>
+                          <option value="Resign">Resign</option>
+                          <option value="Off-Boarding">Off-Boarding</option>
+                        </select>
+                      </div>
+                    );
+                  }
 
-                <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">{t.labelJobTitle}</label>
-                  <input
-                    type="text"
-                    value={newEmpForm.jobTitle}
-                    onChange={(e) => setNewEmpForm({ ...newEmpForm, jobTitle: e.target.value })}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none"
-                  />
-                </div>
-              </div>
+                  if (norm === 'department' || norm === 'dept') {
+                    return (
+                      <div key={col}>
+                        <label className="block text-xs font-semibold text-gray-700 mb-1" title={col}>
+                          {labelText}
+                        </label>
+                        <input
+                          type="text"
+                          list="dept-suggestions-all"
+                          value={dynamicForm[col] ?? ''}
+                          onChange={(e) => setDynamicForm({ ...dynamicForm, [col]: e.target.value })}
+                          className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                        />
+                        <datalist id="dept-suggestions-all">
+                          {departments.map(d => <option key={d} value={d} />)}
+                        </datalist>
+                      </div>
+                    );
+                  }
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">{t.labelEmpType}</label>
-                  <select
-                    value={newEmpForm.empType}
-                    onChange={(e) => setNewEmpForm({ ...newEmpForm, empType: e.target.value })}
-                    className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none cursor-pointer"
-                  >
-                    {EMPLOYEE_TYPES.map(type => (
-                      <option key={type} value={type}>{type}</option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">{t.labelStatus}</label>
-                  <select
-                    value={newEmpForm.status}
-                    onChange={(e) => setNewEmpForm({ ...newEmpForm, status: e.target.value })}
-                    className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none cursor-pointer"
-                  >
-                    <option value="Active">Active</option>
-                    <option value="Inactive">Inactive</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">{t.labelEmail}</label>
-                  <input
-                    type="email"
-                    value={newEmpForm.workEmail}
-                    onChange={(e) => setNewEmpForm({ ...newEmpForm, workEmail: e.target.value })}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">{t.labelPhone}</label>
-                  <input
-                    type="text"
-                    value={newEmpForm.phone}
-                    onChange={(e) => setNewEmpForm({ ...newEmpForm, phone: e.target.value })}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-gray-700 mb-1">{t.labelJoinDate}</label>
-                <input
-                  type="date"
-                  value={newEmpForm.joinDate}
-                  onChange={(e) => setNewEmpForm({ ...newEmpForm, joinDate: e.target.value })}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none"
-                />
+                  return (
+                    <div key={col}>
+                      <label className="block text-xs font-semibold text-gray-700 mb-1 truncate" title={col}>
+                        {labelText}
+                      </label>
+                      <input
+                        type={inputType}
+                        value={dynamicForm[col] ?? ''}
+                        onChange={(e) => setDynamicForm({ ...dynamicForm, [col]: e.target.value })}
+                        placeholder={col}
+                        className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                      />
+                    </div>
+                  );
+                })}
               </div>
 
               <div className="flex justify-end gap-2 pt-3 border-t border-gray-100">
