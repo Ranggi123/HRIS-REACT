@@ -90,7 +90,14 @@ export default function HRDashboardLayout() {
 
           const { data: empData, error } = await supabase.from('employee_directory').select('*').limit(3000);
           if (!error && empData && empData.length > 0) {
-            const sorted = empData.sort((a, b) => {
+            const hrOnly = empData.filter(emp => {
+              const dept = getCleanProp(emp, ['Department', 'department', 'dept'], '')
+                .replace(/\s+/g, ' ')
+                .trim()
+                .toLowerCase();
+              return dept === 'human resources' || dept === 'human resource';
+            });
+            const sorted = hrOnly.sort((a, b) => {
               const nameA = getCleanProp(a, ['Name', 'name', 'nama', 'fullname', 'full_name'], '');
               const nameB = getCleanProp(b, ['Name', 'name', 'nama', 'fullname', 'full_name'], '');
               return nameA.localeCompare(nameB);
