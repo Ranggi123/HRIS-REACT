@@ -110,12 +110,26 @@ export default function EmployeeDirectory() {
     modalTitle: 'Tambah Karyawan Baru',
     modalSubtitle: 'Isi seluruh kolom dari tabel',
     detailModalTitle: 'Detail Lengkap Karyawan',
+    editModalTitle: 'Edit Data Karyawan',
+    btnEdit: 'Edit',
+    btnOffBoarding: 'Off-Boarding',
+    btnInactive: 'Inactive',
+    offBoardingTitle: 'Proses Off-Boarding Karyawan',
+    inactiveTitle: 'Proses Nonaktifkan Karyawan (Inactive)',
+    labelPersonalEmail: 'Personal Email',
+    labelBpjsTk: 'Have you off-boarded them for BPJS Ketenagakerjaan Status',
+    labelBpjsKes: 'Have you off-boarded them for BPJS Kesehatan Status',
+    labelServiceCharge: 'Have you paid the last Service charge?',
+    labelStatus: 'Status',
+    reqEntry: 'This entry is required',
+    btnSaveChanges: 'Simpan Perubahan',
     btnCancel: 'Batal',
     btnClose: 'Tutup',
     btnSave: 'Simpan',
     btnSaving: 'Menyimpan...',
     errRequired: 'Mohon isi minimal nama atau ID karyawan.',
     errSave: 'Gagal menyimpan data karyawan: ',
+    errUpdate: 'Gagal memperbarui data karyawan: ',
     colEmpId: 'ID Karyawan',
     colPhoto: 'Foto',
     colName: 'Nama',
@@ -149,12 +163,26 @@ export default function EmployeeDirectory() {
     modalTitle: 'Add New Employee',
     modalSubtitle: 'Fill all columns from table',
     detailModalTitle: 'Employee Full Details',
+    editModalTitle: 'Edit Employee Details',
+    btnEdit: 'Edit',
+    btnOffBoarding: 'Off-Boarding',
+    btnInactive: 'Inactive',
+    offBoardingTitle: 'Employee Off-Boarding Process',
+    inactiveTitle: 'Set Employee to Inactive',
+    labelPersonalEmail: 'Personal Email',
+    labelBpjsTk: 'Have you off-boarded them for BPJS Ketenagakerjaan Status',
+    labelBpjsKes: 'Have you off-boarded them for BPJS Kesehatan Status',
+    labelServiceCharge: 'Have you paid the last Service charge?',
+    labelStatus: 'Status',
+    reqEntry: 'This entry is required',
+    btnSaveChanges: 'Save Changes',
     btnCancel: 'Cancel',
     btnClose: 'Close',
     btnSave: 'Save',
     btnSaving: 'Saving...',
     errRequired: 'Please fill in at least a name or employee ID.',
     errSave: 'Failed to save employee: ',
+    errUpdate: 'Failed to update employee: ',
     colEmpId: 'Employee ID',
     colPhoto: 'Photo',
     colName: 'Name',
@@ -183,8 +211,23 @@ export default function EmployeeDirectory() {
   const [showNewEmp, setShowNewEmp] = useState(true);
   const [showOffEmp, setShowOffEmp] = useState(true);
 
-  // State untuk Modal Detail Karyawan (muncul saat baris diklik, tertutup saat klik luar)
+  // State untuk Modal Detail & Edit Karyawan (muncul saat baris diklik, tertutup saat klik luar)
   const [selectedEmployee, setSelectedEmployee] = useState(null);
+  const [isEditingDetail, setIsEditingDetail] = useState(false);
+  const [editForm, setEditForm] = useState({});
+  const [isUpdating, setIsUpdating] = useState(false);
+  const [editError, setEditError] = useState('');
+
+  // State untuk form transisi status (Off-Boarding / Inactive)
+  const [statusModalMode, setStatusModalMode] = useState(null); // 'Off-Boarding' | 'Inactive' | null
+  const [statusForm, setStatusForm] = useState({
+    personalEmail: '',
+    bpjsTk: '',
+    bpjsKes: '',
+    serviceCharge: '',
+    status: 'Off-Boarding'
+  });
+  const [statusTouched, setStatusTouched] = useState(false);
 
   // State untuk Modal Add Employee
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -192,17 +235,263 @@ export default function EmployeeDirectory() {
   const [formError, setFormError] = useState('');
   const [dynamicForm, setDynamicForm] = useState({});
 
+  const handleSelectEmployee = (emp) => {
+    setSelectedEmployee(emp);
+    setIsEditingDetail(false);
+    setStatusModalMode(null);
+    setStatusTouched(false);
+    setEditError('');
+    setEditForm(emp?.raw ? { ...emp.raw } : {});
+  };
+
+  const handleCloseDetailModal = () => {
+    if (isUpdating) return;
+    setSelectedEmployee(null);
+    setIsEditingDetail(false);
+    setStatusModalMode(null);
+    setStatusTouched(false);
+    setEditError('');
+  };
+
+  const handleOpenStatusWorkflow = (targetMode) => {
+    if (!selectedEmployee) return;
+    setEditError('');
+    setIsEditingDetail(false);
+    setStatusTouched(false);
+    const rawObj = selectedEmployee.raw || {};
+    const existingPersonalEmail = getPropCaseInsensitive(
+      rawObj,
+      ['Personal Email', 'personal_email', 'personalemail', 'email', 'Email'],
+      selectedEmployee.email !== '-' ? selectedEmployee.email : ''
+    );
+    const existingBpjsTk = getPropCaseInsensitive(
+      rawObj,
+      [
+        'Have you off-boarded them for BPJS Ketenagakerjaan Status',
+        'bpjs_ketenagakerjaan_status',
+        'bpjs_tk_status',
+        'bpjs_ketenagakerjaan'
+      ],
+      ''
+    );
+    const existingBpjsKes = getPropCaseInsensitive(
+      rawObj,
+      [
+        'Have you off-boarded them for BPJS Kesehatan Status',
+        'bpjs_kesehatan_status',
+        'bpjs_kes_status',
+        'bpjs_kesehatan'
+      ],
+      ''
+    );
+    const existingServiceCharge = getPropCaseInsensitive(
+      rawObj,
+      [
+        'Have you paid the last Service charge?',
+        'Have you paid the last Service charge',
+        'paid_last_service_charge',
+        'service_charge_paid',
+        'last_service_charge'
+      ],
+      ''
+    );
+
+    setStatusForm({
+      personalEmail: existingPersonalEmail,
+      bpjsTk: existingBpjsTk === 'Yes' || existingBpjsTk === 'No' ? existingBpjsTk : '',
+      bpjsKes: existingBpjsKes === 'Yes' || existingBpjsKes === 'No' ? existingBpjsKes : '',
+      serviceCharge: existingServiceCharge === 'Yes' || existingServiceCharge === 'No' ? existingServiceCharge : '',
+      status: targetMode
+    });
+    setStatusModalMode(targetMode);
+  };
+
+  const handleSaveStatusWorkflow = async (e) => {
+    e.preventDefault();
+    if (!selectedEmployee || !statusModalMode) return;
+    setStatusTouched(true);
+
+    if (
+      !statusForm.personalEmail.trim() ||
+      !statusForm.bpjsTk ||
+      !statusForm.bpjsKes ||
+      !statusForm.serviceCharge ||
+      !statusForm.status
+    ) {
+      return;
+    }
+
+    setIsUpdating(true);
+    setEditError('');
+
+    try {
+      const rawObj = selectedEmployee.raw || {};
+      const allKeys = Object.keys(rawObj);
+      const resolveExistingKey = (candidates) => {
+        for (const cand of candidates) {
+          const normCand = cand.toLowerCase().replace(/[^a-z0-9]/g, '');
+          const found = allKeys.find(k => k.toLowerCase().replace(/[^a-z0-9]/g, '') === normCand);
+          if (found) return found;
+        }
+        return null;
+      };
+
+      const payload = {};
+
+      const personalEmailKey = resolveExistingKey(['Personal Email', 'personal_email', 'personalemail']);
+      if (personalEmailKey) payload[personalEmailKey] = statusForm.personalEmail.trim();
+
+      const bpjsTkKey = resolveExistingKey([
+        'Have you off-boarded them for BPJS Ketenagakerjaan Status',
+        'bpjs_ketenagakerjaan_status',
+        'bpjs_tk_status',
+        'bpjs_ketenagakerjaan'
+      ]);
+      if (bpjsTkKey) payload[bpjsTkKey] = statusForm.bpjsTk;
+
+      const bpjsKesKey = resolveExistingKey([
+        'Have you off-boarded them for BPJS Kesehatan Status',
+        'bpjs_kesehatan_status',
+        'bpjs_kes_status',
+        'bpjs_kesehatan'
+      ]);
+      if (bpjsKesKey) payload[bpjsKesKey] = statusForm.bpjsKes;
+
+      const serviceChargeKey = resolveExistingKey([
+        'Have you paid the last Service charge?',
+        'Have you paid the last Service charge',
+        'paid_last_service_charge',
+        'service_charge_paid',
+        'last_service_charge'
+      ]);
+      if (serviceChargeKey) payload[serviceChargeKey] = statusForm.serviceCharge;
+
+      const statusKey = resolveExistingKey(['status', 'Status', 'STATUS']) || 'status';
+      payload[statusKey] = statusForm.status;
+
+      const idKey = allKeys.find(k => k.toLowerCase() === 'id');
+      const empIdKey = allKeys.find(k => ['employeeid', 'employee_id', 'employee id'].includes(k.toLowerCase()));
+      const emailKey = allKeys.find(k => ['email', 'work_email', 'work email', 'employeeworkemail'].includes(k.toLowerCase().replace(/[\s_-]/g, '')));
+
+      let query = supabase.from(activeTableName).update(payload);
+
+      if (idKey && rawObj[idKey] !== null && rawObj[idKey] !== undefined && String(rawObj[idKey]).trim() !== '') {
+        query = query.eq(idKey, rawObj[idKey]);
+      } else if (empIdKey && rawObj[empIdKey] !== null && rawObj[empIdKey] !== undefined && String(rawObj[empIdKey]).trim() !== '') {
+        query = query.eq(empIdKey, rawObj[empIdKey]);
+      } else if (emailKey && rawObj[emailKey] !== null && rawObj[emailKey] !== undefined && String(rawObj[emailKey]).trim() !== '') {
+        query = query.eq(emailKey, rawObj[emailKey]);
+      } else {
+        const matchEntries = Object.entries(rawObj).filter(([k, v]) => v !== null && v !== undefined && String(v).trim() !== '').slice(0, 3);
+        matchEntries.forEach(([k, v]) => {
+          query = query.eq(k, v);
+        });
+      }
+
+      const { error } = await query;
+      if (error) throw error;
+
+      setStatusModalMode(null);
+      setSelectedEmployee(null);
+      await fetchDirectory();
+    } catch (err) {
+      setEditError(t.errUpdate + (err.message || 'Unknown error'));
+    } finally {
+      setIsUpdating(false);
+    }
+  };
+
+  const handleStartEditDetail = () => {
+    setEditError('');
+    const initialEdit = {};
+    const sourceObj = selectedEmployee?.raw || {};
+    const colsToUse = tableColumns.length > 0 ? tableColumns : Object.keys(sourceObj);
+
+    colsToUse.forEach((col) => {
+      const val = sourceObj[col];
+      const inputType = getFieldInputType(col);
+      if (inputType === 'date' && val) {
+        const parsed = parseFlexibleDate(val);
+        if (parsed && !isNaN(parsed.getTime())) {
+          const y = parsed.getFullYear();
+          const m = String(parsed.getMonth() + 1).padStart(2, '0');
+          const d = String(parsed.getDate()).padStart(2, '0');
+          initialEdit[col] = `${y}-${m}-${d}`;
+        } else {
+          initialEdit[col] = String(val);
+        }
+      } else {
+        initialEdit[col] = val !== null && val !== undefined ? String(val) : '';
+      }
+    });
+
+    setEditForm(initialEdit);
+    setIsEditingDetail(true);
+  };
+
+  const handleUpdateEmployee = async (e) => {
+    e.preventDefault();
+    if (!selectedEmployee) return;
+    setIsUpdating(true);
+    setEditError('');
+
+    try {
+      const rawObj = selectedEmployee.raw || {};
+      const payload = {};
+
+      editableColumns.forEach((col) => {
+        if (Object.prototype.hasOwnProperty.call(editForm, col)) {
+          const val = editForm[col];
+          payload[col] = typeof val === 'string' ? (val.trim() === '' ? null : val.trim()) : val;
+        }
+      });
+
+      // Tentukan kunci identifikasi baris di Supabase (prioritas: id -> employee_id -> email -> fallback match)
+      const allKeys = Object.keys(rawObj);
+      const idKey = allKeys.find(k => k.toLowerCase() === 'id');
+      const empIdKey = allKeys.find(k => ['employeeid', 'employee_id', 'employee id'].includes(k.toLowerCase()));
+      const emailKey = allKeys.find(k => ['email', 'work_email', 'work email', 'employeeworkemail'].includes(k.toLowerCase().replace(/[\s_-]/g, '')));
+
+      let query = supabase.from(activeTableName).update(payload);
+
+      if (idKey && rawObj[idKey] !== null && rawObj[idKey] !== undefined && String(rawObj[idKey]).trim() !== '') {
+        query = query.eq(idKey, rawObj[idKey]);
+      } else if (empIdKey && rawObj[empIdKey] !== null && rawObj[empIdKey] !== undefined && String(rawObj[empIdKey]).trim() !== '') {
+        query = query.eq(empIdKey, rawObj[empIdKey]);
+      } else if (emailKey && rawObj[emailKey] !== null && rawObj[emailKey] !== undefined && String(rawObj[emailKey]).trim() !== '') {
+        query = query.eq(emailKey, rawObj[emailKey]);
+      } else {
+        // Fallback: cocokkan beberapa kolom non-null yang ada
+        const matchEntries = Object.entries(rawObj).filter(([k, v]) => v !== null && v !== undefined && String(v).trim() !== '').slice(0, 3);
+        matchEntries.forEach(([k, v]) => {
+          query = query.eq(k, v);
+        });
+      }
+
+      const { error } = await query;
+      if (error) throw error;
+
+      setIsEditingDetail(false);
+      setSelectedEmployee(null);
+      await fetchDirectory();
+    } catch (err) {
+      setEditError(t.errUpdate + (err.message || 'Unknown error'));
+    } finally {
+      setIsUpdating(false);
+    }
+  };
+
   // Tutup modal detail / add saat tombol Escape ditekan
   useEffect(() => {
     const handleKeyDown = (e) => {
       if (e.key === 'Escape') {
-        if (selectedEmployee) setSelectedEmployee(null);
+        if (selectedEmployee && !isUpdating) handleCloseDetailModal();
         if (isAddModalOpen && !isSaving) setIsAddModalOpen(false);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectedEmployee, isAddModalOpen, isSaving]);
+  }, [selectedEmployee, isAddModalOpen, isSaving, isUpdating]);
 
   const getPropCaseInsensitive = (obj, candidateNames, fallback = '') => {
     if (!obj) return fallback;
@@ -554,7 +843,7 @@ export default function EmployeeDirectory() {
               {newEmployees.map((emp, i) => (
                 <div 
                   key={i} 
-                  onClick={() => setSelectedEmployee(emp)}
+                  onClick={() => handleSelectEmployee(emp)}
                   className="bg-white border border-gray-100 rounded-lg p-2.5 flex items-center justify-between shadow-xs hover:border-indigo-200 cursor-pointer transition"
                 >
                   <div className="flex items-center gap-3 min-w-0">
@@ -614,7 +903,7 @@ export default function EmployeeDirectory() {
               {offBoardingEmployees.map((emp, i) => (
                 <div 
                   key={i} 
-                  onClick={() => setSelectedEmployee(emp)}
+                  onClick={() => handleSelectEmployee(emp)}
                   className="bg-white border border-red-100/80 rounded-2xl p-3.5 flex items-center justify-between shadow-xs hover:border-red-300 cursor-pointer transition"
                 >
                   <div className="flex items-center gap-3 min-w-0">
@@ -800,7 +1089,7 @@ export default function EmployeeDirectory() {
                             return (
                               <tr
                                 key={`${emp.empId}-${idx}`}
-                                onClick={() => setSelectedEmployee(emp)}
+                                onClick={() => handleSelectEmployee(emp)}
                                 className="hover:bg-blue-50/50 transition-colors cursor-pointer group"
                               >
                                 {/* Employee ID */}
@@ -888,108 +1177,510 @@ export default function EmployeeDirectory() {
         )}
       </div>
 
-      {/* Modal Detail Lengkap Karyawan (Muncul saat baris diklik, tertutup saat klik luar / backdrop) */}
-      {selectedEmployee && (
-        <div
-          onClick={() => setSelectedEmployee(null)}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4"
-        >
+      {/* Modal Detail & Edit Lengkap Karyawan (Muncul saat baris diklik, tertutup saat klik luar / backdrop) */}
+      {selectedEmployee && (() => {
+        const currentEmpStatusLower = (selectedEmployee.status || '').trim().toLowerCase();
+        const isCurrentlyActive = currentEmpStatusLower === 'active';
+        const isCurrentlyOffBoarding = currentEmpStatusLower === 'off-boarding' || currentEmpStatusLower === 'off boarding';
+
+        return (
           <div
-            onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-2xl shadow-xl border border-gray-200 w-full max-w-3xl overflow-hidden"
+            onClick={handleCloseDetailModal}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4"
           >
-            {/* Modal Header */}
-            <div className="flex items-center justify-between px-5 py-4 border-b border-gray-100 bg-slate-50/70">
-              <div className="flex items-center gap-3 min-w-0">
-                <img
-                  src={selectedEmployee.photo}
-                  alt={selectedEmployee.name}
-                  className="w-12 h-12 rounded-full object-cover border-2 border-white shadow-xs bg-gray-100 shrink-0"
-                  onError={(e) => {
-                    e.target.src = 'https://cdn-icons-png.flaticon.com/128/1077/1077063.png';
-                  }}
-                />
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <h4 className="text-base font-bold text-gray-900 truncate">
-                      {selectedEmployee.name}
-                    </h4>
-                    <StatusBadge status={selectedEmployee.status} />
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white rounded-2xl shadow-xl border border-gray-200 w-full max-w-3xl overflow-hidden"
+            >
+              {/* Modal Header */}
+              <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-4 border-b border-gray-100 bg-slate-50/70">
+                <div className="flex items-center gap-3 min-w-0">
+                  <img
+                    src={selectedEmployee.photo}
+                    alt={selectedEmployee.name}
+                    className="w-12 h-12 rounded-full object-cover border-2 border-white shadow-xs bg-gray-100 shrink-0"
+                    onError={(e) => {
+                      e.target.src = 'https://cdn-icons-png.flaticon.com/128/1077/1077063.png';
+                    }}
+                  />
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h4 className="text-base font-bold text-gray-900 truncate">
+                        {selectedEmployee.name}
+                      </h4>
+                      <StatusBadge status={selectedEmployee.status} />
+                    </div>
+                    <p className="text-xs text-gray-500 truncate mt-0.5">
+                      {selectedEmployee.jobTitle} • {selectedEmployee.dept} ({selectedEmployee.empId})
+                    </p>
                   </div>
-                  <p className="text-xs text-gray-500 truncate mt-0.5">
-                    {selectedEmployee.jobTitle} • {selectedEmployee.dept} ({selectedEmployee.empId})
-                  </p>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  {!isEditingDetail && !statusModalMode && (
+                    <>
+                      {/* Tombol Off-Boarding muncul jika status Active */}
+                      {isCurrentlyActive && (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenStatusWorkflow('Off-Boarding')}
+                          className="px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-white rounded-xl text-xs font-semibold transition inline-flex items-center gap-1.5 shadow-xs cursor-pointer active:scale-95"
+                        >
+                          <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
+                          </svg>
+                          <span>{t.btnOffBoarding}</span>
+                        </button>
+                      )}
+
+                      {/* Tombol Inactive muncul jika status Off-Boarding */}
+                      {isCurrentlyOffBoarding && (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenStatusWorkflow('Inactive')}
+                          className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-semibold transition inline-flex items-center gap-1.5 shadow-xs cursor-pointer active:scale-95"
+                        >
+                          <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636" />
+                          </svg>
+                          <span>{t.btnInactive}</span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={handleStartEditDetail}
+                        className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold transition inline-flex items-center gap-1.5 shadow-xs cursor-pointer active:scale-95"
+                      >
+                        <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+                        </svg>
+                        <span>{t.btnEdit}</span>
+                      </button>
+                    </>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={handleCloseDetailModal}
+                    disabled={isUpdating}
+                    className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition cursor-pointer disabled:opacity-50"
+                    title={t.btnClose}
+                  >
+                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12" />
+                    </svg>
+                  </button>
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setSelectedEmployee(null)}
-                className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition cursor-pointer"
-                title={t.btnClose}
-              >
-                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12" />
-                </svg>
-              </button>
-            </div>
+              {statusModalMode ? (
+                /* Form Edit Off-Boarding / Inactive sesuai gambar referensi */
+                <form onSubmit={handleSaveStatusWorkflow}>
+                  <div className="p-6 max-h-[68vh] overflow-y-auto space-y-5">
+                    <p className="text-xs font-bold uppercase tracking-wider text-gray-500">
+                      {statusModalMode === 'Off-Boarding' ? t.offBoardingTitle : t.inactiveTitle}
+                    </p>
 
-            {/* Semua Kolom Detail dari Database */}
-            <div className="p-5 max-h-[68vh] overflow-y-auto">
-              <p className="text-xs font-bold uppercase tracking-wider text-gray-400 mb-3">
-                {t.detailModalTitle}
-              </p>
+                    {editError && (
+                      <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-medium">
+                        {editError}
+                      </div>
+                    )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                {Object.entries(selectedEmployee.raw || {}).map(([colKey, colVal]) => {
-                  const displayVal = colVal !== null && colVal !== undefined && String(colVal).trim() !== ''
-                    ? String(colVal)
-                    : '-';
-
-                  return (
-                    <div
-                      key={colKey}
-                      className="p-3 rounded-xl bg-gray-50/80 border border-gray-100 flex flex-col justify-between"
-                    >
-                      <span className="text-[11px] font-semibold text-gray-500 mb-1" title={colKey}>
-                        {formatColumnLabel(colKey)}
-                      </span>
-                      <span className="text-xs font-bold text-gray-800 break-words">
-                        {displayVal}
-                      </span>
+                    {/* Row 1: Personal Email* */}
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 sm:gap-4 items-start sm:items-center">
+                      <label className="sm:col-span-4 text-xs sm:text-sm font-medium text-gray-600">
+                        {t.labelPersonalEmail}<span className="text-blue-500 ml-0.5">*</span>
+                      </label>
+                      <div className="sm:col-span-8">
+                        <input
+                          type="email"
+                          value={statusForm.personalEmail}
+                          onChange={(e) => setStatusForm({ ...statusForm, personalEmail: e.target.value })}
+                          placeholder="name@gmail.com"
+                          className={`w-full px-3.5 py-2.5 border rounded-lg text-xs sm:text-sm outline-none transition ${
+                            statusTouched && !statusForm.personalEmail.trim()
+                              ? 'border-red-400 focus:ring-2 focus:ring-red-200'
+                              : 'border-gray-300 focus:ring-2 focus:ring-blue-500 text-gray-800'
+                          }`}
+                        />
+                        {statusTouched && !statusForm.personalEmail.trim() && (
+                          <p className="mt-1.5 text-xs text-red-500 flex items-center gap-1.5">
+                            <span className="w-4 h-4 rounded-full border border-red-500 inline-flex items-center justify-center text-[10px] font-bold">!</span>
+                            <span>{t.reqEntry}</span>
+                          </p>
+                        )}
+                      </div>
                     </div>
-                  );
-                })}
-              </div>
-            </div>
 
-            {/* Modal Footer */}
-            <div className="flex items-center justify-between px-5 py-3.5 border-t border-gray-100 bg-gray-50/50">
-              {selectedEmployee.phone && selectedEmployee.phone !== '-' ? (
-                <a
-                  href={formatWhatsappUrl(selectedEmployee.phone)}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-semibold transition inline-flex items-center gap-1.5 shadow-xs"
-                >
-                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z" />
-                  </svg>
-                  <span>{t.chatWa} ({selectedEmployee.phone})</span>
-                </a>
-              ) : <div />}
+                    {/* Row 2: Have you off-boarded them for BPJS Ketenagakerjaan Status* */}
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 sm:gap-4 items-start">
+                      <label className="sm:col-span-4 text-xs sm:text-sm font-medium text-gray-600 leading-snug pt-1">
+                        {t.labelBpjsTk}<span className="text-blue-500 ml-0.5">*</span>
+                      </label>
+                      <div className="sm:col-span-8">
+                        <div className="grid grid-cols-2 gap-2.5">
+                          {['No', 'Yes'].map((opt) => {
+                            const isSelected = statusForm.bpjsTk === opt;
+                            return (
+                              <button
+                                key={opt}
+                                type="button"
+                                onClick={() => setStatusForm({ ...statusForm, bpjsTk: opt })}
+                                className={`py-2.5 px-4 rounded-lg border text-xs sm:text-sm font-medium transition cursor-pointer ${
+                                  isSelected
+                                    ? 'bg-blue-50 border-blue-600 text-blue-700 font-semibold shadow-2xs'
+                                    : 'bg-white border-gray-300 text-gray-700 hover:bg-gray-50'
+                                }`}
+                              >
+                                {opt}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        {statusTouched && !statusForm.bpjsTk && (
+                          <p className="mt-1.5 text-xs text-red-500 flex items-center gap-1.5">
+                            <span className="w-4 h-4 rounded-full border border-red-500 inline-flex items-center justify-center text-[10px] font-bold">!</span>
+                            <span>{t.reqEntry}</span>
+                          </p>
+                        )}
+                      </div>
+                    </div>
 
-              <button
-                type="button"
-                onClick={() => setSelectedEmployee(null)}
-                className="px-4 py-2 bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 rounded-xl text-xs font-semibold transition cursor-pointer"
-              >
-                {t.btnClose}
-              </button>
+                    {/* Row 3: Have you off-boarded them for BPJS Kesehatan Status* */}
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 sm:gap-4 items-start">
+                      <label className="sm:col-span-4 text-xs sm:text-sm font-medium text-gray-600 leading-snug pt-1">
+                        {t.labelBpjsKes}<span className="text-blue-500 ml-0.5">*</span>
+                      </label>
+                      <div className="sm:col-span-8">
+                        <div className="grid grid-cols-2 gap-2.5">
+                          {['No', 'Yes'].map((opt) => {
+                            const isSelected = statusForm.bpjsKes === opt;
+                            return (
+                              <button
+                                key={opt}
+                                type="button"
+                                onClick={() => setStatusForm({ ...statusForm, bpjsKes: opt })}
+                                className={`py-2.5 px-4 rounded-lg border text-xs sm:text-sm font-medium transition cursor-pointer ${
+                                  isSelected
+                                    ? 'bg-blue-50 border-blue-600 text-blue-700 font-semibold shadow-2xs'
+                                    : 'bg-white border-gray-300 text-gray-700 hover:bg-gray-50'
+                                }`}
+                              >
+                                {opt}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        {statusTouched && !statusForm.bpjsKes && (
+                          <p className="mt-1.5 text-xs text-red-500 flex items-center gap-1.5">
+                            <span className="w-4 h-4 rounded-full border border-red-500 inline-flex items-center justify-center text-[10px] font-bold">!</span>
+                            <span>{t.reqEntry}</span>
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Row 4: Have you paid the last Service charge?* */}
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 sm:gap-4 items-start">
+                      <label className="sm:col-span-4 text-xs sm:text-sm font-medium text-gray-600 leading-snug pt-1">
+                        {t.labelServiceCharge}<span className="text-blue-500 ml-0.5">*</span>
+                      </label>
+                      <div className="sm:col-span-8">
+                        <div className="grid grid-cols-2 gap-2.5">
+                          {['No', 'Yes'].map((opt) => {
+                            const isSelected = statusForm.serviceCharge === opt;
+                            return (
+                              <button
+                                key={opt}
+                                type="button"
+                                onClick={() => setStatusForm({ ...statusForm, serviceCharge: opt })}
+                                className={`py-2.5 px-4 rounded-lg border text-xs sm:text-sm font-medium transition cursor-pointer ${
+                                  isSelected
+                                    ? 'bg-blue-50 border-blue-600 text-blue-700 font-semibold shadow-2xs'
+                                    : 'bg-white border-gray-300 text-gray-700 hover:bg-gray-50'
+                                }`}
+                              >
+                                {opt}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        {statusTouched && !statusForm.serviceCharge && (
+                          <p className="mt-1.5 text-xs text-red-500 flex items-center gap-1.5">
+                            <span className="w-4 h-4 rounded-full border border-red-500 inline-flex items-center justify-center text-[10px] font-bold">!</span>
+                            <span>{t.reqEntry}</span>
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Row 5: Status* */}
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 sm:gap-4 items-start sm:items-center">
+                      <label className="sm:col-span-4 text-xs sm:text-sm font-medium text-gray-600">
+                        {t.labelStatus}<span className="text-blue-500 ml-0.5">*</span>
+                      </label>
+                      <div className="sm:col-span-8 relative">
+                        <div className="relative flex items-center">
+                          <span className="absolute left-3.5 text-gray-700 pointer-events-none">
+                            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636" />
+                            </svg>
+                          </span>
+                          <select
+                            value={statusForm.status}
+                            onChange={(e) => setStatusForm({ ...statusForm, status: e.target.value })}
+                            className="w-full pl-10 pr-8 py-2.5 bg-white border border-gray-300 rounded-lg text-xs sm:text-sm font-semibold text-sky-600 focus:ring-2 focus:ring-blue-500 outline-none cursor-pointer"
+                          >
+                            <option value="Off-Boarding">Off-Boarding</option>
+                            <option value="Inactive">Inactive</option>
+                            <option value="Active">Active</option>
+                            <option value="Resign">Resign</option>
+                          </select>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Footer Form Off-Boarding / Inactive */}
+                  <div className="flex items-center justify-end gap-2 px-5 py-3.5 border-t border-gray-100 bg-gray-50/50">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStatusModalMode(null);
+                        setStatusTouched(false);
+                        setEditError('');
+                      }}
+                      disabled={isUpdating}
+                      className="px-4 py-2 bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 rounded-xl text-xs font-semibold transition cursor-pointer disabled:opacity-50"
+                    >
+                      {t.btnCancel}
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={isUpdating}
+                      className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold transition shadow-xs cursor-pointer disabled:opacity-50"
+                    >
+                      {isUpdating ? t.btnSaving : t.btnSave}
+                    </button>
+                  </div>
+                </form>
+              ) : isEditingDetail ? (
+                <form onSubmit={handleUpdateEmployee}>
+                  <div className="p-5 max-h-[68vh] overflow-y-auto space-y-3.5">
+                    <div className="flex items-center justify-between">
+                      <p className="text-xs font-bold uppercase tracking-wider text-blue-600">
+                        {t.editModalTitle}
+                      </p>
+                    </div>
+
+                    {editError && (
+                      <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-medium">
+                        {editError}
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                      {editableColumns.map((col) => {
+                        const norm = col.toLowerCase().replace(/[\s_-]/g, '');
+                        const labelText = formatColumnLabel(col);
+                        const inputType = getFieldInputType(col);
+
+                        if (norm.includes('employeetype') || norm === 'type' || norm.includes('employmenttype')) {
+                          return (
+                            <div key={col}>
+                              <label className="block text-[11px] font-semibold text-gray-600 mb-1" title={col}>
+                                {labelText}
+                              </label>
+                              <select
+                                value={editForm[col] ?? ''}
+                                onChange={(e) => setEditForm({ ...editForm, [col]: e.target.value })}
+                                className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none cursor-pointer"
+                              >
+                                <option value="">-- Pilih --</option>
+                                {EMPLOYEE_TYPES.map(type => (
+                                  <option key={type} value={type}>{type}</option>
+                                ))}
+                              </select>
+                            </div>
+                          );
+                        }
+
+                        if (norm === 'status') {
+                          return (
+                            <div key={col}>
+                              <label className="block text-[11px] font-semibold text-gray-600 mb-1" title={col}>
+                                {labelText}
+                              </label>
+                              <select
+                                value={editForm[col] ?? 'Active'}
+                                onChange={(e) => setEditForm({ ...editForm, [col]: e.target.value })}
+                                className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none cursor-pointer"
+                              >
+                                <option value="Active">Active</option>
+                                <option value="Inactive">Inactive</option>
+                                <option value="Resign">Resign</option>
+                                <option value="Off-Boarding">Off-Boarding</option>
+                              </select>
+                            </div>
+                          );
+                        }
+
+                        if (norm === 'department' || norm === 'dept') {
+                          return (
+                            <div key={col}>
+                              <label className="block text-[11px] font-semibold text-gray-600 mb-1" title={col}>
+                                {labelText}
+                              </label>
+                              <input
+                                type="text"
+                                list="dept-suggestions-edit"
+                                value={editForm[col] ?? ''}
+                                onChange={(e) => setEditForm({ ...editForm, [col]: e.target.value })}
+                                className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                              />
+                              <datalist id="dept-suggestions-edit">
+                                {departments.map(d => <option key={d} value={d} />)}
+                              </datalist>
+                            </div>
+                          );
+                        }
+
+                        return (
+                          <div key={col}>
+                            <label className="block text-[11px] font-semibold text-gray-600 mb-1 truncate" title={col}>
+                              {labelText}
+                            </label>
+                            <input
+                              type={inputType}
+                              value={editForm[col] ?? ''}
+                              onChange={(e) => setEditForm({ ...editForm, [col]: e.target.value })}
+                              placeholder={col}
+                              className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Edit Footer */}
+                  <div className="flex items-center justify-end gap-2 px-5 py-3.5 border-t border-gray-100 bg-gray-50/50">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsEditingDetail(false);
+                        setEditError('');
+                      }}
+                      disabled={isUpdating}
+                      className="px-4 py-2 bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 rounded-xl text-xs font-semibold transition cursor-pointer disabled:opacity-50"
+                    >
+                      {t.btnCancel}
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={isUpdating}
+                      className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold transition shadow-xs cursor-pointer disabled:opacity-50"
+                    >
+                      {isUpdating ? t.btnSaving : t.btnSaveChanges}
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <>
+                  {/* Semua Kolom Detail dari Database */}
+                  <div className="p-5 max-h-[68vh] overflow-y-auto">
+                    <p className="text-xs font-bold uppercase tracking-wider text-gray-400 mb-3">
+                      {t.detailModalTitle}
+                    </p>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                      {Object.entries(selectedEmployee.raw || {}).map(([colKey, colVal]) => {
+                        const displayVal = colVal !== null && colVal !== undefined && String(colVal).trim() !== ''
+                          ? String(colVal)
+                          : '-';
+
+                        return (
+                          <div
+                            key={colKey}
+                            className="p-3 rounded-xl bg-gray-50/80 border border-gray-100 flex flex-col justify-between"
+                          >
+                            <span className="text-[11px] font-semibold text-gray-500 mb-1" title={colKey}>
+                              {formatColumnLabel(colKey)}
+                            </span>
+                            <span className="text-xs font-bold text-gray-800 break-words">
+                              {displayVal}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Modal Footer */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5 border-t border-gray-100 bg-gray-50/50">
+                    {selectedEmployee.phone && selectedEmployee.phone !== '-' ? (
+                      <a
+                        href={formatWhatsappUrl(selectedEmployee.phone)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-semibold transition inline-flex items-center gap-1.5 shadow-xs"
+                      >
+                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z" />
+                        </svg>
+                        <span>{t.chatWa} ({selectedEmployee.phone})</span>
+                      </a>
+                    ) : <div />}
+
+                    <div className="flex items-center gap-2">
+                      {isCurrentlyActive && (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenStatusWorkflow('Off-Boarding')}
+                          className="px-3.5 py-2 bg-amber-50 border border-amber-200 hover:bg-amber-100 text-amber-700 rounded-xl text-xs font-semibold transition inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <span>{t.btnOffBoarding}</span>
+                        </button>
+                      )}
+
+                      {isCurrentlyOffBoarding && (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenStatusWorkflow('Inactive')}
+                          className="px-3.5 py-2 bg-rose-50 border border-rose-200 hover:bg-rose-100 text-rose-700 rounded-xl text-xs font-semibold transition inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <span>{t.btnInactive}</span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={handleStartEditDetail}
+                        className="px-4 py-2 bg-blue-50 border border-blue-200 hover:bg-blue-100 text-blue-700 rounded-xl text-xs font-semibold transition inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+                        </svg>
+                        <span>{t.btnEdit}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleCloseDetailModal}
+                        className="px-4 py-2 bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 rounded-xl text-xs font-semibold transition cursor-pointer"
+                      >
+                        {t.btnClose}
+                      </button>
+                    </div>
+                  </div>
+                </>
+              )}
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Modal Add Employee - Menampilkan Semua Kolom dari employee_directory */}
       {isAddModalOpen && (
