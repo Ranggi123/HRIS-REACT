@@ -1102,8 +1102,13 @@ export default function EmployeeDirectory() {
       return renderSelect(ENUM_TRUE_FALSE, true, '-- Pilih --', !isSuperAdminActive);
     }
 
-    // 7. Authorised To Edit Schedule -> Enum = True, False
-    if (norm === 'authorisedtoeditschedule' || norm === 'authorizedtoeditschedule') {
+    // 7. Authorised To Edit Schedule & Department Head? -> Enum = True, False
+    if (
+      norm === 'authorisedtoeditschedule' ||
+      norm === 'authorizedtoeditschedule' ||
+      norm === 'departmenthead' ||
+      norm === 'isdepartmenthead'
+    ) {
       return renderSelect(ENUM_TRUE_FALSE);
     }
 
