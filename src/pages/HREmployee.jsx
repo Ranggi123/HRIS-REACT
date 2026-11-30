@@ -1750,6 +1750,8 @@ export default function EmployeeDirectory() {
                         'jobtitle', 'position',
                         'jobgrade', 'grade',
                         'jobdescription', 'jobdesc',
+                        'qualification',
+                        'standartworkingday', 'standardworkingday',
                         'directreportingline', 'reportingline',
                         'department', 'dept',
                         'joblevel', 'level',
@@ -1977,10 +1979,11 @@ export default function EmployeeDirectory() {
                                 <DetailRow label="Job Grade" value={getField(['Job Grade', 'job_grade', 'grade'])} />
                                 <DetailRow label="Employee Type" value={selectedEmployee.empType} />
                                 <DetailRow label="Job Description" value={getField(['Job Description', 'job_description', 'job_desc'])} />
-                                <DetailRow label="Direct Reporting Line" value={getField(['Direct Reporting Line', 'direct_reporting_line', 'reporting_line'])} />
+                                <DetailRow label="Qualification" value={getField(['Qualification', 'qualification'])} />
                               </div>
 
                               <div>
+                                <DetailRow label="Standart Working Day" value={getField(['Standart Working Day', 'Standard Working Day', 'standart_working_day', 'standard_working_day', 'standartworkingday', 'standardworkingday'])} />
                                 <DetailRow label="Department" value={selectedEmployee.dept} />
                                 <DetailRow label="Job Level" value={getField(['Job Level', 'job_level', 'level'])} />
                                 <DetailRow label="Join Date" value={getField(['Join Date', 'join_date', 'joindate', 'date_of_joining'])} />
@@ -1988,6 +1991,7 @@ export default function EmployeeDirectory() {
                                 <DetailRow label="No Of Days Worked On 1st Month" value={getField(['No Of Days Worked On 1st Month', 'no_of_days_worked_on_1st_month', 'noofdaysworkedon1stmonth'])} />
                                 <DetailRow label="Status" value={selectedEmployee.status} />
                                 <DetailRow label="Employee Work Email" value={selectedEmployee.workEmail} />
+                                <DetailRow label="Direct Reporting Line" value={getField(['Direct Reporting Line', 'direct_reporting_line', 'reporting_line'])} />
                                 <DetailRow label="Line Manager" value={getField(['Line Manager', 'line_manager', 'manager'])} />
                                 <DetailRow label="Company" value={getField(['Company', 'Company Name', 'companyuid', 'company_uid'])} />
                                 <DetailRow label="Last Working Date" value={formatDisplayDate(selectedEmployee.lastWorkingDate)} />
