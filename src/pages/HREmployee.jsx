@@ -3,6 +3,7 @@ import { useOutletContext } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 
 const TABLE_EMPLOYEES = ['employee_directory', 'employee-directory', 'employee directory', 'Employee Directory', 'employees'];
+const TABLE_PAYSLIPS = ['payslips', 'payslip', 'employee_payslips', 'payroll', 'salary_slips'];
 const EMPLOYEE_TYPES = ['Permanent', 'Contract', 'Daily Worker', 'Intern', 'Outsource'];
 
 // Helper function untuk memformat URL WhatsApp
@@ -39,6 +40,17 @@ const formatDisplayDate = (dateVal) => {
     return `${day}/${month}/${year}`;
   }
 
+  return str;
+};
+
+const formatRupiah = (val) => {
+  if (val === null || val === undefined || String(val).trim() === '' || String(val).trim() === '-') return '-';
+  const str = String(val).trim();
+  if (str.toLowerCase().startsWith('rp')) return str;
+  const num = Number(str.replace(/[^0-9.-]/g, ''));
+  if (!isNaN(num)) {
+    return 'Rp' + num.toLocaleString('id-ID');
+  }
   return str;
 };
 
@@ -110,6 +122,23 @@ export default function EmployeeDirectory() {
     modalTitle: 'Tambah Karyawan Baru',
     modalSubtitle: 'Isi seluruh kolom dari tabel',
     detailModalTitle: 'Detail Lengkap Karyawan',
+    tabPersonalInfo: 'Personal Information',
+    tabEmpDetails: 'Employee Details',
+    tabBankBenefit: 'Bank & Benefit',
+    tabPayslip: 'Payslip',
+    secIdCard: 'ID Card',
+    secEmergencyContact: 'Emergency Contact',
+    secLeaveBalance: 'Leave Balance',
+    secBankInfo: 'Bank Information',
+    secBpjs: 'Bpjs',
+    secSalary: 'Salary',
+    secIncomeTax: 'Income Tax',
+    secPayslipList: 'Payslip List',
+    barcodeTitle: 'Employee Barcode',
+    barcodeSub: 'Click barcode image to enlarge',
+    enlargeStr: 'Enlarge',
+    noPayslip: 'Belum ada data payslip untuk karyawan ini.',
+    viewDetail: 'View Detail',
     editModalTitle: 'Edit Data Karyawan',
     btnEdit: 'Edit',
     btnOffBoarding: 'Off-Boarding',
@@ -163,6 +192,23 @@ export default function EmployeeDirectory() {
     modalTitle: 'Add New Employee',
     modalSubtitle: 'Fill all columns from table',
     detailModalTitle: 'Employee Full Details',
+    tabPersonalInfo: 'Personal Information',
+    tabEmpDetails: 'Employee Details',
+    tabBankBenefit: 'Bank & Benefit',
+    tabPayslip: 'Payslip',
+    secIdCard: 'ID Card',
+    secEmergencyContact: 'Emergency Contact',
+    secLeaveBalance: 'Leave Balance',
+    secBankInfo: 'Bank Information',
+    secBpjs: 'Bpjs',
+    secSalary: 'Salary',
+    secIncomeTax: 'Income Tax',
+    secPayslipList: 'Payslip List',
+    barcodeTitle: 'Employee Barcode',
+    barcodeSub: 'Click barcode image to enlarge',
+    enlargeStr: 'Enlarge',
+    noPayslip: 'No payslip records found for this employee.',
+    viewDetail: 'View Detail',
     editModalTitle: 'Edit Employee Details',
     btnEdit: 'Edit',
     btnOffBoarding: 'Off-Boarding',
@@ -213,6 +259,11 @@ export default function EmployeeDirectory() {
 
   // State untuk Modal Detail & Edit Karyawan (muncul saat baris diklik, tertutup saat klik luar)
   const [selectedEmployee, setSelectedEmployee] = useState(null);
+  const [activeDetailTab, setActiveDetailTab] = useState('personal'); // 'personal' | 'details' | 'bank' | 'payslip'
+  const [isBarcodeEnlarged, setIsBarcodeEnlarged] = useState(false);
+  const [payslipList, setPayslipList] = useState([]);
+  const [isLoadingPayslip, setIsLoadingPayslip] = useState(false);
+  const [selectedPayslipDetail, setSelectedPayslipDetail] = useState(null);
   const [isEditingDetail, setIsEditingDetail] = useState(false);
   const [editForm, setEditForm] = useState({});
   const [isUpdating, setIsUpdating] = useState(false);
@@ -235,18 +286,55 @@ export default function EmployeeDirectory() {
   const [formError, setFormError] = useState('');
   const [dynamicForm, setDynamicForm] = useState({});
 
+  const fetchEmployeePayslips = useCallback(async (emp) => {
+    if (!emp) return;
+    setIsLoadingPayslip(true);
+    setPayslipList([]);
+    try {
+      for (const tbl of TABLE_PAYSLIPS) {
+        const { data: resData, error } = await supabase.from(tbl).select('*').limit(1000);
+        if (!error && resData && resData.length > 0) {
+          const targetId = (emp.empId || '').trim().toLowerCase();
+          const targetEmail = (emp.workEmail || emp.email || '').trim().toLowerCase();
+          const targetName = (emp.name || '').trim().toLowerCase();
+
+          const matched = resData.filter(row => {
+            const rId = getPropCaseInsensitive(row, ['employee_id', 'employee id', 'employeeid', 'emp_id'], '').toLowerCase();
+            const rEmail = getPropCaseInsensitive(row, ['email', 'work_email', 'work email', 'employee_email'], '').toLowerCase();
+            const rName = getPropCaseInsensitive(row, ['name', 'employee_name', 'employee name', 'nama'], '').toLowerCase();
+            return (targetId && targetId !== '-' && rId === targetId) ||
+                   (targetEmail && targetEmail !== '-' && rEmail === targetEmail) ||
+                   (targetName && rName === targetName);
+          });
+          setPayslipList(matched);
+          break;
+        }
+      }
+    } catch (e) {
+      console.warn('Gagal mengambil data payslip:', e);
+    } finally {
+      setIsLoadingPayslip(false);
+    }
+  }, []);
+
   const handleSelectEmployee = (emp) => {
     setSelectedEmployee(emp);
+    setActiveDetailTab('personal');
+    setIsBarcodeEnlarged(false);
+    setSelectedPayslipDetail(null);
     setIsEditingDetail(false);
     setStatusModalMode(null);
     setStatusTouched(false);
     setEditError('');
     setEditForm(emp?.raw ? { ...emp.raw } : {});
+    fetchEmployeePayslips(emp);
   };
 
   const handleCloseDetailModal = () => {
     if (isUpdating) return;
     setSelectedEmployee(null);
+    setIsBarcodeEnlarged(false);
+    setSelectedPayslipDetail(null);
     setIsEditingDetail(false);
     setStatusModalMode(null);
     setStatusTouched(false);
@@ -1189,38 +1277,42 @@ export default function EmployeeDirectory() {
         const currentEmpStatusLower = (selectedEmployee.status || '').trim().toLowerCase();
         const isCurrentlyActive = currentEmpStatusLower === 'active';
         const isCurrentlyOffBoarding = currentEmpStatusLower === 'off-boarding' || currentEmpStatusLower === 'off boarding';
+        const raw = selectedEmployee.raw || {};
+
+        const getField = (candidates, fallback = '-') => getPropCaseInsensitive(raw, candidates, fallback);
+
+        // Helper baris label kiri - nilai kanan bold sesuai desain referensi
+        const DetailRow = ({ label, value, valueClassName = 'text-gray-900 font-bold' }) => (
+          <div className="flex items-start justify-between gap-4 py-2.5 border-b border-gray-100 text-xs">
+            <span className="text-gray-500 font-medium shrink-0 max-w-[42%] leading-snug">{label}</span>
+            <span className={`text-right break-words leading-snug ${valueClassName}`}>
+              {value && String(value).trim() !== '' ? value : '-'}
+            </span>
+          </div>
+        );
+
+        const rawBarcodeUrl = getField(['Barcode URL', 'barcode_url', 'barcodeurl', 'qr_code', 'qrcode'], '');
+        const qrSrc = rawBarcodeUrl && rawBarcodeUrl !== '-'
+          ? rawBarcodeUrl
+          : `https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=${encodeURIComponent(selectedEmployee.empId || selectedEmployee.name)}`;
 
         return (
           <div
             onClick={handleCloseDetailModal}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-3 sm:p-4"
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="bg-white rounded-2xl shadow-xl border border-gray-200 w-full max-w-3xl overflow-hidden"
+              className="bg-white rounded-2xl shadow-xl border border-gray-200 w-full max-w-4xl overflow-hidden flex flex-col max-h-[90vh]"
             >
-              {/* Modal Header */}
-              <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-4 border-b border-gray-100 bg-slate-50/70">
-                <div className="flex items-center gap-3 min-w-0">
-                  <img
-                    src={selectedEmployee.photo}
-                    alt={selectedEmployee.name}
-                    className="w-12 h-12 rounded-full object-cover border-2 border-white shadow-xs bg-gray-100 shrink-0"
-                    onError={(e) => {
-                      e.target.src = 'https://cdn-icons-png.flaticon.com/128/1077/1077063.png';
-                    }}
-                  />
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <h4 className="text-base font-bold text-gray-900 truncate">
-                        {selectedEmployee.name}
-                      </h4>
-                      <StatusBadge status={selectedEmployee.status} />
-                    </div>
-                    <p className="text-xs text-gray-500 truncate mt-0.5">
-                      {selectedEmployee.jobTitle} • {selectedEmployee.dept} ({selectedEmployee.empId})
-                    </p>
-                  </div>
+              {/* Modal Top Bar (Action Buttons & Close) */}
+              <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5 border-b border-gray-100 bg-slate-50/70 shrink-0">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="text-sm font-bold text-gray-800 truncate">{selectedEmployee.name}</span>
+                  <span className="text-xs font-mono text-gray-500 bg-white px-2 py-0.5 rounded border border-gray-200">
+                    {selectedEmployee.empId}
+                  </span>
+                  <StatusBadge status={selectedEmployee.status} />
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
@@ -1282,9 +1374,9 @@ export default function EmployeeDirectory() {
               </div>
 
               {statusModalMode ? (
-                /* Form Edit Off-Boarding / Inactive sesuai gambar referensi */
-                <form onSubmit={handleSaveStatusWorkflow}>
-                  <div className="p-6 max-h-[68vh] overflow-y-auto space-y-5">
+                /* Form Edit Off-Boarding / Inactive */
+                <form onSubmit={handleSaveStatusWorkflow} className="flex flex-col overflow-hidden">
+                  <div className="p-6 overflow-y-auto space-y-5">
                     <p className="text-xs font-bold uppercase tracking-wider text-gray-500">
                       {statusModalMode === 'Off-Boarding' ? t.offBoardingTitle : t.inactiveTitle}
                     </p>
@@ -1321,7 +1413,7 @@ export default function EmployeeDirectory() {
                       </div>
                     </div>
 
-                    {/* Row 2: Have you off-boarded them for BPJS Ketenagakerjaan Status* */}
+                    {/* Row 2: BPJS Ketenagakerjaan */}
                     <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 sm:gap-4 items-start">
                       <label className="sm:col-span-4 text-xs sm:text-sm font-medium text-gray-600 leading-snug pt-1">
                         {t.labelBpjsTk}<span className="text-blue-500 ml-0.5">*</span>
@@ -1355,7 +1447,7 @@ export default function EmployeeDirectory() {
                       </div>
                     </div>
 
-                    {/* Row 3: Have you off-boarded them for BPJS Kesehatan Status* */}
+                    {/* Row 3: BPJS Kesehatan */}
                     <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 sm:gap-4 items-start">
                       <label className="sm:col-span-4 text-xs sm:text-sm font-medium text-gray-600 leading-snug pt-1">
                         {t.labelBpjsKes}<span className="text-blue-500 ml-0.5">*</span>
@@ -1389,7 +1481,7 @@ export default function EmployeeDirectory() {
                       </div>
                     </div>
 
-                    {/* Row 4: Have you paid the last Service charge?* */}
+                    {/* Row 4: Service Charge */}
                     <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 sm:gap-4 items-start">
                       <label className="sm:col-span-4 text-xs sm:text-sm font-medium text-gray-600 leading-snug pt-1">
                         {t.labelServiceCharge}<span className="text-blue-500 ml-0.5">*</span>
@@ -1451,7 +1543,7 @@ export default function EmployeeDirectory() {
                   </div>
 
                   {/* Footer Form Off-Boarding / Inactive */}
-                  <div className="flex items-center justify-end gap-2 px-5 py-3.5 border-t border-gray-100 bg-gray-50/50">
+                  <div className="flex items-center justify-end gap-2 px-5 py-3.5 border-t border-gray-100 bg-gray-50/50 shrink-0">
                     <button
                       type="button"
                       onClick={() => {
@@ -1474,8 +1566,8 @@ export default function EmployeeDirectory() {
                   </div>
                 </form>
               ) : isEditingDetail ? (
-                <form onSubmit={handleUpdateEmployee}>
-                  <div className="p-5 max-h-[68vh] overflow-y-auto space-y-3.5">
+                <form onSubmit={handleUpdateEmployee} className="flex flex-col overflow-hidden">
+                  <div className="p-5 overflow-y-auto space-y-3.5">
                     <div className="flex items-center justify-between">
                       <p className="text-xs font-bold uppercase tracking-wider text-blue-600">
                         {t.editModalTitle}
@@ -1573,7 +1665,7 @@ export default function EmployeeDirectory() {
                   </div>
 
                   {/* Edit Footer */}
-                  <div className="flex items-center justify-end gap-2 px-5 py-3.5 border-t border-gray-100 bg-gray-50/50">
+                  <div className="flex items-center justify-end gap-2 px-5 py-3.5 border-t border-gray-100 bg-gray-50/50 shrink-0">
                     <button
                       type="button"
                       onClick={() => {
@@ -1596,42 +1688,522 @@ export default function EmployeeDirectory() {
                 </form>
               ) : (
                 <>
-                  {/* Semua Kolom Detail dari Database */}
-                  <div className="p-5 max-h-[68vh] overflow-y-auto">
-                    <p className="text-xs font-bold uppercase tracking-wider text-gray-400 mb-3">
-                      {t.detailModalTitle}
-                    </p>
+                  {/* Navigation Tabs (Personal Information | Employee Details | Bank & Benefit | Payslip) */}
+                  <div className="flex items-center border-b border-gray-200 px-5 overflow-x-auto bg-white shrink-0">
+                    {[
+                      { id: 'personal', label: t.tabPersonalInfo },
+                      { id: 'details', label: t.tabEmpDetails },
+                      { id: 'bank', label: t.tabBankBenefit },
+                      { id: 'payslip', label: t.tabPayslip },
+                    ].map(tab => {
+                      const active = activeDetailTab === tab.id;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => setActiveDetailTab(tab.id)}
+                          className={`px-4 py-3 text-xs sm:text-sm whitespace-nowrap border-b-2 transition-colors cursor-pointer ${
+                            active
+                              ? 'border-blue-600 text-blue-600 font-bold'
+                              : 'border-transparent text-gray-600 font-semibold hover:text-gray-900'
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      );
+                    })}
+                  </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                      {Object.entries(selectedEmployee.raw || {})
-                        .filter(([colKey]) => {
-                          const norm = colKey.toLowerCase().replace(/[\s_-]/g, '');
-                          return norm !== 'barcodeurl' && norm !== 'image' && norm !== 'link';
-                        })
-                        .map(([colKey, colVal]) => {
-                        const displayVal = colVal !== null && colVal !== undefined && String(colVal).trim() !== ''
-                          ? String(colVal)
-                          : '-';
+                  {/* Tab Content Body */}
+                  <div className="p-5 sm:p-6 overflow-y-auto flex-1">
+                    {/* TAB 1, 2, 3: DYNAMIC + CATEGORIZED ALL COLUMNS FROM employee_directory */}
+                    {(['personal', 'details', 'bank'].includes(activeDetailTab)) && (() => {
+                      // Daftar kunci yang sudah di-mapping secara eksplisit agar tidak duplikat
+                      const explicitPersonalKeys = new Set([
+                        'name', 'nama', 'fullname', 'full_name',
+                        'knownas', 'nickname',
+                        'phonenumber', 'phone', 'telepon',
+                        'dateofbirth', 'dob', 'birthdate',
+                        'religion', 'agama',
+                        'maritalstatus',
+                        'sizetshirt', 'tshirtsize',
+                        'educationlevel', 'education',
+                        'personalemail', 'email',
+                        'gender', 'jeniskelamin',
+                        'placeofbirth', 'birthplace',
+                        'bloodtype', 'golongandarah',
+                        'residentialaddress', 'address',
+                        'sizeshoes', 'shoesize',
+                        'ktpnumber', 'nik', 'idcardnumber',
+                        'citizenidaddress', 'ktpaddress',
+                        'npwpaddress',
+                        'kknumber', 'familycardnumber',
+                        'npwpnumber', 'npwp',
+                        'emergencycontactname', 'emergencyname',
+                        'emergencycontactnumber', 'emergencyphone',
+                        'emergencyrelationship', 'relationship'
+                      ]);
 
+                      const explicitDetailsKeys = new Set([
+                        'employeeid', 'id',
+                        'jobtitle', 'position',
+                        'jobgrade', 'grade',
+                        'jobdescription', 'jobdesc',
+                        'directreportingline', 'reportingline',
+                        'department', 'dept',
+                        'joblevel', 'level',
+                        'joindate', 'dateofjoining',
+                        'employeeworkemail', 'workemail',
+                        'linemanager', 'manager',
+                        'employeetype', 'type', 'employmenttype',
+                        'status',
+                        'company', 'companyname', 'companyuid',
+                        'lastworkingdate', 'lastworkingday',
+                        'annualleave', 'cutitahunan',
+                        'extraoff',
+                        'dayoffpayment', 'dp'
+                      ]);
+
+                      const explicitBankKeys = new Set([
+                        'bankname', 'bank',
+                        'bankaccountname', 'accountname',
+                        'bankcode',
+                        'bankaccountnumber', 'accountnumber',
+                        'bpjsketenagakerjaannumber', 'bpjstk', 'bpjsketenagakerjaanstatus', 'haveyouoffboardedthemforbpjsketenagakerjaanstatus',
+                        'bpjshealthnumber', 'bpjskesehatannumber', 'bpjskesehatan', 'bpjskesehatanstatus', 'haveyouoffboardedthemforbpjskesehatanstatus',
+                        'haveyoupaidthelastservicecharge', 'paidlastservicecharge', 'servicechargepaid', 'lastservicecharge',
+                        'basicsalary', 'gajipokok',
+                        'travelcommunicationallowance', 'travelallowance',
+                        'otherallowance',
+                        'positionalowance', 'positionallowance', 'tunjanganjabatan',
+                        'mealallowance', 'tunjanganmakan',
+                        'ter', 'tercategory',
+                        'descriptioncode', 'ptkp', 'taxcode'
+                      ]);
+
+                      const ignoredSystemKeys = new Set([
+                        'barcodeurl', 'qrcode', 'qr_code', 'image', 'link', 'photo', 'picture', 'avatar', 'uuid'
+                      ]);
+
+                      const allExplicitAndIgnored = new Set([
+                        ...explicitPersonalKeys,
+                        ...explicitDetailsKeys,
+                        ...explicitBankKeys,
+                        ...ignoredSystemKeys
+                      ]);
+
+                      // Kelompokkan semua kolom tambahan/lainnya dari database agar 100% data muncul tanpa terlewat
+                      const unmappedPersonal = [];
+                      const unmappedBank = [];
+                      const unmappedDetails = [];
+
+                      Object.entries(raw).forEach(([k, v]) => {
+                        const norm = k.toLowerCase().replace(/[^a-z0-9]/g, '');
+                        if (allExplicitAndIgnored.has(norm)) return;
+
+                        const displayVal = v !== null && v !== undefined && String(v).trim() !== '' ? String(v).trim() : '-';
+                        const item = { key: k, label: formatColumnLabel(k), value: displayVal };
+
+                        if (
+                          norm.includes('bank') || norm.includes('salary') || norm.includes('allowance') ||
+                          norm.includes('bpjs') || norm.includes('tax') || norm.includes('ter') ||
+                          norm.includes('benefit') || norm.includes('ptkp') || norm.includes('npwp') ||
+                          norm.includes('servicecharge') || norm.includes('payroll') || norm.includes('wage') ||
+                          norm.includes('incentive') || norm.includes('bonus')
+                        ) {
+                          unmappedBank.push(item);
+                        } else if (
+                          norm.includes('ktp') || norm.includes('kk') || norm.includes('birth') ||
+                          norm.includes('address') || norm.includes('emergency') || norm.includes('religion') ||
+                          norm.includes('marital') || norm.includes('gender') || norm.includes('blood') ||
+                          norm.includes('education') || norm.includes('shirt') || norm.includes('shoe') ||
+                          norm.includes('personal') || norm.includes('phone') || norm.includes('family') ||
+                          norm.includes('spouse') || norm.includes('child') || norm.includes('nationality') ||
+                          norm.includes('citizen')
+                        ) {
+                          unmappedPersonal.push(item);
+                        } else {
+                          unmappedDetails.push(item);
+                        }
+                      });
+
+                      const renderTwoColItems = (items) => {
+                        if (!items || items.length === 0) return null;
+                        const half = Math.ceil(items.length / 2);
+                        const left = items.slice(0, half);
+                        const right = items.slice(half);
                         return (
-                          <div
-                            key={colKey}
-                            className="p-3 rounded-xl bg-gray-50/80 border border-gray-100 flex flex-col justify-between"
-                          >
-                            <span className="text-[11px] font-semibold text-gray-500 mb-1" title={colKey}>
-                              {formatColumnLabel(colKey)}
-                            </span>
-                            <span className="text-xs font-bold text-gray-800 break-words">
-                              {displayVal}
-                            </span>
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8">
+                            <div>
+                              {left.map(it => (
+                                <DetailRow key={it.key} label={it.label} value={it.value} />
+                              ))}
+                            </div>
+                            <div>
+                              {right.map(it => (
+                                <DetailRow key={it.key} label={it.label} value={it.value} />
+                              ))}
+                            </div>
                           </div>
                         );
-                      })}
-                    </div>
+                      };
+
+                      if (activeDetailTab === 'personal') {
+                        return (
+                          <div className="space-y-6">
+                            {/* Centered Avatar with Blue Ring + Name */}
+                            <div className="flex flex-col items-center text-center pt-1 pb-2">
+                              <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-full p-1 border-[3px] border-blue-500 shadow-xs bg-white">
+                                <img
+                                  src={selectedEmployee.photo}
+                                  alt={selectedEmployee.name}
+                                  className="w-full h-full rounded-full object-cover bg-gray-50"
+                                  onError={(e) => {
+                                    e.target.src = 'https://cdn-icons-png.flaticon.com/128/1077/1077063.png';
+                                  }}
+                                />
+                              </div>
+                              <h3 className="text-base sm:text-lg font-bold text-gray-900 mt-3">
+                                {selectedEmployee.name}
+                              </h3>
+                            </div>
+
+                            {/* Personal Info 2-Column Grid */}
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8">
+                              <div>
+                                <DetailRow label="Known As" value={getField(['Known As', 'known_as', 'knownas', 'nickname'])} />
+                                <DetailRow label="Phone" value={getField(['Phone Number', 'phone_number', 'phone', 'telepon'])} />
+                                <DetailRow label="Date of Birth" value={getField(['Date of Birth', 'date_of_birth', 'dob', 'birth_date'])} />
+                                <DetailRow label="Religion" value={getField(['Religion', 'religion', 'agama'])} />
+                                <DetailRow label="Marital Status" value={getField(['Marital Status', 'marital_status', 'maritalstatus'])} />
+                                <DetailRow label="Size T-Shirt" value={getField(['Size T-Shirt', 'size_t_shirt', 'tshirt_size', 'size_tshirt'])} />
+                                <DetailRow label="Education Level" value={getField(['Education Level', 'education_level', 'education'])} />
+                              </div>
+
+                              <div>
+                                <DetailRow label="Personal Email" value={getField(['Personal Email', 'personal_email', 'email', 'Email'])} />
+                                <DetailRow label="Gender" value={getField(['Gender', 'gender', 'jenis_kelamin'])} />
+                                <DetailRow label="Place of Birth" value={getField(['Place of Birth', 'place_of_birth', 'birth_place'])} />
+                                <DetailRow label="Blood Type" value={getField(['Blood Type', 'blood_type', 'golongan_darah'])} />
+                                <DetailRow label="Residential Address" value={getField(['Residential Address', 'residential_address', 'address'])} />
+                                <DetailRow label="Size Shoes" value={getField(['Size Shoes', 'size_shoes', 'shoe_size'])} />
+                              </div>
+                            </div>
+
+                            {/* Section: ID Card */}
+                            <div>
+                              <h5 className="text-xs sm:text-sm font-bold text-blue-600 mb-2">
+                                {t.secIdCard}
+                              </h5>
+                              <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8">
+                                <div>
+                                  <DetailRow label="KTP Number" value={getField(['KTP Number', 'ktp_number', 'nik', 'id_card_number'])} />
+                                  <DetailRow label="Citizen ID Address" value={getField(['Citizen ID Address', 'citizen_id_address', 'ktp_address'])} />
+                                  <DetailRow label="NPWP Address" value={getField(['NPWP Address', 'npwp_address'])} />
+                                </div>
+                                <div>
+                                  <DetailRow label="KK Number" value={getField(['KK Number', 'kk_number', 'family_card_number'])} />
+                                  <DetailRow label="NPWP Number" value={getField(['NPWP Number', 'npwp_number', 'npwp'])} />
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* Section: Emergency Contact */}
+                            <div>
+                              <h5 className="text-xs sm:text-sm font-bold text-blue-600 mb-2">
+                                {t.secEmergencyContact}
+                              </h5>
+                              <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8">
+                                <div>
+                                  <DetailRow label="Emergency Contact Name" value={getField(['Emergency Contact Name', 'emergency_contact_name', 'emergency_name'])} />
+                                  <DetailRow label="Emergency Contact Number" value={getField(['Emergency Contact Number', 'emergency_contact_number', 'emergency_phone'])} />
+                                </div>
+                                <div>
+                                  <DetailRow label="Emergency Relationship" value={getField(['Emergency Relationship', 'emergency_relationship', 'relationship'])} />
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* Kolom Personal Tambahan dari employee_directory */}
+                            {unmappedPersonal.length > 0 && (
+                              <div>
+                                <h5 className="text-xs sm:text-sm font-bold text-blue-600 mb-2">
+                                  Additional Personal Data
+                                </h5>
+                                {renderTwoColItems(unmappedPersonal)}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      }
+
+                      if (activeDetailTab === 'details') {
+                        return (
+                          <div className="space-y-6">
+                            {/* Employee Barcode Box */}
+                            <div className="border border-gray-200 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row items-center justify-between gap-4 bg-white">
+                              <div>
+                                <h5 className="text-sm font-bold text-gray-900">{t.barcodeTitle}</h5>
+                                <p className="text-xs text-gray-500 mt-0.5">{t.barcodeSub}</p>
+                              </div>
+
+                              <div
+                                onClick={() => setIsBarcodeEnlarged(true)}
+                                className="border border-gray-200 rounded-xl p-3 flex flex-col items-center justify-center cursor-pointer hover:border-blue-400 hover:shadow-xs transition bg-white shrink-0"
+                              >
+                                <img
+                                  src={qrSrc}
+                                  alt="Employee Barcode"
+                                  className="w-24 h-24 object-contain"
+                                />
+                                <span className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold text-blue-600">
+                                  <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0zM10 7v3m0 0v3m0-3h3m-3 0H7" />
+                                  </svg>
+                                  <span>{t.enlargeStr}</span>
+                                </span>
+                              </div>
+                            </div>
+
+                            {/* Employment Fields 2-Column Grid */}
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8">
+                              <div>
+                                <DetailRow label="Employee ID" value={selectedEmployee.empId} />
+                                <DetailRow label="Job Title" value={selectedEmployee.jobTitle} />
+                                <DetailRow label="Job Grade" value={getField(['Job Grade', 'job_grade', 'grade'])} />
+                                <DetailRow label="Employee Type" value={selectedEmployee.empType} />
+                                <DetailRow label="Job Description" value={getField(['Job Description', 'job_description', 'job_desc'])} />
+                                <DetailRow label="Direct Reporting Line" value={getField(['Direct Reporting Line', 'direct_reporting_line', 'reporting_line'])} />
+                              </div>
+
+                              <div>
+                                <DetailRow label="Department" value={selectedEmployee.dept} />
+                                <DetailRow label="Job Level" value={getField(['Job Level', 'job_level', 'level'])} />
+                                <DetailRow label="Join Date" value={getField(['Join Date', 'join_date', 'joindate', 'date_of_joining'])} />
+                                <DetailRow label="Status" value={selectedEmployee.status} />
+                                <DetailRow label="Employee Work Email" value={selectedEmployee.workEmail} />
+                                <DetailRow label="Line Manager" value={getField(['Line Manager', 'line_manager', 'manager'])} />
+                                <DetailRow label="Company" value={getField(['Company', 'Company Name', 'companyuid', 'company_uid'])} />
+                                <DetailRow label="Last Working Date" value={formatDisplayDate(selectedEmployee.lastWorkingDate)} />
+                              </div>
+                            </div>
+
+                            {/* Section: Leave Balance */}
+                            <div>
+                              <h5 className="text-xs sm:text-sm font-bold text-blue-600 mb-2">
+                                {t.secLeaveBalance}
+                              </h5>
+                              <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8">
+                                <div>
+                                  <DetailRow label="Annual Leave" value={getField(['Annual Leave', 'annual_leave', 'cuti_tahunan'])} />
+                                  <DetailRow label="Extra Off" value={getField(['Extra Off', 'extra_off'])} />
+                                </div>
+                                <div>
+                                  <DetailRow label="Day Off Payment" value={getField(['Day Off Payment', 'day_off_payment', 'dp'])} />
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* Seluruh Kolom Lainnya dari employee_directory */}
+                            {unmappedDetails.length > 0 && (
+                              <div>
+                                <h5 className="text-xs sm:text-sm font-bold text-blue-600 mb-2">
+                                  Other Employee Records
+                                </h5>
+                                {renderTwoColItems(unmappedDetails)}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      }
+
+                      if (activeDetailTab === 'bank') {
+                        return (
+                          <div className="space-y-6">
+                            {/* Bank Information Banner + Grid */}
+                            <div>
+                              <div className="bg-blue-50/90 border border-blue-100 rounded-lg px-3.5 py-2 mb-2">
+                                <h5 className="text-xs sm:text-sm font-bold text-gray-800">
+                                  {t.secBankInfo}
+                                </h5>
+                              </div>
+                              <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8">
+                                <div>
+                                  <DetailRow label="Bank Name" value={getField(['Bank Name', 'bank_name', 'bank'])} />
+                                  <DetailRow label="Bank Account Name" value={getField(['Bank Account Name', 'bank_account_name', 'account_name'])} />
+                                </div>
+                                <div>
+                                  <DetailRow label="Bank Code" value={getField(['Bank Code', 'bank_code'])} />
+                                  <DetailRow label="Bank Account Number" value={getField(['Bank Account Number', 'bank_account_number', 'account_number'])} />
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* Section: Bpjs & Off-Boarding Checklist */}
+                            <div>
+                              <h5 className="text-xs sm:text-sm font-bold text-blue-600 mb-2">
+                                {t.secBpjs}
+                              </h5>
+                              <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8">
+                                <div>
+                                  <DetailRow label="Bpjs Ketenagakerjaan Number" value={getField(['Bpjs Ketenagakerjaan Number', 'bpjs_ketenagakerjaan_number', 'bpjs_tk'])} />
+                                  <DetailRow label="BPJS Ketenagakerjaan Off-Boarded" value={getField(['Have you off-boarded them for BPJS Ketenagakerjaan Status', 'bpjs_ketenagakerjaan_status', 'bpjs_tk_status'])} />
+                                </div>
+                                <div>
+                                  <DetailRow label="Bpjs Health Number" value={getField(['Bpjs Health Number', 'bpjs_health_number', 'bpjs_kesehatan_number', 'bpjs_kesehatan'])} />
+                                  <DetailRow label="BPJS Kesehatan Off-Boarded" value={getField(['Have you off-boarded them for BPJS Kesehatan Status', 'bpjs_kesehatan_status', 'bpjs_kes_status'])} />
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* Section: Salary */}
+                            <div>
+                              <h5 className="text-xs sm:text-sm font-bold text-blue-600 mb-2">
+                                {t.secSalary}
+                              </h5>
+                              <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8">
+                                <div>
+                                  <DetailRow label="Basic Salary" value={formatRupiah(getField(['Basic Salary', 'basic_salary', 'gaji_pokok']))} />
+                                  <DetailRow label="Travel & Communication Allowance" value={formatRupiah(getField(['Travel & Communication Allowance', 'travel_communication_allowance', 'travel_allowance']))} />
+                                  <DetailRow label="Other Allowance" value={formatRupiah(getField(['Other Allowance', 'other_allowance']))} />
+                                </div>
+                                <div>
+                                  <DetailRow label="Position Allowance" value={formatRupiah(getField(['Position Allowance', 'position_allowance', 'tunjangan_jabatan']))} />
+                                  <DetailRow label="Meal Allowance" value={formatRupiah(getField(['Meal Allowance', 'meal_allowance', 'tunjangan_makan']))} />
+                                  <DetailRow label="Last Service Charge Paid" value={getField(['Have you paid the last Service charge?', 'Have you paid the last Service charge', 'paid_last_service_charge', 'service_charge_paid'])} />
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* Section: Income Tax */}
+                            <div>
+                              <h5 className="text-xs sm:text-sm font-bold text-blue-600 mb-2">
+                                {t.secIncomeTax}
+                              </h5>
+                              <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8">
+                                <div>
+                                  <DetailRow label="Ter" value={getField(['Ter', 'TER', 'ter_category'])} />
+                                </div>
+                                <div>
+                                  <DetailRow label="Description Code" value={getField(['Description Code', 'description_code', 'ptkp', 'tax_code'])} />
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* Kolom Benefit / Payroll Tambahan dari employee_directory */}
+                            {unmappedBank.length > 0 && (
+                              <div>
+                                <h5 className="text-xs sm:text-sm font-bold text-blue-600 mb-2">
+                                  Additional Benefit & Payroll Data
+                                </h5>
+                                {renderTwoColItems(unmappedBank)}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      }
+
+                      return null;
+                    })()}
+
+                    {/* TAB 4: PAYSLIP */}
+                    {activeDetailTab === 'payslip' && (
+                      <div className="space-y-4">
+                        <h5 className="text-sm font-bold text-gray-900">
+                          {t.secPayslipList}
+                        </h5>
+
+                        {isLoadingPayslip ? (
+                          <div className="py-10 text-center text-xs text-gray-500">
+                            {t.loadingRec}
+                          </div>
+                        ) : payslipList.length === 0 ? (
+                          <div className="py-10 text-center text-xs text-gray-400 border border-dashed border-gray-200 rounded-xl italic">
+                            {t.noPayslip}
+                          </div>
+                        ) : (
+                          <div className="border border-gray-200 rounded-xl overflow-x-auto">
+                            <table className="w-full text-left border-collapse">
+                              <thead>
+                                <tr className="bg-slate-50 border-b border-gray-200 text-[11px] font-bold text-gray-600 uppercase tracking-wider">
+                                  <th className="py-3 px-4">NO</th>
+                                  <th className="py-3 px-4">PERIOD</th>
+                                  <th className="py-3 px-4">PAYROLL CUT OFF</th>
+                                  <th className="py-3 px-4">BASIC SALARY</th>
+                                  <th className="py-3 px-4">TOTAL EARNINGS</th>
+                                  <th className="py-3 px-4">TOTAL DEDUCTIONS</th>
+                                  <th className="py-3 px-4">TAKE HOME PAY</th>
+                                  <th className="py-3 px-4 text-center">ACTION</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-gray-100 text-xs">
+                                {payslipList.map((ps, idx) => {
+                                  const period = getPropCaseInsensitive(ps, ['period', 'Period', 'payroll_period'], '-');
+                                  const cutOff = getPropCaseInsensitive(ps, ['payroll_cut_off', 'Payroll Cut Off', 'cut_off', 'cutoff_date'], '-');
+                                  const basic = formatRupiah(getPropCaseInsensitive(ps, ['basic_salary', 'Basic Salary'], '-'));
+                                  const earnings = formatRupiah(getPropCaseInsensitive(ps, ['total_earnings', 'Total Earnings', 'gross_salary'], '-'));
+                                  const deductions = formatRupiah(getPropCaseInsensitive(ps, ['total_deductions', 'Total Deductions', 'deductions'], '-'));
+                                  const thp = formatRupiah(getPropCaseInsensitive(ps, ['take_home_pay', 'Take Home Pay', 'net_salary'], '-'));
+
+                                  return (
+                                    <tr key={idx} className="hover:bg-slate-50/70 transition-colors">
+                                      <td className="py-3 px-4 text-gray-600">{idx + 1}</td>
+                                      <td className="py-3 px-4 font-bold text-gray-900 whitespace-nowrap">{period}</td>
+                                      <td className="py-3 px-4 text-gray-600 whitespace-nowrap">{cutOff}</td>
+                                      <td className="py-3 px-4 text-gray-800 whitespace-nowrap">{basic}</td>
+                                      <td className="py-3 px-4 font-semibold text-emerald-600 whitespace-nowrap">{earnings}</td>
+                                      <td className="py-3 px-4 font-semibold text-rose-600 whitespace-nowrap">{deductions}</td>
+                                      <td className="py-3 px-4 font-bold text-blue-600 whitespace-nowrap">{thp}</td>
+                                      <td className="py-3 px-4 text-center whitespace-nowrap">
+                                        <button
+                                          type="button"
+                                          onClick={() => setSelectedPayslipDetail(ps)}
+                                          className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-[11px] font-semibold transition cursor-pointer shadow-2xs"
+                                        >
+                                          {t.viewDetail}
+                                        </button>
+                                      </td>
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
+
+                        {/* Sub-card rincian payslip jika tombol View Detail diklik */}
+                        {selectedPayslipDetail && (
+                          <div className="mt-4 p-4 rounded-xl bg-slate-50 border border-blue-200 space-y-3">
+                            <div className="flex items-center justify-between">
+                              <span className="text-xs font-bold text-blue-700">
+                                Payslip Detail — {getPropCaseInsensitive(selectedPayslipDetail, ['period', 'Period'], '')}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setSelectedPayslipDetail(null)}
+                                className="text-xs font-semibold text-gray-500 hover:text-gray-800 cursor-pointer"
+                              >
+                                {t.btnClose}
+                              </button>
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                              {Object.entries(selectedPayslipDetail).map(([k, v]) => (
+                                <div key={k} className="bg-white p-2.5 rounded-lg border border-gray-100">
+                                  <p className="text-[10px] font-semibold text-gray-400">{formatColumnLabel(k)}</p>
+                                  <p className="text-xs font-bold text-gray-800 mt-0.5 break-words">
+                                    {v !== null && v !== undefined && String(v).trim() !== '' ? String(v) : '-'}
+                                  </p>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   {/* Modal Footer */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5 border-t border-gray-100 bg-gray-50/50">
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5 border-t border-gray-100 bg-gray-50/50 shrink-0">
                     {selectedEmployee.phone && selectedEmployee.phone !== '-' ? (
                       <a
                         href={formatWhatsappUrl(selectedEmployee.phone)}
@@ -1659,6 +2231,33 @@ export default function EmployeeDirectory() {
                 </>
               )}
             </div>
+
+            {/* Lightbox Enlarge Barcode */}
+            {isBarcodeEnlarged && (
+              <div
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setIsBarcodeEnlarged(false);
+                }}
+                className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4"
+              >
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="bg-white rounded-2xl p-6 max-w-sm w-full flex flex-col items-center shadow-2xl"
+                >
+                  <img src={qrSrc} alt="Enlarged Barcode" className="w-64 h-64 object-contain" />
+                  <p className="text-sm font-bold text-gray-900 mt-3">{selectedEmployee.name}</p>
+                  <p className="text-xs font-mono text-gray-500 mt-0.5">{selectedEmployee.empId}</p>
+                  <button
+                    type="button"
+                    onClick={() => setIsBarcodeEnlarged(false)}
+                    className="mt-4 px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold cursor-pointer"
+                  >
+                    {t.btnClose}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         );
       })()}
