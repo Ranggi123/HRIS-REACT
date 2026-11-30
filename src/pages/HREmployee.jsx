@@ -4,7 +4,20 @@ import { supabase } from '../lib/supabase';
 
 const TABLE_EMPLOYEES = ['employee_directory', 'employee-directory', 'employee directory', 'Employee Directory', 'employees'];
 const TABLE_PAYSLIPS = ['payroll'];
+const TABLE_ORG_STRUCTURES = ['organisation_structure', 'organization_structure', 'organisation structures', 'organization structures'];
+const TABLE_BANKS = ['banks', 'bank', 'bank_list'];
+
 const EMPLOYEE_TYPES = ['Permanent', 'Contract', 'Daily Worker', 'Intern', 'Outsource'];
+const ENUM_GENDER = ['Male', 'Female'];
+const ENUM_RELIGION = ['Buddist', 'Christian', 'Hindu', 'Muslim'];
+const ENUM_BLOOD_TYPE = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
+const ENUM_MARITAL_STATUS = ['Married', 'Single'];
+const ENUM_EMERGENCY_RELATIONSHIP = ['Father', 'Mother', 'Husband', 'Wife', 'Brother', 'Sister', 'Other Family Member', 'Friend'];
+const ENUM_TER = ['TER A', 'TER B', 'TER C'];
+const ENUM_DESCRIPTION_CODE = ['TK/0', 'TK/1', 'TK/2', 'TK/3', 'K/0', 'K/1', 'K/2', 'K/3'];
+const ENUM_STATUS = ['Active', 'Off-Boarding', 'Inactive'];
+const ENUM_BPJS_STATUS = ['Active', 'Inactive'];
+const ENUM_YES_NO = ['Yes', 'No'];
 
 // Helper function untuk memformat URL WhatsApp
 const formatWhatsappUrl = (phone) => {
@@ -243,6 +256,8 @@ export default function EmployeeDirectory() {
   const [employees, setEmployees] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
   const [departments, setDepartments] = useState([]);
+  const [orgStructures, setOrgStructures] = useState([]);
+  const [banksList, setBanksList] = useState([]);
   const [activeTableName, setActiveTableName] = useState('employee_directory');
   const [tableColumns, setTableColumns] = useState([]);
 
@@ -674,6 +689,31 @@ export default function EmployeeDirectory() {
         setDepartments(depts);
         setEmployees(formattedData);
       }
+
+      // Fetch organisation_structure filtered by user company
+      for (const orgTbl of TABLE_ORG_STRUCTURES) {
+        const { data: orgData, error: orgErr } = await supabase.from(orgTbl).select('*').limit(3000);
+        if (!orgErr && orgData) {
+          let filteredOrg = orgData;
+          if (userCompany) {
+            filteredOrg = orgData.filter(item => {
+              const c = getPropCaseInsensitive(item, ['company', 'Company Name', 'companyuid', 'company_uid'], '').trim().toLowerCase();
+              return !c || c === userCompany || c.includes(userCompany) || userCompany.includes(c);
+            });
+          }
+          setOrgStructures(filteredOrg);
+          break;
+        }
+      }
+
+      // Fetch banks reference table
+      for (const bankTbl of TABLE_BANKS) {
+        const { data: bankData, error: bankErr } = await supabase.from(bankTbl).select('*').limit(1000);
+        if (!bankErr && bankData) {
+          setBanksList(bankData);
+          break;
+        }
+      }
     } catch (e) {
       console.warn("Gagal mengambil data direktori:", e);
     } finally {
@@ -774,6 +814,253 @@ export default function EmployeeDirectory() {
     if (norm.includes('date') || norm.includes('dob') || norm.includes('birth')) return 'date';
     if (norm.includes('email')) return 'email';
     return 'text';
+  };
+
+  // Helper terpadu untuk merender input/select sesuai Enum & Reference table (untuk form Add & Edit)
+  const renderStructuredFormField = ({
+    colKey,
+    fallbackLabel = null,
+    formState,
+    setFormState,
+    allCols
+  }) => {
+    if (!colKey) return null;
+    const norm = colKey.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const labelText = fallbackLabel || formatColumnLabel(colKey);
+    const inputType = getFieldInputType(colKey);
+    const currentVal = formState[colKey] ?? '';
+
+    const findSiblingKey = (candidates) => {
+      for (const cand of candidates) {
+        const normCand = cand.toLowerCase().replace(/[^a-z0-9]/g, '');
+        const found = allCols.find(k => k.toLowerCase().replace(/[^a-z0-9]/g, '') === normCand);
+        if (found) return found;
+      }
+      return null;
+    };
+
+    const renderSelect = (options, includeEmpty = true, emptyLabel = '-- Pilih --') => (
+      <div key={colKey}>
+        <label className="block text-[11px] font-semibold text-gray-600 mb-1 truncate" title={colKey}>
+          {labelText}
+        </label>
+        <select
+          value={currentVal}
+          onChange={(e) => setFormState({ ...formState, [colKey]: e.target.value })}
+          className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none cursor-pointer"
+        >
+          {includeEmpty && <option value="">{emptyLabel}</option>}
+          {options.map(opt => (
+            <option key={opt} value={opt}>{opt}</option>
+          ))}
+        </select>
+      </div>
+    );
+
+    // 1. Job Structure ID -> Reference ke table organisation_structure (company = user company) & auto-fill Job Title, Job Level, Job Grade, Job Description, Department
+    if (norm === 'jobstructureid' || norm === 'structureid') {
+      const handleOrgStructureChange = (selectedStructId) => {
+        const updates = { [colKey]: selectedStructId };
+        const matchedOrg = orgStructures.find(item => {
+          const sId = getPropCaseInsensitive(item, ['Job Structure ID', 'job_structure_id', 'jobstructureid', 'structure_id', 'id'], '');
+          return sId === selectedStructId;
+        });
+
+        if (matchedOrg) {
+          const titleKey = findSiblingKey(['Job Title', 'job_title', 'position']);
+          const levelKey = findSiblingKey(['Job Level', 'job_level', 'level']);
+          const gradeKey = findSiblingKey(['Job Grade', 'job_grade', 'grade']);
+          const descKey = findSiblingKey(['Job Description', 'job_description', 'job_desc']);
+          const deptKey = findSiblingKey(['Department', 'department', 'dept']);
+
+          const orgTitle = getPropCaseInsensitive(matchedOrg, ['Job Title', 'job_title', 'position'], '');
+          const orgLevel = getPropCaseInsensitive(matchedOrg, ['Job Level', 'job_level', 'level'], '');
+          const orgGrade = getPropCaseInsensitive(matchedOrg, ['Job Grade', 'job_grade', 'grade'], '');
+          const orgDesc = getPropCaseInsensitive(matchedOrg, ['Job Description', 'job_description', 'job_desc'], '');
+          const orgDept = getPropCaseInsensitive(matchedOrg, ['Department', 'department', 'dept'], '');
+
+          if (titleKey && orgTitle) updates[titleKey] = orgTitle;
+          if (levelKey && orgLevel) updates[levelKey] = orgLevel;
+          if (gradeKey && orgGrade) updates[gradeKey] = orgGrade;
+          if (descKey && orgDesc) updates[descKey] = orgDesc;
+          if (deptKey && orgDept) updates[deptKey] = orgDept;
+        }
+
+        setFormState({ ...formState, ...updates });
+      };
+
+      return (
+        <div key={colKey}>
+          <label className="block text-[11px] font-semibold text-gray-600 mb-1 truncate" title={colKey}>
+            {labelText}
+          </label>
+          <select
+            value={currentVal}
+            onChange={(e) => handleOrgStructureChange(e.target.value)}
+            className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none cursor-pointer"
+          >
+            <option value="">-- Pilih Job Structure ID --</option>
+            {orgStructures.map((org, idx) => {
+              const sId = getPropCaseInsensitive(org, ['Job Structure ID', 'job_structure_id', 'jobstructureid', 'structure_id', 'id'], '');
+              const sTitle = getPropCaseInsensitive(org, ['Job Title', 'job_title', 'position'], '');
+              const sDept = getPropCaseInsensitive(org, ['Department', 'department', 'dept'], '');
+              if (!sId) return null;
+              const optionLabel = [sId, sTitle, sDept].filter(Boolean).join(' - ');
+              return (
+                <option key={`${sId}-${idx}`} value={sId}>
+                  {optionLabel}
+                </option>
+              );
+            })}
+            {currentVal && !orgStructures.some(org => getPropCaseInsensitive(org, ['Job Structure ID', 'job_structure_id', 'jobstructureid', 'structure_id', 'id'], '') === currentVal) && (
+              <option value={currentVal}>{currentVal}</option>
+            )}
+          </select>
+        </div>
+      );
+    }
+
+    // 2. Job Title, Job Level, Job Grade, Job Description, Department -> Mengambil dari organisation_structure yang sesuai
+    if (norm === 'jobtitle' || norm === 'position') {
+      const options = [...new Set(orgStructures.map(o => getPropCaseInsensitive(o, ['Job Title', 'job_title', 'position'], '')).filter(Boolean))];
+      if (currentVal && !options.includes(currentVal)) options.unshift(currentVal);
+      if (options.length > 0) return renderSelect(options, true, '-- Pilih Job Title --');
+    }
+
+    if (norm === 'joblevel' || norm === 'level') {
+      const options = [...new Set(orgStructures.map(o => getPropCaseInsensitive(o, ['Job Level', 'job_level', 'level'], '')).filter(Boolean))];
+      if (currentVal && !options.includes(currentVal)) options.unshift(currentVal);
+      if (options.length > 0) return renderSelect(options, true, '-- Pilih Job Level --');
+    }
+
+    if (norm === 'jobgrade' || norm === 'grade') {
+      const options = [...new Set(orgStructures.map(o => getPropCaseInsensitive(o, ['Job Grade', 'job_grade', 'grade'], '')).filter(Boolean))];
+      if (currentVal && !options.includes(currentVal)) options.unshift(currentVal);
+      if (options.length > 0) return renderSelect(options, true, '-- Pilih Job Grade --');
+    }
+
+    if (norm === 'jobdescription' || norm === 'jobdesc') {
+      const options = [...new Set(orgStructures.map(o => getPropCaseInsensitive(o, ['Job Description', 'job_description', 'job_desc'], '')).filter(Boolean))];
+      if (currentVal && !options.includes(currentVal)) options.unshift(currentVal);
+      if (options.length > 0) return renderSelect(options, true, '-- Pilih Job Description --');
+    }
+
+    if (norm === 'department' || norm === 'dept') {
+      const orgDepts = orgStructures.map(o => getPropCaseInsensitive(o, ['Department', 'department', 'dept'], '')).filter(Boolean);
+      const options = [...new Set([...orgDepts, ...departments])].sort();
+      if (currentVal && !options.includes(currentVal)) options.unshift(currentVal);
+      if (options.length > 0) return renderSelect(options, true, '-- Pilih Department --');
+    }
+
+    // 3. BANK_UID -> Reference ke table banks
+    if (norm === 'bankuid' || norm === 'bankid') {
+      const handleBankChange = (selectedBankUid) => {
+        const updates = { [colKey]: selectedBankUid };
+        const matchedBank = banksList.find(b => {
+          const bUid = getPropCaseInsensitive(b, ['BANK_UID', 'bank_uid', 'bankuid', 'id', 'code', 'bank_code'], '');
+          return bUid === selectedBankUid;
+        });
+        if (matchedBank) {
+          const bankNameKey = findSiblingKey(['Bank Name', 'bank_name', 'bank']);
+          const bankCodeKey = findSiblingKey(['Bank Code', 'bank_code']);
+          const bName = getPropCaseInsensitive(matchedBank, ['bank_name', 'Bank Name', 'name', 'nama_bank'], '');
+          const bCode = getPropCaseInsensitive(matchedBank, ['bank_code', 'Bank Code', 'code', 'kode_bank'], '');
+          if (bankNameKey && bName) updates[bankNameKey] = bName;
+          if (bankCodeKey && bCode) updates[bankCodeKey] = bCode;
+        }
+        setFormState({ ...formState, ...updates });
+      };
+
+      return (
+        <div key={colKey}>
+          <label className="block text-[11px] font-semibold text-gray-600 mb-1 truncate" title={colKey}>
+            {labelText}
+          </label>
+          <select
+            value={currentVal}
+            onChange={(e) => handleBankChange(e.target.value)}
+            className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none cursor-pointer"
+          >
+            <option value="">-- Pilih Bank --</option>
+            {banksList.map((b, idx) => {
+              const bUid = getPropCaseInsensitive(b, ['BANK_UID', 'bank_uid', 'bankuid', 'id', 'code', 'bank_code'], '');
+              const bName = getPropCaseInsensitive(b, ['bank_name', 'Bank Name', 'name', 'nama_bank'], '');
+              const bCode = getPropCaseInsensitive(b, ['bank_code', 'Bank Code', 'code', 'kode_bank'], '');
+              if (!bUid) return null;
+              const optLabel = [bUid, bName, bCode ? `(${bCode})` : ''].filter(Boolean).join(' - ');
+              return (
+                <option key={`${bUid}-${idx}`} value={bUid}>
+                  {optLabel}
+                </option>
+              );
+            })}
+            {currentVal && !banksList.some(b => getPropCaseInsensitive(b, ['BANK_UID', 'bank_uid', 'bankuid', 'id', 'code', 'bank_code'], '') === currentVal) && (
+              <option value={currentVal}>{currentVal}</option>
+            )}
+          </select>
+        </div>
+      );
+    }
+
+    // 4. Enum Fields
+    if (norm.includes('employeetype') || norm === 'type' || norm.includes('employmenttype')) {
+      return renderSelect(EMPLOYEE_TYPES);
+    }
+    if (norm === 'gender' || norm === 'jeniskelamin') {
+      return renderSelect(ENUM_GENDER);
+    }
+    if (norm === 'religion' || norm === 'agama') {
+      return renderSelect(ENUM_RELIGION);
+    }
+    if (norm === 'bloodtype' || norm === 'golongandarah') {
+      return renderSelect(ENUM_BLOOD_TYPE);
+    }
+    if (norm === 'maritalstatus') {
+      return renderSelect(ENUM_MARITAL_STATUS);
+    }
+    if (norm === 'emergencyrelationship' || norm === 'emergencycontactrelationship' || norm === 'relationship') {
+      return renderSelect(ENUM_EMERGENCY_RELATIONSHIP);
+    }
+    if (norm === 'ter' || norm === 'tercategory') {
+      return renderSelect(ENUM_TER);
+    }
+    if (norm === 'descriptioncode' || norm === 'ptkp' || norm === 'taxcode') {
+      return renderSelect(ENUM_DESCRIPTION_CODE);
+    }
+    if (norm === 'status') {
+      return renderSelect(ENUM_STATUS, false);
+    }
+    if (
+      norm === 'bpjskesehatanstatus' ||
+      norm === 'bpjshealthstatus' ||
+      norm === 'bpjsketenagakerjaanstatus' ||
+      norm === 'bpjstkstatus'
+    ) {
+      return renderSelect(ENUM_BPJS_STATUS);
+    }
+    if (
+      norm === 'eligibleforservicecharge' ||
+      norm === 'servicechargeeligible' ||
+      norm === 'eligibleforthr'
+    ) {
+      return renderSelect(ENUM_YES_NO);
+    }
+
+    // Default Input
+    return (
+      <div key={colKey}>
+        <label className="block text-[11px] font-semibold text-gray-600 mb-1 truncate" title={colKey}>
+          {labelText}
+        </label>
+        <input
+          type={inputType}
+          value={currentVal}
+          onChange={(e) => setFormState({ ...formState, [colKey]: e.target.value })}
+          placeholder={colKey}
+          className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+        />
+      </div>
+    );
   };
 
   const newEmployees = useMemo(() => {
@@ -1534,10 +1821,9 @@ export default function EmployeeDirectory() {
                             onChange={(e) => setStatusForm({ ...statusForm, status: e.target.value })}
                             className="w-full pl-10 pr-8 py-2.5 bg-white border border-gray-300 rounded-lg text-xs sm:text-sm font-semibold text-sky-600 focus:ring-2 focus:ring-blue-500 outline-none cursor-pointer"
                           >
-                            <option value="Off-Boarding">Off-Boarding</option>
-                            <option value="Inactive">Inactive</option>
-                            <option value="Active">Active</option>
-                            <option value="Resign">Resign</option>
+                            {ENUM_STATUS.map(st => (
+                              <option key={st} value={st}>{st}</option>
+                            ))}
                           </select>
                         </div>
                       </div>
@@ -1581,89 +1867,16 @@ export default function EmployeeDirectory() {
                   return null;
                 };
 
-                const renderEditFieldByKey = (colKey, fallbackLabel = null) => {
-                  if (!colKey) return null;
-                  const norm = colKey.toLowerCase().replace(/[\s_-]/g, '');
-                  const labelText = fallbackLabel || formatColumnLabel(colKey);
-                  const inputType = getFieldInputType(colKey);
+                const renderEditFieldByKey = (colKey, fallbackLabel = null) =>
+                  renderStructuredFormField({
+                    colKey,
+                    fallbackLabel,
+                    formState: editForm,
+                    setFormState: setEditForm,
+                    allCols: allAvailableCols
+                  });
 
-                  if (norm.includes('employeetype') || norm === 'type' || norm.includes('employmenttype')) {
-                    return (
-                      <div key={colKey}>
-                        <label className="block text-[11px] font-semibold text-gray-600 mb-1" title={colKey}>
-                          {labelText}
-                        </label>
-                        <select
-                          value={editForm[colKey] ?? ''}
-                          onChange={(e) => setEditForm({ ...editForm, [colKey]: e.target.value })}
-                          className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none cursor-pointer"
-                        >
-                          <option value="">-- Pilih --</option>
-                          {EMPLOYEE_TYPES.map(type => (
-                            <option key={type} value={type}>{type}</option>
-                          ))}
-                        </select>
-                      </div>
-                    );
-                  }
-
-                  if (norm === 'status') {
-                    return (
-                      <div key={colKey}>
-                        <label className="block text-[11px] font-semibold text-gray-600 mb-1" title={colKey}>
-                          {labelText}
-                        </label>
-                        <select
-                          value={editForm[colKey] ?? 'Active'}
-                          onChange={(e) => setEditForm({ ...editForm, [colKey]: e.target.value })}
-                          className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none cursor-pointer"
-                        >
-                          <option value="Active">Active</option>
-                          <option value="Inactive">Inactive</option>
-                          <option value="Resign">Resign</option>
-                          <option value="Off-Boarding">Off-Boarding</option>
-                        </select>
-                      </div>
-                    );
-                  }
-
-                  if (norm === 'department' || norm === 'dept') {
-                    return (
-                      <div key={colKey}>
-                        <label className="block text-[11px] font-semibold text-gray-600 mb-1" title={colKey}>
-                          {labelText}
-                        </label>
-                        <input
-                          type="text"
-                          list="dept-suggestions-edit"
-                          value={editForm[colKey] ?? ''}
-                          onChange={(e) => setEditForm({ ...editForm, [colKey]: e.target.value })}
-                          className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none"
-                        />
-                        <datalist id="dept-suggestions-edit">
-                          {departments.map(d => <option key={d} value={d} />)}
-                        </datalist>
-                      </div>
-                    );
-                  }
-
-                  return (
-                    <div key={colKey}>
-                      <label className="block text-[11px] font-semibold text-gray-600 mb-1 truncate" title={colKey}>
-                        {labelText}
-                      </label>
-                      <input
-                        type={inputType}
-                        value={editForm[colKey] ?? ''}
-                        onChange={(e) => setEditForm({ ...editForm, [colKey]: e.target.value })}
-                        placeholder={colKey}
-                        className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none"
-                      />
-                    </div>
-                  );
-                };
-
-                // Definisi field per grup sesuai susunan tab Detail
+                                // Definisi field per grup sesuai susunan tab Detail
                 const personalMainDefs = [
                   { label: 'Full Name', cands: ['name', 'nama', 'fullname', 'full_name'] },
                   { label: 'Known As', cands: ['Known As', 'known_as', 'knownas', 'nickname'] },
@@ -1724,6 +1937,7 @@ export default function EmployeeDirectory() {
                 ];
 
                 const bankInfoDefs = [
+                  { label: 'BANK_UID', cands: ['BANK_UID', 'bank_uid', 'bankuid'] },
                   { label: 'Bank Name', cands: ['Bank Name', 'bank_name', 'bank'] },
                   { label: 'Bank Code', cands: ['Bank Code', 'bank_code'] },
                   { label: 'Bank Account Name', cands: ['Bank Account Name', 'bank_account_name', 'account_name'] },
@@ -1732,9 +1946,9 @@ export default function EmployeeDirectory() {
 
                 const bankBpjsDefs = [
                   { label: 'Bpjs Ketenagakerjaan Number', cands: ['Bpjs Ketenagakerjaan Number', 'bpjs_ketenagakerjaan_number', 'bpjs_tk'] },
+                  { label: 'BPJS Ketenagakerjaan Status', cands: ['BPJS Ketenagakerjaan Status', 'bpjs_ketenagakerjaan_status', 'bpjs_tk_status'] },
                   { label: 'Bpjs Health Number', cands: ['Bpjs Health Number', 'bpjs_health_number', 'bpjs_kesehatan_number', 'bpjs_kesehatan'] },
-                  { label: 'BPJS Ketenagakerjaan Off-Boarded', cands: ['Have you off-boarded them for BPJS Ketenagakerjaan Status', 'bpjs_ketenagakerjaan_status', 'bpjs_tk_status'] },
-                  { label: 'BPJS Kesehatan Off-Boarded', cands: ['Have you off-boarded them for BPJS Kesehatan Status', 'bpjs_kesehatan_status', 'bpjs_kes_status'] },
+                  { label: 'BPJS Kesehatan Status', cands: ['BPJS Kesehatan Status', 'bpjs_kesehatan_status', 'bpjs_kes_status'] },
                 ];
 
                 const bankSalaryDefs = [
@@ -1743,7 +1957,7 @@ export default function EmployeeDirectory() {
                   { label: 'Travel & Communication Allowance', cands: ['Travel & Communication Allowance', 'travel_communication_allowance', 'travel_allowance'] },
                   { label: 'Meal Allowance', cands: ['Meal Allowance', 'meal_allowance', 'tunjangan_makan'] },
                   { label: 'Other Allowance', cands: ['Other Allowance', 'other_allowance'] },
-                  { label: 'Last Service Charge Paid', cands: ['Have you paid the last Service charge?', 'Have you paid the last Service charge', 'paid_last_service_charge', 'service_charge_paid'] },
+                  { label: 'Eligible for Service Charge?', cands: ['Eligible for Service Charge?', 'Eligible for Service Charge', 'eligible_for_service_charge', 'service_charge_eligible'] },
                 ];
 
                 const bankTaxDefs = [
@@ -2633,89 +2847,16 @@ export default function EmployeeDirectory() {
           return null;
         };
 
-        const renderAddFieldByKey = (colKey, fallbackLabel = null) => {
-          if (!colKey) return null;
-          const norm = colKey.toLowerCase().replace(/[\s_-]/g, '');
-          const labelText = fallbackLabel || formatColumnLabel(colKey);
-          const inputType = getFieldInputType(colKey);
+        const renderAddFieldByKey = (colKey, fallbackLabel = null) =>
+          renderStructuredFormField({
+            colKey,
+            fallbackLabel,
+            formState: dynamicForm,
+            setFormState: setDynamicForm,
+            allCols: allAvailableCols
+          });
 
-          if (norm.includes('employeetype') || norm === 'type' || norm.includes('employmenttype')) {
-            return (
-              <div key={colKey}>
-                <label className="block text-[11px] font-semibold text-gray-600 mb-1" title={colKey}>
-                  {labelText}
-                </label>
-                <select
-                  value={dynamicForm[colKey] ?? ''}
-                  onChange={(e) => setDynamicForm({ ...dynamicForm, [colKey]: e.target.value })}
-                  className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none cursor-pointer"
-                >
-                  <option value="">-- Pilih --</option>
-                  {EMPLOYEE_TYPES.map(type => (
-                    <option key={type} value={type}>{type}</option>
-                  ))}
-                </select>
-              </div>
-            );
-          }
-
-          if (norm === 'status') {
-            return (
-              <div key={colKey}>
-                <label className="block text-[11px] font-semibold text-gray-600 mb-1" title={colKey}>
-                  {labelText}
-                </label>
-                <select
-                  value={dynamicForm[colKey] ?? 'Active'}
-                  onChange={(e) => setDynamicForm({ ...dynamicForm, [colKey]: e.target.value })}
-                  className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none cursor-pointer"
-                >
-                  <option value="Active">Active</option>
-                  <option value="Inactive">Inactive</option>
-                  <option value="Resign">Resign</option>
-                  <option value="Off-Boarding">Off-Boarding</option>
-                </select>
-              </div>
-            );
-          }
-
-          if (norm === 'department' || norm === 'dept') {
-            return (
-              <div key={colKey}>
-                <label className="block text-[11px] font-semibold text-gray-600 mb-1" title={colKey}>
-                  {labelText}
-                </label>
-                <input
-                  type="text"
-                  list="dept-suggestions-all"
-                  value={dynamicForm[colKey] ?? ''}
-                  onChange={(e) => setDynamicForm({ ...dynamicForm, [colKey]: e.target.value })}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none"
-                />
-                <datalist id="dept-suggestions-all">
-                  {departments.map(d => <option key={d} value={d} />)}
-                </datalist>
-              </div>
-            );
-          }
-
-          return (
-            <div key={colKey}>
-              <label className="block text-[11px] font-semibold text-gray-600 mb-1 truncate" title={colKey}>
-                {labelText}
-              </label>
-              <input
-                type={inputType}
-                value={dynamicForm[colKey] ?? ''}
-                onChange={(e) => setDynamicForm({ ...dynamicForm, [colKey]: e.target.value })}
-                placeholder={colKey}
-                className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none"
-              />
-            </div>
-          );
-        };
-
-        const personalMainDefs = [
+                const personalMainDefs = [
           { label: 'Full Name', cands: ['name', 'nama', 'fullname', 'full_name'] },
           { label: 'Known As', cands: ['Known As', 'known_as', 'knownas', 'nickname'] },
           { label: 'Personal Email', cands: ['Personal Email', 'personal_email', 'email', 'Email'] },
