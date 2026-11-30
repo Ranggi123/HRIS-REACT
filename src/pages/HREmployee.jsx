@@ -1565,127 +1565,456 @@ export default function EmployeeDirectory() {
                     </button>
                   </div>
                 </form>
-              ) : isEditingDetail ? (
-                <form onSubmit={handleUpdateEmployee} className="flex flex-col overflow-hidden">
-                  <div className="p-5 overflow-y-auto space-y-3.5">
-                    <div className="flex items-center justify-between">
-                      <p className="text-xs font-bold uppercase tracking-wider text-blue-600">
-                        {t.editModalTitle}
-                      </p>
-                    </div>
+              ) : isEditingDetail ? (() => {
+                // Helper untuk mencari key kolom asli di tabel database berdasarkan daftar kandidat nama
+                const rawKeys = Object.keys(selectedEmployee.raw || {});
+                const allAvailableCols = editableColumns.length > 0 ? editableColumns : rawKeys;
 
-                    {editError && (
-                      <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-medium">
-                        {editError}
+                const findColKey = (candidates) => {
+                  for (const cand of candidates) {
+                    const normCand = cand.toLowerCase().replace(/[^a-z0-9]/g, '');
+                    const found = allAvailableCols.find(k => k.toLowerCase().replace(/[^a-z0-9]/g, '') === normCand);
+                    if (found) return found;
+                  }
+                  return null;
+                };
+
+                const renderEditFieldByKey = (colKey, fallbackLabel = null) => {
+                  if (!colKey) return null;
+                  const norm = colKey.toLowerCase().replace(/[\s_-]/g, '');
+                  const labelText = fallbackLabel || formatColumnLabel(colKey);
+                  const inputType = getFieldInputType(colKey);
+
+                  if (norm.includes('employeetype') || norm === 'type' || norm.includes('employmenttype')) {
+                    return (
+                      <div key={colKey}>
+                        <label className="block text-[11px] font-semibold text-gray-600 mb-1" title={colKey}>
+                          {labelText}
+                        </label>
+                        <select
+                          value={editForm[colKey] ?? ''}
+                          onChange={(e) => setEditForm({ ...editForm, [colKey]: e.target.value })}
+                          className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none cursor-pointer"
+                        >
+                          <option value="">-- Pilih --</option>
+                          {EMPLOYEE_TYPES.map(type => (
+                            <option key={type} value={type}>{type}</option>
+                          ))}
+                        </select>
                       </div>
-                    )}
+                    );
+                  }
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                      {editableColumns.map((col) => {
-                        const norm = col.toLowerCase().replace(/[\s_-]/g, '');
-                        const labelText = formatColumnLabel(col);
-                        const inputType = getFieldInputType(col);
+                  if (norm === 'status') {
+                    return (
+                      <div key={colKey}>
+                        <label className="block text-[11px] font-semibold text-gray-600 mb-1" title={colKey}>
+                          {labelText}
+                        </label>
+                        <select
+                          value={editForm[colKey] ?? 'Active'}
+                          onChange={(e) => setEditForm({ ...editForm, [colKey]: e.target.value })}
+                          className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none cursor-pointer"
+                        >
+                          <option value="Active">Active</option>
+                          <option value="Inactive">Inactive</option>
+                          <option value="Resign">Resign</option>
+                          <option value="Off-Boarding">Off-Boarding</option>
+                        </select>
+                      </div>
+                    );
+                  }
 
-                        if (norm.includes('employeetype') || norm === 'type' || norm.includes('employmenttype')) {
-                          return (
-                            <div key={col}>
-                              <label className="block text-[11px] font-semibold text-gray-600 mb-1" title={col}>
-                                {labelText}
-                              </label>
-                              <select
-                                value={editForm[col] ?? ''}
-                                onChange={(e) => setEditForm({ ...editForm, [col]: e.target.value })}
-                                className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none cursor-pointer"
-                              >
-                                <option value="">-- Pilih --</option>
-                                {EMPLOYEE_TYPES.map(type => (
-                                  <option key={type} value={type}>{type}</option>
-                                ))}
-                              </select>
-                            </div>
-                          );
-                        }
+                  if (norm === 'department' || norm === 'dept') {
+                    return (
+                      <div key={colKey}>
+                        <label className="block text-[11px] font-semibold text-gray-600 mb-1" title={colKey}>
+                          {labelText}
+                        </label>
+                        <input
+                          type="text"
+                          list="dept-suggestions-edit"
+                          value={editForm[colKey] ?? ''}
+                          onChange={(e) => setEditForm({ ...editForm, [colKey]: e.target.value })}
+                          className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                        />
+                        <datalist id="dept-suggestions-edit">
+                          {departments.map(d => <option key={d} value={d} />)}
+                        </datalist>
+                      </div>
+                    );
+                  }
 
-                        if (norm === 'status') {
-                          return (
-                            <div key={col}>
-                              <label className="block text-[11px] font-semibold text-gray-600 mb-1" title={col}>
-                                {labelText}
-                              </label>
-                              <select
-                                value={editForm[col] ?? 'Active'}
-                                onChange={(e) => setEditForm({ ...editForm, [col]: e.target.value })}
-                                className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none cursor-pointer"
-                              >
-                                <option value="Active">Active</option>
-                                <option value="Inactive">Inactive</option>
-                                <option value="Resign">Resign</option>
-                                <option value="Off-Boarding">Off-Boarding</option>
-                              </select>
-                            </div>
-                          );
-                        }
-
-                        if (norm === 'department' || norm === 'dept') {
-                          return (
-                            <div key={col}>
-                              <label className="block text-[11px] font-semibold text-gray-600 mb-1" title={col}>
-                                {labelText}
-                              </label>
-                              <input
-                                type="text"
-                                list="dept-suggestions-edit"
-                                value={editForm[col] ?? ''}
-                                onChange={(e) => setEditForm({ ...editForm, [col]: e.target.value })}
-                                className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none"
-                              />
-                              <datalist id="dept-suggestions-edit">
-                                {departments.map(d => <option key={d} value={d} />)}
-                              </datalist>
-                            </div>
-                          );
-                        }
-
-                        return (
-                          <div key={col}>
-                            <label className="block text-[11px] font-semibold text-gray-600 mb-1 truncate" title={col}>
-                              {labelText}
-                            </label>
-                            <input
-                              type={inputType}
-                              value={editForm[col] ?? ''}
-                              onChange={(e) => setEditForm({ ...editForm, [col]: e.target.value })}
-                              placeholder={col}
-                              className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none"
-                            />
-                          </div>
-                        );
-                      })}
+                  return (
+                    <div key={colKey}>
+                      <label className="block text-[11px] font-semibold text-gray-600 mb-1 truncate" title={colKey}>
+                        {labelText}
+                      </label>
+                      <input
+                        type={inputType}
+                        value={editForm[colKey] ?? ''}
+                        onChange={(e) => setEditForm({ ...editForm, [colKey]: e.target.value })}
+                        placeholder={colKey}
+                        className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                      />
                     </div>
-                  </div>
+                  );
+                };
 
-                  {/* Edit Footer */}
-                  <div className="flex items-center justify-end gap-2 px-5 py-3.5 border-t border-gray-100 bg-gray-50/50 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsEditingDetail(false);
-                        setEditError('');
-                      }}
-                      disabled={isUpdating}
-                      className="px-4 py-2 bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 rounded-xl text-xs font-semibold transition cursor-pointer disabled:opacity-50"
-                    >
-                      {t.btnCancel}
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={isUpdating}
-                      className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold transition shadow-xs cursor-pointer disabled:opacity-50"
-                    >
-                      {isUpdating ? t.btnSaving : t.btnSaveChanges}
-                    </button>
-                  </div>
-                </form>
+                // Definisi field per grup sesuai susunan tab Detail
+                const personalMainDefs = [
+                  { label: 'Full Name', cands: ['name', 'nama', 'fullname', 'full_name'] },
+                  { label: 'Known As', cands: ['Known As', 'known_as', 'knownas', 'nickname'] },
+                  { label: 'Personal Email', cands: ['Personal Email', 'personal_email', 'email', 'Email'] },
+                  { label: 'Phone Number', cands: ['Phone Number', 'phone_number', 'phone', 'telepon'] },
+                  { label: 'Gender', cands: ['Gender', 'gender', 'jenis_kelamin'] },
+                  { label: 'Date of Birth', cands: ['Date of Birth', 'date_of_birth', 'dob', 'birth_date'] },
+                  { label: 'Place of Birth', cands: ['Place of Birth', 'place_of_birth', 'birth_place'] },
+                  { label: 'Religion', cands: ['Religion', 'religion', 'agama'] },
+                  { label: 'Blood Type', cands: ['Blood Type', 'blood_type', 'golongan_darah'] },
+                  { label: 'Marital Status', cands: ['Marital Status', 'marital_status', 'maritalstatus'] },
+                  { label: 'Residential Address', cands: ['Residential Address', 'residential_address', 'address'] },
+                  { label: 'Size T-Shirt', cands: ['Size T-Shirt', 'size_t_shirt', 'tshirt_size', 'size_tshirt'] },
+                  { label: 'Size Shoes', cands: ['Size Shoes', 'size_shoes', 'shoe_size'] },
+                  { label: 'Education Level', cands: ['Education Level', 'education_level', 'education'] },
+                ];
+
+                const personalIdCardDefs = [
+                  { label: 'KTP Number', cands: ['KTP Number', 'ktp_number', 'nik', 'id_card_number'] },
+                  { label: 'KK Number', cands: ['KK Number', 'kk_number', 'family_card_number'] },
+                  { label: 'Citizen ID Address', cands: ['Citizen ID Address', 'citizen_id_address', 'ktp_address'] },
+                  { label: 'NPWP Number', cands: ['NPWP Number', 'npwp_number', 'npwp'] },
+                  { label: 'NPWP Address', cands: ['NPWP Address', 'npwp_address'] },
+                ];
+
+                const personalEmergencyDefs = [
+                  { label: 'Emergency Contact Name', cands: ['Emergency Contact Name', 'emergency_contact_name', 'emergency_name'] },
+                  { label: 'Emergency Relationship', cands: ['Emergency Relationship', 'emergency_relationship', 'relationship'] },
+                  { label: 'Emergency Contact Number', cands: ['Emergency Contact Number', 'emergency_contact_number', 'emergency_phone'] },
+                ];
+
+                const detailsMainDefs = [
+                  { label: 'Employee ID', cands: ['Employee ID', 'employee_id', 'employeeid', 'id'] },
+                  { label: 'Standart Working Day', cands: ['Standart Working Day', 'Standard Working Day', 'standart_working_day', 'standard_working_day', 'standartworkingday', 'standardworkingday'] },
+                  { label: 'Job Structure ID', cands: ['Job Structure ID', 'job_structure_id', 'jobstructureid', 'structure_id'] },
+                  { label: 'Department', cands: ['Department', 'department', 'dept'] },
+                  { label: 'Job Title', cands: ['Job Title', 'job_title', 'position'] },
+                  { label: 'Job Level', cands: ['Job Level', 'job_level', 'level'] },
+                  { label: 'Job Grade', cands: ['Job Grade', 'job_grade', 'grade'] },
+                  { label: 'Join Date', cands: ['Join Date', 'join_date', 'joindate', 'date_of_joining'] },
+                  { label: 'Employee Type', cands: ['Employee Type', 'employee_type', 'employeetype', 'type', 'employment_type'] },
+                  { label: 'Months Since Join Date', cands: ['Months Since Join Date', 'months_since_join_date', 'monthssincejoindate'] },
+                  { label: 'Job Description', cands: ['Job Description', 'job_description', 'job_desc'] },
+                  { label: 'No Of Days Worked On 1st Month', cands: ['No Of Days Worked On 1st Month', 'no_of_days_worked_on_1st_month', 'noofdaysworkedon1stmonth'] },
+                  { label: 'Qualification', cands: ['Qualification', 'qualification'] },
+                  { label: 'Status', cands: ['Status', 'status', 'STATUS'] },
+                  { label: 'Employee Work Email', cands: ['Employee work email', 'work_email', 'work email'] },
+                  { label: 'Direct Reporting Line', cands: ['Direct Reporting Line', 'direct_reporting_line', 'reporting_line'] },
+                  { label: 'Line Manager', cands: ['Line Manager', 'line_manager', 'manager'] },
+                  { label: 'Company', cands: ['Company', 'Company Name', 'companyuid', 'company_uid'] },
+                  { label: 'Last Working Date', cands: ['Last Working Date', 'last_working_date', 'last working date', 'lastworkingdate', 'Last Working Day'] },
+                ];
+
+                const detailsLeaveDefs = [
+                  { label: 'Annual Leave Balance', cands: ['Annual Leave Balance', 'annual_leave_balance', 'Annual Leave', 'annual_leave', 'cuti_tahunan'] },
+                  { label: 'Day Off Payment Balance', cands: ['Day Off Payment Balance', 'day_off_payment_balance', 'Day Off Payment', 'day_off_payment', 'dp'] },
+                  { label: 'Extra Off Balance', cands: ['Extra Off Balance', 'extra_off_balance', 'Extra Off', 'extra_off'] },
+                ];
+
+                const bankInfoDefs = [
+                  { label: 'Bank Name', cands: ['Bank Name', 'bank_name', 'bank'] },
+                  { label: 'Bank Code', cands: ['Bank Code', 'bank_code'] },
+                  { label: 'Bank Account Name', cands: ['Bank Account Name', 'bank_account_name', 'account_name'] },
+                  { label: 'Bank Account Number', cands: ['Bank Account Number', 'bank_account_number', 'account_number'] },
+                ];
+
+                const bankBpjsDefs = [
+                  { label: 'Bpjs Ketenagakerjaan Number', cands: ['Bpjs Ketenagakerjaan Number', 'bpjs_ketenagakerjaan_number', 'bpjs_tk'] },
+                  { label: 'Bpjs Health Number', cands: ['Bpjs Health Number', 'bpjs_health_number', 'bpjs_kesehatan_number', 'bpjs_kesehatan'] },
+                  { label: 'BPJS Ketenagakerjaan Off-Boarded', cands: ['Have you off-boarded them for BPJS Ketenagakerjaan Status', 'bpjs_ketenagakerjaan_status', 'bpjs_tk_status'] },
+                  { label: 'BPJS Kesehatan Off-Boarded', cands: ['Have you off-boarded them for BPJS Kesehatan Status', 'bpjs_kesehatan_status', 'bpjs_kes_status'] },
+                ];
+
+                const bankSalaryDefs = [
+                  { label: 'Basic Salary', cands: ['Basic Salary', 'basic_salary', 'gaji_pokok'] },
+                  { label: 'Position Allowance', cands: ['Position Allowance', 'position_allowance', 'tunjangan_jabatan'] },
+                  { label: 'Travel & Communication Allowance', cands: ['Travel & Communication Allowance', 'travel_communication_allowance', 'travel_allowance'] },
+                  { label: 'Meal Allowance', cands: ['Meal Allowance', 'meal_allowance', 'tunjangan_makan'] },
+                  { label: 'Other Allowance', cands: ['Other Allowance', 'other_allowance'] },
+                  { label: 'Last Service Charge Paid', cands: ['Have you paid the last Service charge?', 'Have you paid the last Service charge', 'paid_last_service_charge', 'service_charge_paid'] },
+                ];
+
+                const bankTaxDefs = [
+                  { label: 'Ter', cands: ['Ter', 'TER', 'ter_category'] },
+                  { label: 'Description Code', cands: ['Description Code', 'description_code', 'ptkp', 'tax_code'] },
+                ];
+
+                const usedEditKeys = new Set();
+                const mapDefsToKeys = (defs) => {
+                  const mapped = [];
+                  defs.forEach(d => {
+                    const key = findColKey(d.cands);
+                    if (key && !usedEditKeys.has(key)) {
+                      usedEditKeys.add(key);
+                      mapped.push({ key, label: d.label });
+                    }
+                  });
+                  return mapped;
+                };
+
+                const editPersonalMain = mapDefsToKeys(personalMainDefs);
+                const editPersonalIdCard = mapDefsToKeys(personalIdCardDefs);
+                const editPersonalEmergency = mapDefsToKeys(personalEmergencyDefs);
+                const editDetailsMain = mapDefsToKeys(detailsMainDefs);
+                const editDetailsLeave = mapDefsToKeys(detailsLeaveDefs);
+                const editBankInfo = mapDefsToKeys(bankInfoDefs);
+                const editBankBpjs = mapDefsToKeys(bankBpjsDefs);
+                const editBankSalary = mapDefsToKeys(bankSalaryDefs);
+                const editBankTax = mapDefsToKeys(bankTaxDefs);
+
+                const extraEditPersonal = [];
+                const extraEditBank = [];
+                const extraEditDetails = [];
+
+                allAvailableCols.forEach(col => {
+                  if (usedEditKeys.has(col)) return;
+                  const norm = col.toLowerCase().replace(/[^a-z0-9]/g, '');
+                  if (
+                    norm.includes('bank') || norm.includes('salary') || norm.includes('allowance') ||
+                    norm.includes('bpjs') || norm.includes('tax') || norm.includes('ter') ||
+                    norm.includes('benefit') || norm.includes('ptkp') || norm.includes('npwp') ||
+                    norm.includes('servicecharge') || norm.includes('payroll') || norm.includes('wage') ||
+                    norm.includes('incentive') || norm.includes('bonus')
+                  ) {
+                    extraEditBank.push(col);
+                  } else if (
+                    norm.includes('ktp') || norm.includes('kk') || norm.includes('birth') ||
+                    norm.includes('address') || norm.includes('emergency') || norm.includes('religion') ||
+                    norm.includes('marital') || norm.includes('gender') || norm.includes('blood') ||
+                    norm.includes('education') || norm.includes('shirt') || norm.includes('shoe') ||
+                    norm.includes('personal') || norm.includes('phone') || norm.includes('family') ||
+                    norm.includes('spouse') || norm.includes('child') || norm.includes('nationality') ||
+                    norm.includes('citizen')
+                  ) {
+                    extraEditPersonal.push(col);
+                  } else {
+                    extraEditDetails.push(col);
+                  }
+                });
+
+                const reorderEditExtra = (arr, targetNorms, anchorNorms) => {
+                  const targetIdx = arr.findIndex(k => targetNorms.includes(k.toLowerCase().replace(/[^a-z0-9]/g, '')));
+                  if (targetIdx === -1) return;
+                  const [targetCol] = arr.splice(targetIdx, 1);
+                  const anchorIdx = arr.findIndex(k => anchorNorms.includes(k.toLowerCase().replace(/[^a-z0-9]/g, '')));
+                  if (anchorIdx !== -1) {
+                    arr.splice(anchorIdx + 1, 0, targetCol);
+                  } else {
+                    arr.push(targetCol);
+                  }
+                };
+                reorderEditExtra(extraEditDetails, ['refresh'], ['createddate', 'createdat']);
+                reorderEditExtra(extraEditDetails, ['eligibleforthr', 'eligiblethr'], ['superadmin', 'issuperadmin']);
+
+                const currentEditTab = ['personal', 'details', 'bank'].includes(activeDetailTab) ? activeDetailTab : 'personal';
+
+                return (
+                  <form onSubmit={handleUpdateEmployee} className="flex flex-col overflow-hidden flex-1">
+                    {/* Edit Mode Navigation Tabs (Personal Information | Employee Details | Bank & Benefit) */}
+                    <div className="flex items-center justify-between border-b border-gray-200 px-5 overflow-x-auto bg-white shrink-0">
+                      <div className="flex items-center">
+                        {[
+                          { id: 'personal', label: t.tabPersonalInfo },
+                          { id: 'details', label: t.tabEmpDetails },
+                          { id: 'bank', label: t.tabBankBenefit },
+                        ].map(tab => {
+                          const active = currentEditTab === tab.id;
+                          return (
+                            <button
+                              key={tab.id}
+                              type="button"
+                              onClick={() => setActiveDetailTab(tab.id)}
+                              className={`px-4 py-3 text-xs sm:text-sm whitespace-nowrap border-b-2 transition-colors cursor-pointer ${
+                                active
+                                  ? 'border-blue-600 text-blue-600 font-bold'
+                                  : 'border-transparent text-gray-600 font-semibold hover:text-gray-900'
+                              }`}
+                            >
+                              {tab.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-blue-600 hidden sm:inline">
+                        {t.editModalTitle}
+                      </span>
+                    </div>
+
+                    {/* Edit Tab Content */}
+                    <div className="p-5 sm:p-6 overflow-y-auto flex-1 space-y-6">
+                      {editError && (
+                        <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-medium">
+                          {editError}
+                        </div>
+                      )}
+
+                      {currentEditTab === 'personal' && (
+                        <div className="space-y-6">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                            {editPersonalMain.map(item => renderEditFieldByKey(item.key, item.label))}
+                          </div>
+
+                          {editPersonalIdCard.length > 0 && (
+                            <div>
+                              <h5 className="text-xs sm:text-sm font-bold text-blue-600 mb-3">
+                                {t.secIdCard}
+                              </h5>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                                {editPersonalIdCard.map(item => renderEditFieldByKey(item.key, item.label))}
+                              </div>
+                            </div>
+                          )}
+
+                          {editPersonalEmergency.length > 0 && (
+                            <div>
+                              <h5 className="text-xs sm:text-sm font-bold text-blue-600 mb-3">
+                                {t.secEmergencyContact}
+                              </h5>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                                {editPersonalEmergency.map(item => renderEditFieldByKey(item.key, item.label))}
+                              </div>
+                            </div>
+                          )}
+
+                          {extraEditPersonal.length > 0 && (
+                            <div>
+                              <h5 className="text-xs sm:text-sm font-bold text-blue-600 mb-3">
+                                Additional Personal Data
+                              </h5>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                                {extraEditPersonal.map(col => renderEditFieldByKey(col))}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {currentEditTab === 'details' && (
+                        <div className="space-y-6">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                            {editDetailsMain.map(item => renderEditFieldByKey(item.key, item.label))}
+                          </div>
+
+                          {editDetailsLeave.length > 0 && (
+                            <div>
+                              <h5 className="text-xs sm:text-sm font-bold text-blue-600 mb-3">
+                                {t.secLeaveBalance}
+                              </h5>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                                {editDetailsLeave.map(item => renderEditFieldByKey(item.key, item.label))}
+                              </div>
+                            </div>
+                          )}
+
+                          {extraEditDetails.length > 0 && (
+                            <div>
+                              <h5 className="text-xs sm:text-sm font-bold text-blue-600 mb-3">
+                                Other Employee Records
+                              </h5>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                                {extraEditDetails.map(col => renderEditFieldByKey(col))}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {currentEditTab === 'bank' && (
+                        <div className="space-y-6">
+                          {editBankInfo.length > 0 && (
+                            <div>
+                              <div className="bg-blue-50/90 border border-blue-100 rounded-lg px-3.5 py-2 mb-3">
+                                <h5 className="text-xs sm:text-sm font-bold text-gray-800">
+                                  {t.secBankInfo}
+                                </h5>
+                              </div>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                                {editBankInfo.map(item => renderEditFieldByKey(item.key, item.label))}
+                              </div>
+                            </div>
+                          )}
+
+                          {editBankBpjs.length > 0 && (
+                            <div>
+                              <h5 className="text-xs sm:text-sm font-bold text-blue-600 mb-3">
+                                {t.secBpjs}
+                              </h5>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                                {editBankBpjs.map(item => renderEditFieldByKey(item.key, item.label))}
+                              </div>
+                            </div>
+                          )}
+
+                          {editBankSalary.length > 0 && (
+                            <div>
+                              <h5 className="text-xs sm:text-sm font-bold text-blue-600 mb-3">
+                                {t.secSalary}
+                              </h5>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                                {editBankSalary.map(item => renderEditFieldByKey(item.key, item.label))}
+                              </div>
+                            </div>
+                          )}
+
+                          {editBankTax.length > 0 && (
+                            <div>
+                              <h5 className="text-xs sm:text-sm font-bold text-blue-600 mb-3">
+                                {t.secIncomeTax}
+                              </h5>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                                {editBankTax.map(item => renderEditFieldByKey(item.key, item.label))}
+                              </div>
+                            </div>
+                          )}
+
+                          {extraEditBank.length > 0 && (
+                            <div>
+                              <h5 className="text-xs sm:text-sm font-bold text-blue-600 mb-3">
+                                Additional Benefit & Payroll Data
+                              </h5>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                                {extraEditBank.map(col => renderEditFieldByKey(col))}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Edit Footer */}
+                    <div className="flex items-center justify-end gap-2 px-5 py-3.5 border-t border-gray-100 bg-gray-50/50 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsEditingDetail(false);
+                          setEditError('');
+                        }}
+                        disabled={isUpdating}
+                        className="px-4 py-2 bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 rounded-xl text-xs font-semibold transition cursor-pointer disabled:opacity-50"
+                      >
+                        {t.btnCancel}
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={isUpdating}
+                        className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold transition shadow-xs cursor-pointer disabled:opacity-50"
+                      >
+                        {isUpdating ? t.btnSaving : t.btnSaveChanges}
+                      </button>
+                    </div>
+                  </form>
+                );
+              })()
               ) : (
                 <>
                   {/* Navigation Tabs (Personal Information | Employee Details | Bank & Benefit | Payslip) */}
@@ -1831,6 +2160,24 @@ export default function EmployeeDirectory() {
                           unmappedDetails.push(item);
                         }
                       });
+
+                      // Urutkan unmappedDetails agar Refresh di bawah CreatedDate dan Eligible For THR? di bawah Super Admin?
+                      if (unmappedDetails.length > 0) {
+                        const extractAndInsertAfter = (arr, targetNorms, anchorNorms) => {
+                          const targetIdx = arr.findIndex(it => targetNorms.includes(it.key.toLowerCase().replace(/[^a-z0-9]/g, '')));
+                          if (targetIdx === -1) return arr;
+                          const [targetItem] = arr.splice(targetIdx, 1);
+                          const anchorIdx = arr.findIndex(it => anchorNorms.includes(it.key.toLowerCase().replace(/[^a-z0-9]/g, '')));
+                          if (anchorIdx !== -1) {
+                            arr.splice(anchorIdx + 1, 0, targetItem);
+                          } else {
+                            arr.push(targetItem);
+                          }
+                          return arr;
+                        };
+                        extractAndInsertAfter(unmappedDetails, ['refresh'], ['createddate', 'createdat']);
+                        extractAndInsertAfter(unmappedDetails, ['eligibleforthr', 'eligiblethr'], ['superadmin', 'issuperadmin']);
+                      }
 
                       const renderTwoColItems = (items) => {
                         if (!items || items.length === 0) return null;
