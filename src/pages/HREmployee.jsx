@@ -605,7 +605,14 @@ export default function EmployeeDirectory() {
     const sourceCols = tableColumns.length > 0 ? tableColumns : fallbackCols;
     return sourceCols.filter(col => {
       const norm = col.toLowerCase().replace(/[\s_-]/g, '');
-      if (norm === 'createdat' || norm === 'updatedat' || norm === 'uuid') return false;
+      if (
+        norm === 'createdat' ||
+        norm === 'updatedat' ||
+        norm === 'uuid' ||
+        norm === 'barcodeurl' ||
+        norm === 'image' ||
+        norm === 'link'
+      ) return false;
       if (norm === 'id') {
         const sampleVal = employees[0]?.raw?.[col];
         if (typeof sampleVal === 'number') return false;
@@ -1596,7 +1603,12 @@ export default function EmployeeDirectory() {
                     </p>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                      {Object.entries(selectedEmployee.raw || {}).map(([colKey, colVal]) => {
+                      {Object.entries(selectedEmployee.raw || {})
+                        .filter(([colKey]) => {
+                          const norm = colKey.toLowerCase().replace(/[\s_-]/g, '');
+                          return norm !== 'barcodeurl' && norm !== 'image' && norm !== 'link';
+                        })
+                        .map(([colKey, colVal]) => {
                         const displayVal = colVal !== null && colVal !== undefined && String(colVal).trim() !== ''
                           ? String(colVal)
                           : '-';
@@ -1635,37 +1647,6 @@ export default function EmployeeDirectory() {
                     ) : <div />}
 
                     <div className="flex items-center gap-2">
-                      {isCurrentlyActive && (
-                        <button
-                          type="button"
-                          onClick={() => handleOpenStatusWorkflow('Off-Boarding')}
-                          className="px-3.5 py-2 bg-amber-50 border border-amber-200 hover:bg-amber-100 text-amber-700 rounded-xl text-xs font-semibold transition inline-flex items-center gap-1.5 cursor-pointer"
-                        >
-                          <span>{t.btnOffBoarding}</span>
-                        </button>
-                      )}
-
-                      {isCurrentlyOffBoarding && (
-                        <button
-                          type="button"
-                          onClick={() => handleOpenStatusWorkflow('Inactive')}
-                          className="px-3.5 py-2 bg-rose-50 border border-rose-200 hover:bg-rose-100 text-rose-700 rounded-xl text-xs font-semibold transition inline-flex items-center gap-1.5 cursor-pointer"
-                        >
-                          <span>{t.btnInactive}</span>
-                        </button>
-                      )}
-
-                      <button
-                        type="button"
-                        onClick={handleStartEditDetail}
-                        className="px-4 py-2 bg-blue-50 border border-blue-200 hover:bg-blue-100 text-blue-700 rounded-xl text-xs font-semibold transition inline-flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
-                        </svg>
-                        <span>{t.btnEdit}</span>
-                      </button>
-
                       <button
                         type="button"
                         onClick={handleCloseDetailModal}
