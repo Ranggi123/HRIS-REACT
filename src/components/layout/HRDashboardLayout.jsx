@@ -62,23 +62,40 @@ export default function HRDashboardLayout() {
 
   useEffect(() => {
     const fetchSidebarWidgetsData = async () => {
+      if (!currentUser) {
+        setEmployees([]);
+        return;
+      }
+
+      const userCompany = getCleanProp(currentUser, ['company', 'Company Name', 'companyuid', 'company_uid', 'company_id'])
+        .replace(/\s+/g, ' ')
+        .trim()
+        .toLowerCase();
+
+      if (!userCompany) {
+        setEmployees([]);
+        return;
+      }
+
       try {
-        const { data: empData } = await supabase.from('employee_directory').select('*').limit(1000);
+        const { data: empData } = await supabase.from('employee_directory').select('*').limit(3000);
         if (empData && empData.length > 0) {
-          const userCompany = getCleanProp(currentUser, ['company', 'Company Name', 'companyuid']).toLowerCase();
-          const filtered = userCompany
-            ? empData.filter(e => {
-                const c = getCleanProp(e, ['company', 'Company Name', 'companyuid']).toLowerCase();
-                return c === userCompany || c.includes(userCompany) || userCompany.includes(c);
-              })
-            : empData;
+          const filtered = empData.filter(e => {
+            const empComp = getCleanProp(e, ['company', 'Company Name', 'companyuid', 'company_uid', 'company_id'])
+              .replace(/\s+/g, ' ')
+              .trim()
+              .toLowerCase();
+            return empComp !== '' && empComp === userCompany;
+          });
           setEmployees(filtered);
+        } else {
+          setEmployees([]);
         }
       } catch (err) {
         console.warn('Gagal memuat widget karyawan:', err);
+        setEmployees([]);
       }
 
-      // Sesuaikan nama tabel hari libur jika tersedia di Supabase Anda
       setPublicHolidays([]);
     };
 
@@ -91,10 +108,10 @@ export default function HRDashboardLayout() {
 
   const sidebarMenus = [
     {
-      label: 'Attendance System',
-      subLabel: 'Dashboard.jsx',
-      to: '/',
-      icon: Clock
+      label: 'Dashboard',
+      subLabel: 'Humanresources.jsx',
+      to: '/humanresources',
+      icon: LayoutDashboard
     },
     {
       label: 'Employee Directory',
@@ -124,8 +141,21 @@ export default function HRDashboardLayout() {
 
   const birthdayEmployees = useMemo(() => {
     const currentMonth = new Date().getMonth() + 1;
+    const userCompany = getCleanProp(currentUser, ['company', 'Company Name', 'companyuid', 'company_uid', 'company_id'])
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toLowerCase();
+
+    if (!userCompany) return [];
+
     return employees
       .filter(emp => {
+        const empComp = getCleanProp(emp, ['company', 'Company Name', 'companyuid', 'company_uid', 'company_id'])
+          .replace(/\s+/g, ' ')
+          .trim()
+          .toLowerCase();
+        if (!empComp || empComp !== userCompany) return false;
+
         const statusRaw = getCleanProp(emp, ['status', 'Status', 'STATUS', 'account_status', 'Account Status'])
           .toLowerCase()
           .replace(/[\s_-]/g, '');
@@ -143,7 +173,7 @@ export default function HRDashboardLayout() {
         return false;
       })
       .slice(0, 4);
-  }, [employees]);
+  }, [employees, currentUser]);
 
   const calendarDays = useMemo(() => {
     const year = calDate.getFullYear();
@@ -329,10 +359,10 @@ export default function HRDashboardLayout() {
                 </p>
                 <div className="mt-4 flex flex-wrap gap-2">
                   <button
-                    onClick={() => navigate('/')}
+                    onClick={() => navigate('/humanresources')}
                     className="px-4 py-2 bg-white text-[#5558E3] hover:bg-indigo-50 rounded-xl text-xs font-bold shadow-xs transition cursor-pointer"
                   >
-                    {currentLang === 'id' ? 'Buka Attendance System' : 'Open Attendance System'}
+                    {currentLang === 'id' ? 'Buka Dashboard HR' : 'Open HR Dashboard'}
                   </button>
                 </div>
               </div>
