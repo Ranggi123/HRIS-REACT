@@ -1,18 +1,28 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import {
-  Users,
   UserCheck,
   UserX,
   RefreshCw,
   Calendar,
   BarChart3,
   PieChart,
-  Filter
+  Filter,
+  ChevronDown,
+  Phone,
+  AlertTriangle,
+  Clock
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 
 const TABLE_EMPLOYEES = ['employee_directory', 'employee directory', 'Employee Directory', 'employees'];
+
+const formatWhatsappUrl = (phone) => {
+  if (!phone || phone === '-') return '#';
+  let clean = String(phone).replace(/[^0-9]/g, '');
+  if (clean.startsWith('0')) clean = '62' + clean.slice(1);
+  return `https://wa.me/${clean}`;
+};
 
 export default function HREmployee() {
   const context = useOutletContext() || {};
@@ -21,12 +31,16 @@ export default function HREmployee() {
 
   const t = currentLang === 'id' ? {
     title: 'Analitik & Statistik Karyawan',
-    subtitle: 'Ringkasan data SDM aktif, resign, komposisi gender, departemen, dan pengajuan cuti',
+    subtitle: 'Ringkasan data SDM aktif, off-boarding/resign, komposisi gender, departemen, dan pengajuan cuti',
     btnRefresh: 'Muat Ulang',
     btnLoading: 'Memuat...',
     loadingData: 'Memuat data analitik SDM...',
     activeEmp: 'Karyawan Aktif',
-    resignEmp: 'Karyawan Resign',
+    resignEmp: 'Off-Boarding / Resign',
+    clickToView: 'Klik untuk lihat daftar',
+    offBoardingTitle: 'Resign / Off-Boarding',
+    lastWorkingDay: 'Hari Kerja Terakhir',
+    chatWa: 'Chat via WhatsApp',
     genderTitle: 'Komposisi Gender (Karyawan Aktif)',
     maleLabel: 'Laki-laki (Male)',
     femaleLabel: 'Perempuan (Female)',
@@ -45,12 +59,16 @@ export default function HREmployee() {
     empUnit: 'Karyawan'
   } : {
     title: 'HR Employee Analytics',
-    subtitle: 'Overview of active headcount, resignations, gender ratio, department bars, and leave requests',
+    subtitle: 'Overview of active headcount, off-boarding/resignations, gender ratio, department bars, and leave requests',
     btnRefresh: 'Refresh',
     btnLoading: 'Loading...',
     loadingData: 'Loading HR analytics data...',
     activeEmp: 'Active Employees',
-    resignEmp: 'Resigned Employees',
+    resignEmp: 'Off-Boarding / Resign',
+    clickToView: 'Click to view list',
+    offBoardingTitle: 'Resign / Off-Boarding',
+    lastWorkingDay: 'Last Working Day',
+    chatWa: 'Chat via WhatsApp',
     genderTitle: 'Gender Composition (Active)',
     maleLabel: 'Male',
     femaleLabel: 'Female',
@@ -72,8 +90,8 @@ export default function HREmployee() {
   const [employees, setEmployees] = useState([]);
   const [leaveRequests, setLeaveRequests] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
+  const [showOffBoardingList, setShowOffBoardingList] = useState(false);
 
-  // Default filter bulan ke bulan ini (format YYYY-MM)
   const [selectedMonth, setSelectedMonth] = useState(() => {
     const now = new Date();
     const y = now.getFullYear();
@@ -125,7 +143,6 @@ export default function HREmployee() {
     );
 
     try {
-      // 1. Ambil data karyawan dari employee_directory
       let rawEmp = [];
       for (const tbl of TABLE_EMPLOYEES) {
         const { data: resData, error } = await supabase.from(tbl).select('*').limit(5000);
@@ -145,8 +162,14 @@ export default function HREmployee() {
           empId: getCleanProp(emp, ['employee id', 'employee_id', 'barcode', 'id'], '-'),
           email: getCleanProp(emp, ['email', 'Email', 'user_uid'], '').toLowerCase(),
           workEmail: getCleanProp(emp, ['Employee work email', 'work_email', 'work email'], '').toLowerCase(),
+          phone: getCleanProp(emp, ['phone number', 'phone_number', 'phone', 'telepon', 'no hp'], '-'),
           status: getCleanProp(emp, ['status', 'Status', 'STATUS'], 'Active'),
           gender: getCleanProp(emp, ['gender', 'Gender', 'jenis kelamin', 'sex'], ''),
+          lastWorkingDay: getCleanProp(emp, [
+            'last working day', 'last_working_day', 'Last Working Day',
+            'last work day', 'last_work_day', 'resign date', 'resign_date',
+            'end date', 'end_date', 'tanggal keluar', 'termination date'
+          ], '-'),
           photo: getCleanProp(emp, ['link', 'Link', 'photo', 'avatar'], defaultAvatar),
           comp: normalizeText(getCleanProp(emp, ['company', 'Company Name', 'companyuid', 'company_uid', 'company_id']))
         }))
@@ -154,14 +177,12 @@ export default function HREmployee() {
 
       setEmployees(formattedEmp);
 
-      // 2. Ambil data pengajuan cuti dari leave_requests
       const { data: rawLeaves, error: leaveErr } = await supabase
         .from('leave_requests')
         .select('*')
         .limit(5000);
 
       if (!leaveErr && Array.isArray(rawLeaves)) {
-        // Buat lookup karyawan company yang sama berdasarkan email / workEmail / nama / empId
         const empLookup = new Map();
         formattedEmp.forEach(e => {
           if (e.email) empLookup.set(e.email, e);
@@ -187,8 +208,6 @@ export default function HREmployee() {
             );
 
             const matchedEmp = empLookup.get(rowEmpIdentifier) || empLookup.get(rowEmpName) || null;
-
-            // Pastikan milik company yang sama dengan user
             const isSameCompany = rowComp ? rowComp === userCompany : Boolean(matchedEmp);
             if (!isSameCompany) return null;
 
@@ -234,19 +253,23 @@ export default function HREmployee() {
     fetchAnalyticsData();
   }, [fetchAnalyticsData]);
 
-  // 1. Kalkulasi KPI Utama: Active, Resign, Male, Female (di company yang sama)
+  // Daftar Karyawan Off-Boarding (status === "Off-Boarding" / offboarding) di company yang sama
+  const offBoardingEmployees = useMemo(() => {
+    return employees.filter(emp => {
+      const s = emp.status.toLowerCase().replace(/[\s_-]/g, '');
+      return s === 'offboarding';
+    });
+  }, [employees]);
+
+  // Kalkulasi KPI Utama: Active, Off-Boarding, Male, Female
   const summaryStats = useMemo(() => {
     let activeCount = 0;
-    let resignCount = 0;
     let maleCount = 0;
     let femaleCount = 0;
 
     employees.forEach(emp => {
       const s = emp.status.toLowerCase().replace(/[\s_-]/g, '');
-      const isResign = s.includes('resign') || s.includes('offboarding') || s.includes('inactive');
-      const isActive = s === 'active' || (!isResign && s !== '');
-
-      if (isActive) {
+      if (s === 'active') {
         activeCount++;
         const g = emp.gender.toLowerCase().trim();
         if (g === 'male' || g === 'm' || g === 'laki-laki' || g === 'lakilaki' || g === 'pria') {
@@ -254,8 +277,6 @@ export default function HREmployee() {
         } else if (g === 'female' || g === 'f' || g === 'perempuan' || g === 'wanita') {
           femaleCount++;
         }
-      } else if (s.includes('resign')) {
-        resignCount++;
       }
     });
 
@@ -265,15 +286,15 @@ export default function HREmployee() {
 
     return {
       activeCount,
-      resignCount,
+      offBoardingCount: offBoardingEmployees.length,
       maleCount,
       femaleCount,
       malePct,
       femalePct
     };
-  }, [employees]);
+  }, [employees, offBoardingEmployees]);
 
-  // 2. Kalkulasi Bar Chart Department (hanya Employee Active di company yang sama)
+  // Bar Chart Department (Employee Active di company yang sama)
   const departmentBars = useMemo(() => {
     const deptMap = {};
     employees.forEach(emp => {
@@ -295,7 +316,7 @@ export default function HREmployee() {
     }));
   }, [employees]);
 
-  // 3. Filter Leave Requests berdasarkan bulan yang dipilih (selectedMonth = "YYYY-MM")
+  // Filter Leave Requests berdasarkan bulan yang dipilih
   const filteredLeaves = useMemo(() => {
     if (!selectedMonth) return leaveRequests;
     const [selYearStr, selMonthStr] = selectedMonth.split('-');
@@ -353,7 +374,7 @@ export default function HREmployee() {
         </button>
       </div>
 
-      {/* ROW 1: Kartu Grafik Metrik Utama (Active, Resign, Male & Female Donut Chart) */}
+      {/* ROW 1: Kartu Grafik Metrik Utama */}
       <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
         {/* Card 1: Total Employee Active */}
         <div className="md:col-span-3 bg-white rounded-3xl p-5 border border-gray-100 shadow-xs flex flex-col justify-between">
@@ -371,8 +392,15 @@ export default function HREmployee() {
           </div>
         </div>
 
-        {/* Card 2: Total Employee Resign */}
-        <div className="md:col-span-3 bg-white rounded-3xl p-5 border border-gray-100 shadow-xs flex flex-col justify-between">
+        {/* Card 2: Total Off-Boarding (Klik untuk expand list) */}
+        <div
+          onClick={() => setShowOffBoardingList(!showOffBoardingList)}
+          className={`md:col-span-3 bg-white rounded-3xl p-5 border transition-all duration-200 flex flex-col justify-between cursor-pointer select-none ${
+            showOffBoardingList
+              ? 'border-rose-300 ring-2 ring-rose-100 shadow-md'
+              : 'border-gray-100 shadow-xs hover:border-rose-200 hover:shadow-sm'
+          }`}
+        >
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-gray-500">{t.resignEmp}</span>
             <div className="w-10 h-10 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center">
@@ -380,10 +408,20 @@ export default function HREmployee() {
             </div>
           </div>
           <div className="mt-4">
-            <p className="text-3xl font-extrabold text-gray-900">{summaryStats.resignCount}</p>
-            <span className="inline-block mt-1.5 text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-50 text-rose-700">
-              Resign Status
-            </span>
+            <div className="flex items-baseline justify-between">
+              <p className="text-3xl font-extrabold text-gray-900">{summaryStats.offBoardingCount}</p>
+              <ChevronDown
+                className={`w-4 h-4 text-rose-500 transition-transform duration-200 ${
+                  showOffBoardingList ? 'rotate-180' : ''
+                }`}
+              />
+            </div>
+            <div className="mt-1.5 flex items-center justify-between gap-1">
+              <span className="inline-block text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-50 text-rose-700">
+                Off-Boarding
+              </span>
+              <span className="text-[10px] text-gray-400 font-medium">{t.clickToView}</span>
+            </div>
           </div>
         </div>
 
@@ -400,7 +438,6 @@ export default function HREmployee() {
           </div>
 
           <div className="flex items-center gap-6">
-            {/* CSS Conic-Gradient Donut Chart */}
             <div
               className="w-24 h-24 rounded-full shrink-0 flex items-center justify-center relative shadow-inner"
               style={{
@@ -418,7 +455,6 @@ export default function HREmployee() {
               </div>
             </div>
 
-            {/* Legend Male & Female */}
             <div className="flex-1 space-y-2.5">
               <div className="flex items-center justify-between p-2 rounded-xl bg-[#F8F9FC]">
                 <div className="flex items-center gap-2">
@@ -445,6 +481,75 @@ export default function HREmployee() {
           </div>
         </div>
       </div>
+
+      {/* PANEL EXPAND: Daftar Karyawan Resign / Off-Boarding (Muncul saat Card Off-Boarding diklik) */}
+      {showOffBoardingList && (
+        <div className="border-l-4 border-red-500 bg-red-50/50 rounded-r-2xl rounded-l-md p-4 sm:p-5 shadow-xs transition-all">
+          <div className="flex items-center justify-between mb-3.5">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-red-600" />
+              <h4 className="font-bold text-red-900 text-sm">{t.offBoardingTitle}</h4>
+              <span className="bg-red-200 text-red-800 text-[10px] font-black px-2 py-0.5 rounded-full">
+                {offBoardingEmployees.length}
+              </span>
+            </div>
+            <button
+              onClick={() => setShowOffBoardingList(false)}
+              className="text-xs font-semibold text-red-700 hover:underline cursor-pointer"
+            >
+              {currentLang === 'id' ? 'Tutup' : 'Close'}
+            </button>
+          </div>
+
+          {offBoardingEmployees.length > 0 ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+              {offBoardingEmployees.map((emp, idx) => (
+                <div
+                  key={idx}
+                  className="bg-white border border-red-100 rounded-xl p-3 flex items-center justify-between shadow-xs"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <img
+                      src={emp.photo}
+                      alt={emp.name}
+                      className="w-10 h-10 rounded-full object-cover border border-gray-200 bg-gray-50 shrink-0"
+                      onError={(e) => {
+                        e.target.src = 'https://cdn-icons-png.flaticon.com/128/1077/1077063.png';
+                      }}
+                    />
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-gray-900 truncate">{emp.name}</p>
+                      <p className="text-[11px] text-gray-500 truncate">{emp.jobTitle}</p>
+                      <div className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-50 text-rose-700 text-[10px] font-semibold">
+                        <Clock className="w-3 h-3 shrink-0" />
+                        <span>
+                          {t.lastWorkingDay}: <strong>{emp.lastWorkingDay}</strong>
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <a
+                    href={formatWhatsappUrl(emp.phone)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="w-8 h-8 rounded-full bg-green-50 flex items-center justify-center text-green-600 hover:bg-green-100 transition shrink-0 ml-2"
+                    title={t.chatWa}
+                  >
+                    <Phone className="w-4 h-4" />
+                  </a>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="text-xs text-red-800/70 italic py-2">
+              {currentLang === 'id'
+                ? 'Tidak ada karyawan berstatus Off-Boarding saat ini.'
+                : 'No employees with Off-Boarding status.'}
+            </p>
+          )}
+        </div>
+      )}
 
       {/* ROW 2: Bar Chart Total Employee Active per Department */}
       <div className="bg-white rounded-3xl p-5 sm:p-6 border border-gray-100 shadow-xs">
@@ -503,7 +608,6 @@ export default function HREmployee() {
             <p className="text-xs text-gray-400 mt-0.5">{t.leaveListSub}</p>
           </div>
 
-          {/* Filter Bulan */}
           <div className="flex items-center gap-2">
             <label htmlFor="leave-month-filter" className="text-xs font-semibold text-gray-500 flex items-center gap-1">
               <Filter className="w-3.5 h-3.5 text-gray-400" />
@@ -519,7 +623,6 @@ export default function HREmployee() {
           </div>
         </div>
 
-        {/* Tabel Daftar Leave Requests */}
         {filteredLeaves.length > 0 ? (
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
