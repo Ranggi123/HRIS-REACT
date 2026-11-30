@@ -3,7 +3,7 @@ import { useOutletContext } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 
 const TABLE_EMPLOYEES = ['employee_directory', 'employee-directory', 'employee directory', 'Employee Directory', 'employees'];
-const TABLE_PAYSLIPS = ['payslips', 'payslip', 'employee_payslips', 'payroll', 'salary_slips'];
+const TABLE_PAYSLIPS = ['payroll'];
 const EMPLOYEE_TYPES = ['Permanent', 'Contract', 'Daily Worker', 'Intern', 'Outsource'];
 
 // Helper function untuk memformat URL WhatsApp
