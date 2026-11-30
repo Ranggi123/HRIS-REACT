@@ -21,6 +21,7 @@ const ENUM_YES_NO = ['Yes', 'No'];
 const ENUM_TRUE_FALSE = ['True', 'False'];
 const ENUM_EDUCATION_LEVEL = ['SD', 'SMP', 'SMA', 'D1', 'D2', 'D3', 'D4', 'S1', 'S2', 'S3'];
 const ENUM_NATIONALITY = ['Indonesian', 'Foreigner'];
+const ENUM_STANDART_WORKING_DAY = ['OPERATIONAL61', 'OPERATIONAL52', 'BACKOFFICE52'];
 
 // Helper function untuk memformat URL WhatsApp
 const formatWhatsappUrl = (phone) => {
@@ -114,8 +115,10 @@ export default function EmployeeDirectory() {
   const currentUser = context.currentUser;
   const currentLang = context.currentLang || 'en';
   const isSuperAdminActive = Boolean(
+    context.isSuperAdminMode ||
     context.superAdminMode ||
     context.isSuperAdmin ||
+    localStorage.getItem('hris_super_admin_active') === 'true' ||
     (currentUser && ['true', '1', 'yes', 'active'].includes(String(currentUser['Super Admin?'] ?? currentUser.super_admin ?? currentUser.is_super_admin ?? '').trim().toLowerCase()))
   );
 
@@ -1005,6 +1008,7 @@ export default function EmployeeDirectory() {
           const reportLineKey = findSiblingKey(['Direct Reporting Line', 'direct_reporting_line', 'reporting_line']);
           const lineMgrKey = findSiblingKey(['Line Manager', 'line_manager', 'manager']);
           const deptKey = findSiblingKey(['Department', 'department', 'dept']);
+          const workingDayKey = findSiblingKey(['Standart Working Day', 'Standard Working Day', 'standart_working_day', 'standard_working_day', 'standartworkingday', 'standardworkingday']);
 
           const orgStructId = getPropCaseInsensitive(matchedOrg, ['structureID', 'structure_id', 'Job Structure ID', 'job_structure_id', 'jobstructureid', 'id'], '');
           const orgLevel = getPropCaseInsensitive(matchedOrg, ['job_level', 'Job Level', 'level'], '');
@@ -1015,6 +1019,7 @@ export default function EmployeeDirectory() {
           const orgReportLine = getPropCaseInsensitive(matchedOrg, ['Direct Reporting Line', 'direct_reporting_line', 'reporting_line'], '');
           const orgLineMgr = getPropCaseInsensitive(matchedOrg, ['Line Manager', 'line_manager', 'manager'], '');
           const orgDept = getPropCaseInsensitive(matchedOrg, ['Department', 'department', 'dept'], '');
+          const orgWorkingDay = getPropCaseInsensitive(matchedOrg, ['Standart Working Day', 'Standard Working Day', 'standart_working_day', 'standard_working_day', 'standartworkingday', 'standardworkingday', 'working_day'], '');
 
           if (structIdKey) updates[structIdKey] = orgStructId;
           if (levelKey) updates[levelKey] = orgLevel;
@@ -1025,6 +1030,7 @@ export default function EmployeeDirectory() {
           if (reportLineKey) updates[reportLineKey] = orgReportLine;
           if (lineMgrKey) updates[lineMgrKey] = orgLineMgr;
           if (deptKey && orgDept) updates[deptKey] = orgDept;
+          if (workingDayKey && orgWorkingDay) updates[workingDayKey] = orgWorkingDay;
         }
 
         setFormState({ ...formState, ...updates });
@@ -1171,6 +1177,13 @@ export default function EmployeeDirectory() {
     }
     if (norm === 'nationality' || norm === 'kewarganegaraan') {
       return renderSelect(ENUM_NATIONALITY);
+    }
+    if (norm === 'standartworkingday' || norm === 'standardworkingday') {
+      const options = [...ENUM_STANDART_WORKING_DAY];
+      if (currentVal && !options.includes(currentVal)) {
+        options.unshift(currentVal);
+      }
+      return renderSelect(options);
     }
     if (norm === 'gender' || norm === 'jeniskelamin') {
       return renderSelect(ENUM_GENDER);
