@@ -12,7 +12,7 @@ import ProtectedRoute from './components/ProtectedRoute';
 import Humanresources from './pages/Humanresources.jsx';
 import HREmployee from './pages/HREmployee';
 import Payroll from './pages/Payroll';
-import Organisation from './pages/organisation';
+import Organisation from './pages/Organisation';
 import PublicHoliday from './pages/PublicHoliday';
 
 function App() {
