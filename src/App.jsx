@@ -9,7 +9,7 @@ import Approval from './pages/Approval';
 import EmployeeDirectory from './pages/EmployeeDirectory';
 import Account from './pages/Account';
 import ProtectedRoute from './components/ProtectedRoute';
-import Humanresources from './pages/humanresources.jsx';
+import Humanresources from './pages/Humanresources.jsx';
 import HREmployee from './pages/HREmployee';
 import Payroll from './pages/Payroll';
 import Organisation from './pages/organisation';
