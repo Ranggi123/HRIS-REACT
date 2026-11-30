@@ -518,39 +518,42 @@ export default function HRDashboardLayout() {
           </div>
         </header>
 
-        <div className="flex-1 p-4 sm:p-6 grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-          <div className="xl:col-span-8 space-y-5 min-w-0">
-            <div className="bg-gradient-to-r from-[#5B5CE6] via-[#6869F0] to-[#7D7FF6] rounded-3xl p-5 sm:p-6 text-white shadow-md relative overflow-hidden flex items-center justify-between">
-              <div className="relative z-10 max-w-lg">
-                <h1 className="text-lg sm:text-xl font-bold">
-                  {currentLang === 'id' ? 'Selamat Datang,' : 'Welcome,'}{' '}
-                  <span className="font-extrabold">{displayName}!</span>
-                </h1>
-                <p className="text-xs text-indigo-100 mt-1.5 leading-relaxed">
-                  {currentLang === 'id'
-                    ? 'Kelola data karyawan, penggajian, struktur organisasi, dan kalender libur nasional dalam satu portal HR.'
-                    : 'Manage employee directory, payroll processing, organization structure, and public holidays in one HR hub.'}
-                </p>
-                <div className="mt-4 flex flex-wrap gap-2">
-                  <button
-                    onClick={() => navigate('/')}
-                    className="px-4 py-2 bg-white text-[#5558E3] hover:bg-indigo-50 rounded-xl text-xs font-bold shadow-xs transition cursor-pointer"
-                  >
-                    {currentLang === 'id' ? 'Buka Attendance System' : 'Open Attendance System'}
-                  </button>
-                </div>
+        <div className="flex-1 p-4 sm:p-6 space-y-5">
+          {/* FULL-WIDTH WELCOME BANNER (membentang penuh di atas kolom kiri & panel kanan) */}
+          <div className="bg-gradient-to-r from-[#5B5CE6] via-[#6869F0] to-[#7D7FF6] rounded-3xl p-5 sm:p-6 text-white shadow-md relative overflow-hidden flex items-center justify-between">
+            <div className="relative z-10 max-w-2xl">
+              <h1 className="text-lg sm:text-xl font-bold">
+                {currentLang === 'id' ? 'Selamat Datang,' : 'Welcome,'}{' '}
+                <span className="font-extrabold">{displayName}!</span>
+              </h1>
+              <p className="text-xs text-indigo-100 mt-1.5 leading-relaxed">
+                {currentLang === 'id'
+                  ? 'Kelola data karyawan, penggajian, struktur organisasi, dan kalender libur nasional dalam satu portal HR.'
+                  : 'Manage employee directory, payroll processing, organization structure, and public holidays in one HR hub.'}
+              </p>
+              <div className="mt-4 flex flex-wrap gap-2">
+                <button
+                  onClick={() => navigate('/')}
+                  className="px-4 py-2 bg-white text-[#5558E3] hover:bg-indigo-50 rounded-xl text-xs font-bold shadow-xs transition cursor-pointer"
+                >
+                  {currentLang === 'id' ? 'Buka Attendance System' : 'Open Attendance System'}
+                </button>
               </div>
-
-              <div className="hidden sm:flex items-center justify-center relative z-10 pr-2">
-                <div className="w-20 h-20 rounded-2xl bg-white/15 backdrop-blur-xs border border-white/25 flex items-center justify-center rotate-6">
-                  <Users className="w-10 h-10 text-white" />
-                </div>
-              </div>
-              <div className="absolute -right-8 -bottom-12 w-48 h-48 bg-white/10 rounded-full pointer-events-none" />
             </div>
 
-            <Outlet context={{ currentUser, currentLang, globalSearch: searchQuery }} />
+            <div className="hidden sm:flex items-center justify-center relative z-10 pr-4">
+              <div className="w-20 h-20 rounded-2xl bg-white/15 backdrop-blur-xs border border-white/25 flex items-center justify-center rotate-6">
+                <Users className="w-10 h-10 text-white" />
+              </div>
+            </div>
+            <div className="absolute -right-8 -bottom-12 w-48 h-48 bg-white/10 rounded-full pointer-events-none" />
           </div>
+
+          {/* 2-COLUMN SPLIT: Konten Utama (8 kolom) + Sidebar Kanan (4 kolom) */}
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+            <div className="xl:col-span-8 space-y-5 min-w-0">
+              <Outlet context={{ currentUser, currentLang, globalSearch: searchQuery, calDate }} />
+            </div>
 
           {/* RIGHT PANEL */}
           <aside className="xl:col-span-4 space-y-5">
@@ -772,6 +775,7 @@ export default function HRDashboardLayout() {
               </div>
             </div>
           </aside>
+          </div>
         </div>
       </div>
     </div>
