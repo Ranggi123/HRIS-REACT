@@ -96,7 +96,29 @@ export default function HRDashboardLayout() {
         setEmployees([]);
       }
 
-      setPublicHolidays([]);
+      try {
+        const { data: holData, error: holErr } = await supabase
+          .from('public_holidays')
+          .select('*')
+          .limit(500);
+
+        if (!holErr && Array.isArray(holData)) {
+          const filteredHol = holData.filter(h => {
+            const holComp = getCleanProp(h, ['company', 'Company Name', 'companyuid', 'company_uid', 'company_id'])
+              .replace(/\s+/g, ' ')
+              .trim()
+              .toLowerCase();
+            // Jika kolom company kosong (libur nasional global) atau sama dengan userCompany
+            return !holComp || holComp === userCompany;
+          });
+          setPublicHolidays(filteredHol);
+        } else {
+          setPublicHolidays([]);
+        }
+      } catch (err) {
+        console.warn('Gagal memuat public_holidays:', err);
+        setPublicHolidays([]);
+      }
     };
 
     fetchSidebarWidgetsData();
@@ -174,6 +196,37 @@ export default function HRDashboardLayout() {
       })
       .slice(0, 4);
   }, [employees, currentUser]);
+
+  const parseHolidayDate = (dateVal) => {
+    if (!dateVal) return null;
+    const str = String(dateVal).trim();
+    if (!str || str === '-') return null;
+    const parsed = new Date(str);
+    if (!isNaN(parsed.getTime())) return parsed;
+    const mIso = str.match(/^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})/);
+    if (mIso) return new Date(parseInt(mIso[1], 10), parseInt(mIso[2], 10) - 1, parseInt(mIso[3], 10));
+    const mSlash = str.match(/^(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})/);
+    if (mSlash) return new Date(parseInt(mSlash[3], 10), parseInt(mSlash[2], 10) - 1, parseInt(mSlash[1], 10));
+    return null;
+  };
+
+  const monthHolidays = useMemo(() => {
+    const targetYear = calDate.getFullYear();
+    const targetMonth = calDate.getMonth();
+    return publicHolidays
+      .map(hol => {
+        const rawDate = getCleanProp(hol, ['date', 'holiday_date', 'Date', 'Holiday Date', 'tanggal', 'start_date'], '');
+        const title = getCleanProp(hol, ['name', 'holiday_name', 'Name', 'Holiday Name', 'title', 'Title', 'keterangan', 'event', 'description'], 'Public Holiday');
+        const parsed = parseHolidayDate(rawDate);
+        return { raw: hol, title, rawDate, parsed };
+      })
+      .filter(item => item.parsed && item.parsed.getFullYear() === targetYear && item.parsed.getMonth() === targetMonth)
+      .sort((a, b) => a.parsed.getDate() - b.parsed.getDate());
+  }, [publicHolidays, calDate]);
+
+  const holidayDaySet = useMemo(() => {
+    return new Set(monthHolidays.map(h => h.parsed.getDate()));
+  }, [monthHolidays]);
 
   const calendarDays = useMemo(() => {
     const year = calDate.getFullYear();
@@ -413,6 +466,7 @@ export default function HRDashboardLayout() {
                     day === today.getDate() &&
                     calDate.getMonth() === today.getMonth() &&
                     calDate.getFullYear() === today.getFullYear();
+                  const isHoliday = day && holidayDaySet.has(day);
 
                   return (
                     <div key={idx} className="flex items-center justify-center">
@@ -420,7 +474,9 @@ export default function HRDashboardLayout() {
                         <span
                           className={`w-7 h-7 flex items-center justify-center rounded-full text-[11px] font-semibold ${
                             isToday
-                              ? 'bg-red-400 text-white font-bold shadow-xs'
+                              ? 'bg-[#5558E3] text-white font-bold shadow-xs'
+                              : isHoliday
+                              ? 'bg-red-100 text-red-600 font-bold'
                               : idx % 7 === 0
                               ? 'text-red-500'
                               : 'text-gray-700 hover:bg-indigo-50'
@@ -447,29 +503,27 @@ export default function HRDashboardLayout() {
                 </div>
 
                 <div className="space-y-2.5">
-                  {publicHolidays.length > 0 ? (
-                    publicHolidays.slice(0, 3).map((hol, idx) => {
-                      const title = getCleanProp(hol, ['name', 'holiday_name', 'title', 'keterangan', 'event'], 'Public Holiday');
-                      const dateStr = getCleanProp(hol, ['date', 'holiday_date', 'tanggal'], '-');
-                      return (
-                        <div key={idx} className="flex items-center justify-between p-2.5 rounded-2xl bg-[#F8F9FC] border border-gray-100">
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <div className="w-8 h-8 rounded-xl bg-red-50 text-red-500 flex items-center justify-center shrink-0">
-                              <CalendarDays className="w-4 h-4" />
-                            </div>
-                            <div className="min-w-0">
-                              <p className="text-xs font-bold text-gray-800 truncate">{title}</p>
-                              <p className="text-[10px] text-gray-400">Public Holiday</p>
-                            </div>
+                  {monthHolidays.length > 0 ? (
+                    monthHolidays.map((hol, idx) => (
+                      <div key={idx} className="flex items-center justify-between p-2.5 rounded-2xl bg-[#F8F9FC] border border-gray-100">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="w-8 h-8 rounded-xl bg-red-50 text-red-500 flex items-center justify-center shrink-0">
+                            <CalendarDays className="w-4 h-4" />
                           </div>
-                          <span className="text-[10px] font-semibold text-gray-500 shrink-0 ml-2">{dateStr}</span>
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-gray-800 truncate">{hol.title}</p>
+                            <p className="text-[10px] text-gray-400">Public Holiday</p>
+                          </div>
                         </div>
-                      );
-                    })
+                        <span className="text-[10px] font-semibold text-gray-500 shrink-0 ml-2">
+                          {hol.parsed.toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' })}
+                        </span>
+                      </div>
+                    ))
                   ) : (
                     <div className="p-3 rounded-2xl bg-[#F8F9FC] text-center">
                       <p className="text-[11px] text-gray-400">
-                        {currentLang === 'id' ? 'Klik menu Public Holiday untuk mengelola jadwal libur.' : 'Open Public Holiday menu to manage holidays.'}
+                        {currentLang === 'id' ? 'Tidak ada hari libur di bulan ini.' : 'No public holidays in this month.'}
                       </p>
                     </div>
                   )}
