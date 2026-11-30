@@ -83,7 +83,6 @@ function App() {
             <Route path="directory" element={<EmployeeDirectory />} />
             <Route path="account" element={<Account />} />
             <Route path="humanresources" element={<Humanresources />} />
-            <Route path="dashboard" element={<Dashboard />} />
             <Route path="hr-employee" element={<HREmployee />} />
             <Route path="payroll" element={<Payroll />} />
             <Route path="organisation" element={<Organisation />} />
