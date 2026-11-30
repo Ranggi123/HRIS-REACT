@@ -8,19 +8,18 @@ import {
   CalendarDays,
   User,
   LogOut,
-  Search,
-  Bell,
   Menu,
-  X
+  X,
+  RefreshCw
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 
 export default function HRDashboardLayout() {
   const parentContext = useOutletContext() || {};
   const [currentUser, setCurrentUser] = useState(parentContext.currentUser || null);
-  const [currentLang, setCurrentLang] = useState(parentContext.currentLang || localStorage.getItem('hris_lang') || 'id');
+  const [currentLang, setCurrentLang] = useState(parentContext.currentLang || localStorage.getItem('hris_lang') || 'en');
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
+  const [refreshTrigger, setRefreshTrigger] = useState(0);
 
   const location = useLocation();
   const navigate = useNavigate();
@@ -54,40 +53,44 @@ export default function HRDashboardLayout() {
 
   const displayName = getCleanProp(currentUser, ['name', 'nama', 'fullname', 'full_name'], 'HR Admin');
   const jobTitle = getCleanProp(currentUser, ['job title', 'job_title', 'position'], 'HR Manager');
+  const deptName = getCleanProp(currentUser, ['department', 'dept'], 'Human Resources');
   const photo = getCleanProp(currentUser, ['link', 'Link', 'photo', 'avatar'], 'https://cdn-icons-png.flaticon.com/128/1077/1077063.png');
 
   const sidebarMenus = [
     {
-      label: 'Dashboard',
-      subLabel: 'Humanresources.jsx',
+      label: currentLang === 'id' ? 'Dasbor HR' : 'Dashboard',
+      subtitle: currentLang === 'id' ? 'Ringkasan analitik & jadwal SDM' : 'Overview of HR analytics & schedules',
       to: '/humanresources',
       icon: LayoutDashboard
     },
     {
-      label: 'Employee Directory',
-      subLabel: 'HREmployee.jsx',
+      label: currentLang === 'id' ? 'Direktori Karyawan' : 'Employee Directory',
+      subtitle: currentLang === 'id' ? 'Lihat daftar karyawan' : 'View list of employees',
       to: '/hr-employee',
       icon: Users
     },
     {
-      label: 'Payroll',
-      subLabel: 'Payroll.jsx',
+      label: currentLang === 'id' ? 'Penggajian' : 'Payroll',
+      subtitle: currentLang === 'id' ? 'Kelola gaji & slip karyawan' : 'Manage employee salaries & payslips',
       to: '/payroll',
       icon: DollarSign
     },
     {
-      label: 'Organisation Structure',
-      subLabel: 'Organisation.jsx',
+      label: currentLang === 'id' ? 'Struktur Organisasi' : 'Organisation Structure',
+      subtitle: currentLang === 'id' ? 'Bagan hierarki & departemen perusahaan' : 'Company hierarchy & department chart',
       to: '/organisation',
       icon: Network
     },
     {
-      label: 'Public Holiday',
-      subLabel: 'PublicHoliday.jsx',
+      label: currentLang === 'id' ? 'Hari Libur Nasional' : 'Public Holiday',
+      subtitle: currentLang === 'id' ? 'Kalender libur & cuti bersama' : 'National holidays & company calendar',
       to: '/public-holiday',
       icon: CalendarDays
     }
   ];
+
+  // Deteksi judul halaman aktif untuk Header Top Bar
+  const activeMenu = sidebarMenus.find(m => m.to.toLowerCase() === currentPath) || sidebarMenus[0];
 
   const handleLogout = async () => {
     await supabase.auth.signOut();
@@ -96,7 +99,7 @@ export default function HRDashboardLayout() {
   };
 
   return (
-    <div className="min-h-screen bg-[#F5F6FA] flex font-sans text-gray-800">
+    <div className="min-h-screen bg-gray-50 flex font-sans text-gray-800">
       {isMobileSidebarOpen && (
         <div
           className="fixed inset-0 bg-black/40 z-40 lg:hidden backdrop-blur-xs"
@@ -184,105 +187,96 @@ export default function HRDashboardLayout() {
         </div>
       </aside>
 
-      {/* MAIN AREA (FULL WIDTH TANPA SIDEBAR KANAN) */}
+      {/* MAIN AREA (Gaya Header bersih & seragam seperti EmployeeDirectory.jsx) */}
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="bg-white/80 backdrop-blur-md border-b border-gray-100 px-4 sm:px-7 py-3.5 flex items-center justify-between gap-4 sticky top-0 z-30">
-          <div className="flex items-center gap-3 flex-1 max-w-md">
+        {/* Top Header Bar */}
+        <header className="bg-white border-b border-gray-200 px-4 sm:px-6 py-3.5 flex items-center justify-between gap-4 sticky top-0 z-30 shadow-2xs">
+          <div className="flex items-center gap-3 min-w-0">
             <button
               onClick={() => setIsMobileSidebarOpen(true)}
-              className="lg:hidden p-2 rounded-xl bg-gray-100 text-gray-700 hover:bg-gray-200"
+              className="lg:hidden p-2 rounded-xl border border-gray-200 text-gray-700 hover:bg-gray-50"
             >
               <Menu className="w-5 h-5" />
             </button>
 
-            <div className="relative w-full">
-              <Search className="w-4 h-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={currentLang === 'id' ? 'Cari karyawan, slip gaji, atau jadwal...' : 'Looking for something?'}
-                className="w-full pl-10 pr-4 py-2 bg-[#F5F6FA] border border-transparent focus:border-indigo-300 focus:bg-white rounded-full text-xs outline-none transition"
-              />
+            <div className="min-w-0">
+              <h1 className="text-base sm:text-lg font-bold text-gray-900 leading-tight truncate">
+                {activeMenu.label}
+              </h1>
+              <p className="text-xs text-gray-500 truncate hidden sm:block">
+                {activeMenu.subtitle}
+              </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
-            <div className="hidden sm:flex bg-gray-100 p-0.5 rounded-full text-[11px] font-bold">
+          <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
+            {/* Tombol Refresh ala EmployeeDirectory.jsx */}
+            <button
+              type="button"
+              onClick={() => setRefreshTrigger(prev => prev + 1)}
+              className="px-3 py-1.5 border border-gray-200 hover:bg-gray-50 text-gray-700 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 shadow-2xs cursor-pointer active:scale-95"
+              title={currentLang === 'id' ? 'Muat Ulang Halaman' : 'Refresh Data'}
+            >
+              <RefreshCw className="w-3.5 h-3.5 text-gray-500" />
+              <span className="hidden md:inline">{currentLang === 'id' ? 'Muat Ulang' : 'Refresh'}</span>
+            </button>
+
+            {/* Toggle Bahasa ala Tab EmployeeDirectory.jsx */}
+            <div className="flex bg-slate-100 rounded-xl p-1 gap-1">
               <button
+                type="button"
                 onClick={() => { setCurrentLang('en'); localStorage.setItem('hris_lang', 'en'); }}
-                className={`px-2.5 py-1 rounded-full transition cursor-pointer ${currentLang === 'en' ? 'bg-[#5558E3] text-white shadow-xs' : 'text-gray-500'}`}
+                className={`px-2.5 py-1 rounded-lg text-xs transition cursor-pointer ${
+                  currentLang === 'en'
+                    ? 'bg-white text-slate-900 font-bold shadow-xs'
+                    : 'text-blue-700 font-semibold hover:bg-slate-200/60'
+                }`}
               >
                 EN
               </button>
               <button
+                type="button"
                 onClick={() => { setCurrentLang('id'); localStorage.setItem('hris_lang', 'id'); }}
-                className={`px-2.5 py-1 rounded-full transition cursor-pointer ${currentLang === 'id' ? 'bg-[#5558E3] text-white shadow-xs' : 'text-gray-500'}`}
+                className={`px-2.5 py-1 rounded-lg text-xs transition cursor-pointer ${
+                  currentLang === 'id'
+                    ? 'bg-white text-slate-900 font-bold shadow-xs'
+                    : 'text-blue-700 font-semibold hover:bg-slate-200/60'
+                }`}
               >
                 ID
               </button>
             </div>
 
-            <button
-              onClick={() => navigate('/public-holiday')}
-              className="p-2 rounded-full bg-[#F5F6FA] text-gray-600 hover:text-[#5558E3] transition relative cursor-pointer"
-              title="Public Holidays"
+            {/* Info User Profile */}
+            <Link
+              to="/account"
+              className="flex items-center gap-2.5 pl-2.5 border-l border-gray-200 hover:opacity-85 transition"
             >
-              <Bell className="w-4 h-4" />
-              <span className="w-2 h-2 rounded-full bg-red-500 absolute top-1.5 right-1.5" />
-            </button>
-
-            <div className="flex items-center gap-2.5 pl-2 border-l border-gray-200">
-              <img
-                src={photo}
-                alt={displayName}
-                className="w-8 h-8 rounded-full object-cover border border-indigo-200"
-                onError={(e) => { e.target.src = 'https://cdn-icons-png.flaticon.com/128/1077/1077063.png'; }}
-              />
-              <div className="hidden md:block text-left">
-                <p className="text-xs font-bold text-gray-800 leading-tight truncate max-w-[130px]">{displayName}</p>
-                <p className="text-[10px] text-gray-400 truncate max-w-[130px]">{jobTitle}</p>
+              <div className="relative shrink-0">
+                <img
+                  src={photo}
+                  alt={displayName}
+                  className="w-9 h-9 rounded-full object-cover border-2 border-gray-100 bg-gray-50"
+                  onError={(e) => { e.target.src = 'https://cdn-icons-png.flaticon.com/128/1077/1077063.png'; }}
+                />
+                <span className="absolute bottom-0 right-0 w-2.5 h-2.5 border-2 border-white rounded-full bg-green-500"></span>
               </div>
-            </div>
+              <div className="hidden md:block text-left">
+                <p className="text-xs font-bold text-gray-800 leading-tight truncate max-w-[140px]">
+                  {displayName}
+                </p>
+                <p className="text-[10px] text-gray-500 uppercase tracking-wider truncate max-w-[140px]">
+                  {jobTitle} • {deptName}
+                </p>
+              </div>
+            </Link>
           </div>
         </header>
 
-        <div className="flex-1 p-4 sm:p-6 space-y-5">
-          {/* FULL-WIDTH WELCOME BANNER */}
-          <div className="bg-gradient-to-r from-[#5B5CE6] via-[#6869F0] to-[#7D7FF6] rounded-3xl p-5 sm:p-6 text-white shadow-md relative overflow-hidden flex items-center justify-between">
-            <div className="relative z-10 max-w-2xl">
-              <h1 className="text-lg sm:text-xl font-bold">
-                {currentLang === 'id' ? 'Selamat Datang,' : 'Welcome,'}{' '}
-                <span className="font-extrabold">{displayName}!</span>
-              </h1>
-              <p className="text-xs text-indigo-100 mt-1.5 leading-relaxed">
-                {currentLang === 'id'
-                  ? 'Kelola data karyawan, penggajian, struktur organisasi, dan kalender libur nasional dalam satu portal HR.'
-                  : 'Manage employee directory, payroll processing, organization structure, and public holidays in one HR hub.'}
-              </p>
-              <div className="mt-4 flex flex-wrap gap-2">
-                <button
-                  onClick={() => navigate('/')}
-                  className="px-4 py-2 bg-white text-[#5558E3] hover:bg-indigo-50 rounded-xl text-xs font-bold shadow-xs transition cursor-pointer"
-                >
-                  {currentLang === 'id' ? 'Buka Attendance System' : 'Open Attendance System'}
-                </button>
-              </div>
-            </div>
-
-            <div className="hidden sm:flex items-center justify-center relative z-10 pr-4">
-              <div className="w-20 h-20 rounded-2xl bg-white/15 backdrop-blur-xs border border-white/25 flex items-center justify-center rotate-6">
-                <Users className="w-10 h-10 text-white" />
-              </div>
-            </div>
-            <div className="absolute -right-8 -bottom-12 w-48 h-48 bg-white/10 rounded-full pointer-events-none" />
-          </div>
-
-          {/* KONTEN HALAMAN FULL WIDTH */}
-          <div className="w-full min-w-0">
-            <Outlet context={{ currentUser, currentLang, globalSearch: searchQuery }} />
-          </div>
-        </div>
+        {/* Konten Halaman Aktif (Full Width, langsung merender card putih seperti EmployeeDirectory.jsx) */}
+        <main className="flex-1 p-3.5 sm:p-6 w-full min-w-0">
+          <Outlet key={refreshTrigger} context={{ currentUser, currentLang }} />
+        </main>
       </div>
     </div>
   );
