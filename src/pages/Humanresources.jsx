@@ -25,7 +25,7 @@ const formatWhatsappUrl = (phone) => {
   return `https://wa.me/${clean}`;
 };
 
-export default function HREmployee() {
+export default function HumanResourcesDashboard() {
   const context = useOutletContext() || {};
   const currentUser = context.currentUser;
   const currentLang = context.currentLang || 'id';
