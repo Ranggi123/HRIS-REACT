@@ -9,6 +9,11 @@ import Approval from './pages/Approval';
 import EmployeeDirectory from './pages/EmployeeDirectory';
 import Account from './pages/Account';
 import ProtectedRoute from './components/ProtectedRoute';
+import Dashboard from './pages/Dashboard';
+import HREmployee from './pages/HREmployee';
+import Payroll from './pages/Payroll';
+import Organisation from './pages/organisation';
+import PublicHoliday from './pages/PublicHoliday';
 
 function App() {
   useEffect(() => {
@@ -77,11 +82,11 @@ function App() {
             <Route path="approval" element={<Approval />} />
             <Route path="directory" element={<EmployeeDirectory />} />
             <Route path="account" element={<Account />} />
-            <Route path="humanresources" element={<humanresources.jsx />} />
-            <Route path="hr-employee" element={<HREmployee.jsx />} />
-            <Route path="payroll" element={<Payroll.jsx />} />
-            <Route path="organisation" element={<organisation.jsx />} />
-            <Route path="public-holiday" element={<PublicHoliday.jsx />} />
+            <Route path="/dashboard" element={<Dashboard />} />
+            <Route path="/hr-employee" element={<HREmployee />} />
+            <Route path="/payroll" element={<Payroll />} />
+            <Route path="/organisation" element={<Organisation />} />
+            <Route path="/public-holiday" element={<PublicHoliday />} />
         </Route>
         
         {/* Fallback ke halaman utama jika URL tidak ditemukan */}
