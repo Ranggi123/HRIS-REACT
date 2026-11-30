@@ -19,17 +19,13 @@ import {
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 
-const TABLE_EMPLOYEES = ['employee_directory'];
-
 export default function HRDashboardLayout() {
-  // Mengambil context dari MainLayout jika dibungkus MainLayout, atau fallback mandiri
   const parentContext = useOutletContext() || {};
   const [currentUser, setCurrentUser] = useState(parentContext.currentUser || null);
   const [currentLang, setCurrentLang] = useState(parentContext.currentLang || localStorage.getItem('hris_lang') || 'id');
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
 
-  // State data live dari Supabase untuk Widget Kanan & Statistik
   const [employees, setEmployees] = useState([]);
   const [publicHolidays, setPublicHolidays] = useState([]);
   const [calDate, setCalDate] = useState(new Date());
@@ -38,7 +34,6 @@ export default function HRDashboardLayout() {
   const navigate = useNavigate();
   const currentPath = location.pathname.toLowerCase();
 
-  // Sinkronisasi User jika dibuka langsung tanpa parentContext
   useEffect(() => {
     if (parentContext.currentUser) {
       setCurrentUser(parentContext.currentUser);
@@ -65,7 +60,6 @@ export default function HRDashboardLayout() {
     return fallback;
   };
 
-  // Ambil data karyawan & hari libur untuk widget kanan (Birthdays & Schedule/Holidays)
   useEffect(() => {
     const fetchSidebarWidgetsData = async () => {
       try {
@@ -84,18 +78,8 @@ export default function HRDashboardLayout() {
         console.warn('Gagal memuat widget karyawan:', err);
       }
 
-      try {
-        // Coba ambil dari tabel public_holiday / holidays jika tersedia di Supabase
-        for (const tbl of ['public_holiday', 'public_holidays', 'holidays']) {
-          const { data: holData, error } = await supabase.from(tbl).select('*').limit(100);
-          if (!error && holData && holData.length > 0) {
-            setPublicHolidays(holData);
-            break;
-          }
-        }
-      } catch (err) {
-        console.warn('Gagal memuat widget hari libur:', err);
-      }
+      // Sesuaikan nama tabel hari libur jika tersedia di Supabase Anda
+      setPublicHolidays([]);
     };
 
     fetchSidebarWidgetsData();
@@ -105,46 +89,39 @@ export default function HRDashboardLayout() {
   const jobTitle = getCleanProp(currentUser, ['job title', 'job_title', 'position'], 'HR Manager');
   const photo = getCleanProp(currentUser, ['link', 'Link', 'photo', 'avatar'], 'https://cdn-icons-png.flaticon.com/128/1077/1077063.png');
 
-  // Daftar Menu Sidebar sesuai permintaan Anda:
-  // 1. Attendance System -> Dashboard.jsx ('/')
-  // 2. Employee Directory -> HREmployee.jsx ('/hr-employee')
-  // 3. Payroll -> Payroll.jsx ('/payroll')
-  // 4. Organisation Structure -> Organisation.jsx ('/organisation')
-  // 5. Public Holiday -> PublicHoliday.jsx ('/public-holiday')
   const sidebarMenus = [
     {
-      label: currentLang === 'id' ? 'Attendance System' : 'Attendance System',
+      label: 'Attendance System',
       subLabel: 'Dashboard.jsx',
       to: '/',
       icon: Clock
     },
     {
-      label: currentLang === 'id' ? 'Employee Directory' : 'Employee Directory',
+      label: 'Employee Directory',
       subLabel: 'HREmployee.jsx',
       to: '/hr-employee',
       icon: Users
     },
     {
-      label: currentLang === 'id' ? 'Payroll' : 'Payroll',
+      label: 'Payroll',
       subLabel: 'Payroll.jsx',
       to: '/payroll',
       icon: DollarSign
     },
     {
-      label: currentLang === 'id' ? 'Organisation Structure' : 'Organisation Structure',
+      label: 'Organisation Structure',
       subLabel: 'Organisation.jsx',
       to: '/organisation',
       icon: Network
     },
     {
-      label: currentLang === 'id' ? 'Public Holiday' : 'Public Holiday',
+      label: 'Public Holiday',
       subLabel: 'PublicHoliday.jsx',
       to: '/public-holiday',
       icon: CalendarDays
     }
   ];
 
-  // Kalkulasi Karyawan Ulang Tahun Bulan Ini untuk Widget Kanan ("Birthdays")
   const birthdayEmployees = useMemo(() => {
     const currentMonth = new Date().getMonth() + 1;
     return employees
@@ -162,7 +139,6 @@ export default function HRDashboardLayout() {
       .slice(0, 4);
   }, [employees]);
 
-  // Kalender Mini Widget Kanan
   const calendarDays = useMemo(() => {
     const year = calDate.getFullYear();
     const month = calDate.getMonth();
@@ -182,7 +158,6 @@ export default function HRDashboardLayout() {
 
   return (
     <div className="min-h-screen bg-[#F5F6FA] flex font-sans text-gray-800">
-      {/* Overlay Mobile Sidebar */}
       {isMobileSidebarOpen && (
         <div
           className="fixed inset-0 bg-black/40 z-40 lg:hidden backdrop-blur-xs"
@@ -190,18 +165,16 @@ export default function HRDashboardLayout() {
         />
       )}
 
-      {/* ==================== LEFT SIDEBAR (Indigo Gradient seperti referensi) ==================== */}
+      {/* LEFT SIDEBAR */}
       <aside
         className={`fixed lg:sticky top-0 left-0 z-50 h-screen w-64 bg-gradient-to-b from-[#5558E3] via-[#4D50D8] to-[#3E41C6] text-white flex flex-col justify-between transition-transform duration-300 ease-in-out shadow-xl shrink-0 overflow-hidden ${
           isMobileSidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
         }`}
       >
-        {/* Dekorasi Garis Melengkung Halus di Sidebar */}
         <div className="absolute -top-16 -right-16 w-48 h-48 rounded-full border border-white/15 pointer-events-none" />
         <div className="absolute -bottom-20 -left-16 w-56 h-56 rounded-full border border-white/15 pointer-events-none" />
 
         <div>
-          {/* Logo Header */}
           <div className="flex items-center justify-between px-6 pt-7 pb-6">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-xl bg-white/20 backdrop-blur-xs flex items-center justify-center shadow-inner border border-white/25">
@@ -220,7 +193,6 @@ export default function HRDashboardLayout() {
             </button>
           </div>
 
-          {/* Menu Utama HR */}
           <div className="px-4 mt-2">
             <p className="px-3 text-[11px] font-semibold uppercase tracking-wider text-indigo-200/80 mb-2.5">
               {currentLang === 'id' ? 'Menu Utama' : 'Menu'}
@@ -250,7 +222,6 @@ export default function HRDashboardLayout() {
           </div>
         </div>
 
-        {/* Menu Bawah (Profile & Logout) */}
         <div className="px-4 pb-6 pt-4 border-t border-white/15 relative z-10">
           <p className="px-3 text-[11px] font-semibold uppercase tracking-wider text-indigo-200/80 mb-2">
             {currentLang === 'id' ? 'Akun' : 'Account'}
@@ -274,9 +245,8 @@ export default function HRDashboardLayout() {
         </div>
       </aside>
 
-      {/* ==================== MAIN AREA + RIGHT PANEL ==================== */}
+      {/* MAIN AREA + RIGHT PANEL */}
       <div className="flex-1 flex flex-col min-w-0">
-        {/* Top Bar */}
         <header className="bg-white/80 backdrop-blur-md border-b border-gray-100 px-4 sm:px-7 py-3.5 flex items-center justify-between gap-4 sticky top-0 z-30">
           <div className="flex items-center gap-3 flex-1 max-w-md">
             <button
@@ -298,7 +268,6 @@ export default function HRDashboardLayout() {
             </div>
           </div>
 
-          {/* Right Header Controls (Language, Bell, Profile) */}
           <div className="flex items-center gap-3">
             <div className="hidden sm:flex bg-gray-100 p-0.5 rounded-full text-[11px] font-bold">
               <button
@@ -339,11 +308,8 @@ export default function HRDashboardLayout() {
           </div>
         </header>
 
-        {/* Content Grid: Center Main Module + Right Calendar & Birthdays Widget */}
         <div className="flex-1 p-4 sm:p-6 grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-          {/* Kolom Tengah (8/12 di layar besar): Welcome Banner + Konten Halaman Aktif */}
           <div className="xl:col-span-8 space-y-5 min-w-0">
-            {/* Welcome Banner Indigo seperti referensi */}
             <div className="bg-gradient-to-r from-[#5B5CE6] via-[#6869F0] to-[#7D7FF6] rounded-3xl p-5 sm:p-6 text-white shadow-md relative overflow-hidden flex items-center justify-between">
               <div className="relative z-10 max-w-lg">
                 <h1 className="text-lg sm:text-xl font-bold">
@@ -365,7 +331,6 @@ export default function HRDashboardLayout() {
                 </div>
               </div>
 
-              {/* Dekorasi Bentuk Geometris di Sisi Kanan Banner */}
               <div className="hidden sm:flex items-center justify-center relative z-10 pr-2">
                 <div className="w-20 h-20 rounded-2xl bg-white/15 backdrop-blur-xs border border-white/25 flex items-center justify-center rotate-6">
                   <Users className="w-10 h-10 text-white" />
@@ -374,15 +339,12 @@ export default function HRDashboardLayout() {
               <div className="absolute -right-8 -bottom-12 w-48 h-48 bg-white/10 rounded-full pointer-events-none" />
             </div>
 
-            {/* Area Render Halaman Modul (HREmployee, Payroll, Organisation, PublicHoliday) */}
             <Outlet context={{ currentUser, currentLang, globalSearch: searchQuery }} />
           </div>
 
-          {/* Kolom Kanan (4/12 di layar besar): Mini Calendar, Schedule & Holidays, Birthdays */}
+          {/* RIGHT PANEL */}
           <aside className="xl:col-span-4 space-y-5">
-            {/* Widget 1: Calendar + Schedule & Holidays */}
             <div className="bg-white rounded-3xl p-5 border border-gray-100 shadow-xs">
-              {/* Header Bulan Kalender */}
               <div className="flex items-center justify-between mb-4">
                 <button
                   onClick={() => setCalDate(new Date(calDate.getFullYear(), calDate.getMonth() - 1, 1))}
@@ -404,7 +366,6 @@ export default function HRDashboardLayout() {
                 </button>
               </div>
 
-              {/* Grid Hari */}
               <div className="grid grid-cols-7 text-center text-[10px] font-bold text-gray-400 mb-2">
                 <span>S</span><span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span>
               </div>
@@ -439,7 +400,6 @@ export default function HRDashboardLayout() {
                 })}
               </div>
 
-              {/* Daftar Schedule & Public Holidays */}
               <div className="mt-5 pt-4 border-t border-gray-100">
                 <div className="flex items-center justify-between mb-3">
                   <h4 className="text-xs font-bold text-gray-800">
@@ -481,7 +441,6 @@ export default function HRDashboardLayout() {
               </div>
             </div>
 
-            {/* Widget 2: Birthdays (Ulang Tahun Karyawan Bulan Ini) */}
             <div className="bg-white rounded-3xl p-5 border border-gray-100 shadow-xs">
               <div className="flex items-center justify-between mb-3.5">
                 <h4 className="text-xs font-bold text-gray-800 flex items-center gap-1.5">
