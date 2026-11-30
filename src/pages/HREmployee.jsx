@@ -782,7 +782,13 @@ export default function EmployeeDirectory() {
         norm === 'uuid' ||
         norm === 'barcodeurl' ||
         norm === 'image' ||
-        norm === 'link'
+        norm === 'link' ||
+        norm === 'lastworkingdate' ||
+        norm === 'lastworkingday' ||
+        norm === 'monthssincejoindate' ||
+        norm === 'monthsincejoindate' ||
+        norm === 'noofdaysworkedon1stmonth' ||
+        norm === 'noofdaysworkedonfirstmonth'
       ) return false;
       if (norm === 'id') {
         const sampleVal = employees[0]?.raw?.[col];
@@ -2061,16 +2067,13 @@ export default function EmployeeDirectory() {
                   { label: 'Job Grade', cands: ['Job Grade', 'job_grade', 'grade'] },
                   { label: 'Join Date', cands: ['Join Date', 'join_date', 'joindate', 'date_of_joining'] },
                   { label: 'Employee Type', cands: ['Employee Type', 'employee_type', 'employeetype', 'type', 'employment_type'] },
-                  { label: 'Months Since Join Date', cands: ['Months Since Join Date', 'months_since_join_date', 'monthssincejoindate'] },
                   { label: 'Job Description', cands: ['Job Description', 'job_description', 'job_desc'] },
-                  { label: 'No Of Days Worked On 1st Month', cands: ['No Of Days Worked On 1st Month', 'no_of_days_worked_on_1st_month', 'noofdaysworkedon1stmonth'] },
                   { label: 'Qualification', cands: ['Qualification', 'qualification'] },
                   { label: 'Status', cands: ['Status', 'status', 'STATUS'] },
                   { label: 'Employee Work Email', cands: ['Employee work email', 'work_email', 'work email'] },
                   { label: 'Direct Reporting Line', cands: ['Direct Reporting Line', 'direct_reporting_line', 'reporting_line'] },
                   { label: 'Line Manager', cands: ['Line Manager', 'line_manager', 'manager'] },
                   { label: 'Company', cands: ['Company', 'Company Name', 'companyuid', 'company_uid'] },
-                  { label: 'Last Working Date', cands: ['Last Working Date', 'last_working_date', 'last working date', 'lastworkingdate', 'Last Working Day'] },
                 ];
 
                 const detailsLeaveDefs = [
