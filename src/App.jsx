@@ -9,6 +9,7 @@ import Approval from './pages/Approval';
 import EmployeeDirectory from './pages/EmployeeDirectory';
 import Account from './pages/Account';
 import ProtectedRoute from './components/ProtectedRoute';
+import Humanresources from './pages/Humanresources.jsx';
 import Dashboard from './pages/Dashboard';
 import HREmployee from './pages/HREmployee';
 import Payroll from './pages/Payroll';
@@ -82,6 +83,7 @@ function App() {
             <Route path="approval" element={<Approval />} />
             <Route path="directory" element={<EmployeeDirectory />} />
             <Route path="account" element={<Account />} />
+            <Route path="humanresources" element={<Humanresources />} />
             <Route path="/dashboard" element={<Dashboard />} />
             <Route path="/hr-employee" element={<HREmployee />} />
             <Route path="/payroll" element={<Payroll />} />
