@@ -1746,6 +1746,7 @@ export default function EmployeeDirectory() {
 
                       const explicitDetailsKeys = new Set([
                         'employeeid', 'id',
+                        'jobstructureid', 'structureid',
                         'jobtitle', 'position',
                         'jobgrade', 'grade',
                         'jobdescription', 'jobdesc',
@@ -1753,15 +1754,17 @@ export default function EmployeeDirectory() {
                         'department', 'dept',
                         'joblevel', 'level',
                         'joindate', 'dateofjoining',
+                        'monthssincejoindate',
+                        'noofdaysworkedon1stmonth', 'noofdaysworkedonfirstmonth',
                         'employeeworkemail', 'workemail',
                         'linemanager', 'manager',
                         'employeetype', 'type', 'employmenttype',
                         'status',
                         'company', 'companyname', 'companyuid',
                         'lastworkingdate', 'lastworkingday',
-                        'annualleave', 'cutitahunan',
-                        'extraoff',
-                        'dayoffpayment', 'dp'
+                        'annualleave', 'annualleavebalance', 'cutitahunan',
+                        'extraoff', 'extraoffbalance',
+                        'dayoffpayment', 'dayoffpaymentbalance', 'dp'
                       ]);
 
                       const explicitBankKeys = new Set([
@@ -1969,6 +1972,7 @@ export default function EmployeeDirectory() {
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8">
                               <div>
                                 <DetailRow label="Employee ID" value={selectedEmployee.empId} />
+                                <DetailRow label="Job Structure ID" value={getField(['Job Structure ID', 'job_structure_id', 'jobstructureid', 'structure_id'])} />
                                 <DetailRow label="Job Title" value={selectedEmployee.jobTitle} />
                                 <DetailRow label="Job Grade" value={getField(['Job Grade', 'job_grade', 'grade'])} />
                                 <DetailRow label="Employee Type" value={selectedEmployee.empType} />
@@ -1980,6 +1984,8 @@ export default function EmployeeDirectory() {
                                 <DetailRow label="Department" value={selectedEmployee.dept} />
                                 <DetailRow label="Job Level" value={getField(['Job Level', 'job_level', 'level'])} />
                                 <DetailRow label="Join Date" value={getField(['Join Date', 'join_date', 'joindate', 'date_of_joining'])} />
+                                <DetailRow label="Months Since Join Date" value={getField(['Months Since Join Date', 'months_since_join_date', 'monthssincejoindate'])} />
+                                <DetailRow label="No Of Days Worked On 1st Month" value={getField(['No Of Days Worked On 1st Month', 'no_of_days_worked_on_1st_month', 'noofdaysworkedon1stmonth'])} />
                                 <DetailRow label="Status" value={selectedEmployee.status} />
                                 <DetailRow label="Employee Work Email" value={selectedEmployee.workEmail} />
                                 <DetailRow label="Line Manager" value={getField(['Line Manager', 'line_manager', 'manager'])} />
@@ -1995,11 +2001,11 @@ export default function EmployeeDirectory() {
                               </h5>
                               <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8">
                                 <div>
-                                  <DetailRow label="Annual Leave" value={getField(['Annual Leave', 'annual_leave', 'cuti_tahunan'])} />
-                                  <DetailRow label="Extra Off" value={getField(['Extra Off', 'extra_off'])} />
+                                  <DetailRow label="Annual Leave Balance" value={getField(['Annual Leave Balance', 'annual_leave_balance', 'Annual Leave', 'annual_leave', 'cuti_tahunan'])} />
+                                  <DetailRow label="Extra Off Balance" value={getField(['Extra Off Balance', 'extra_off_balance', 'Extra Off', 'extra_off'])} />
                                 </div>
                                 <div>
-                                  <DetailRow label="Day Off Payment" value={getField(['Day Off Payment', 'day_off_payment', 'dp'])} />
+                                  <DetailRow label="Day Off Payment Balance" value={getField(['Day Off Payment Balance', 'day_off_payment_balance', 'Day Off Payment', 'day_off_payment', 'dp'])} />
                                 </div>
                               </div>
                             </div>
