@@ -28,6 +28,11 @@ export default function HRDashboardLayout() {
 
   const [employees, setEmployees] = useState([]);
   const [publicHolidays, setPublicHolidays] = useState([]);
+  const [leaveRequests, setLeaveRequests] = useState([]);
+  const [selectedLeaveMonth, setSelectedLeaveMonth] = useState(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  });
   const [calDate, setCalDate] = useState(new Date());
 
   const location = useLocation();
@@ -118,6 +123,90 @@ export default function HRDashboardLayout() {
       } catch (err) {
         console.warn('Gagal memuat public_holidays:', err);
         setPublicHolidays([]);
+      }
+
+      try {
+        const [{ data: empList }, { data: rawLeaves, error: leaveErr }] = await Promise.all([
+          supabase.from('employee_directory').select('*').limit(3000),
+          supabase.from('leave_requests').select('*').limit(5000)
+        ]);
+
+        const companyEmps = (empList || []).filter(e => {
+          const c = getCleanProp(e, ['company', 'Company Name', 'companyuid', 'company_uid', 'company_id'])
+            .replace(/\s+/g, ' ')
+            .trim()
+            .toLowerCase();
+          return c !== '' && c === userCompany;
+        });
+
+        const defaultAvatar = 'https://cdn-icons-png.flaticon.com/128/1077/1077063.png';
+        const empLookup = new Map();
+        companyEmps.forEach(e => {
+          const email = getCleanProp(e, ['email', 'Email', 'user_uid']).toLowerCase();
+          const workEmail = getCleanProp(e, ['Employee work email', 'work_email', 'work email']).toLowerCase();
+          const empId = getCleanProp(e, ['employee id', 'employee_id', 'barcode', 'id']).toLowerCase();
+          const name = getCleanProp(e, ['name', 'nama', 'fullname', 'full_name']).toLowerCase();
+          const info = {
+            name: getCleanProp(e, ['name', 'nama', 'fullname', 'full_name'], 'Employee'),
+            dept: getCleanProp(e, ['department', 'Department', 'dept'], '-'),
+            jobTitle: getCleanProp(e, ['job title', 'job_title', 'position'], '-'),
+            photo: getCleanProp(e, ['link', 'Link', 'photo', 'avatar'], defaultAvatar)
+          };
+          if (email) empLookup.set(email, info);
+          if (workEmail) empLookup.set(workEmail, info);
+          if (empId && empId !== '-') empLookup.set(empId, info);
+          if (name) empLookup.set(name, info);
+        });
+
+        if (!leaveErr && Array.isArray(rawLeaves)) {
+          const parsedLeaves = rawLeaves
+            .map(row => {
+              const rowComp = getCleanProp(row, ['company', 'Company Name', 'companyuid', 'company_uid', 'company_id'])
+                .replace(/\s+/g, ' ')
+                .trim()
+                .toLowerCase();
+              const rowEmpId = getCleanProp(row, [
+                'employee', 'Employee', 'employee_email', 'Employee Email',
+                'email', 'Email', 'work_email', 'Employee work email',
+                'user_uid', 'employee_id', 'Barcode', 'Name', 'name'
+              ]).toLowerCase();
+              const rowEmpName = getCleanProp(row, ['Name', 'name', 'nama', 'fullname', 'employee_name']).toLowerCase();
+
+              const matched = empLookup.get(rowEmpId) || empLookup.get(rowEmpName) || null;
+              const isSameCompany = rowComp ? rowComp === userCompany : Boolean(matched);
+              if (!isSameCompany) return null;
+
+              const startDateRaw = getCleanProp(row, [
+                'start date', 'start_date', 'Start Date', 'from_date', 'From Date',
+                'date', 'Date', 'leave_date', 'tanggal', 'created_at'
+              ]);
+              const endDateRaw = getCleanProp(row, ['end date', 'end_date', 'End Date', 'to_date', 'To Date']);
+              const leaveType = getCleanProp(row, [
+                'leave type', 'leave_type', 'Leave Type', 'type', 'Type', 'category', 'jenis_cuti', 'reason'
+              ], 'Leave');
+              const status = getCleanProp(row, ['status', 'Status', 'approval_status', 'Approval Status'], 'Pending');
+
+              return {
+                id: row.id || `${rowEmpId}-${startDateRaw}`,
+                name: matched?.name || getCleanProp(row, ['Name', 'name', 'employee_name', 'Employee'], 'Employee'),
+                dept: matched?.dept || getCleanProp(row, ['department', 'Department', 'dept'], '-'),
+                jobTitle: matched?.jobTitle || '-',
+                photo: matched?.photo || defaultAvatar,
+                leaveType,
+                startDateRaw,
+                endDateRaw,
+                parsedDate: parseHolidayDate(startDateRaw),
+                status
+              };
+            })
+            .filter(Boolean);
+          setLeaveRequests(parsedLeaves);
+        } else {
+          setLeaveRequests([]);
+        }
+      } catch (err) {
+        console.warn('Gagal memuat leave_requests di sidebar:', err);
+        setLeaveRequests([]);
       }
     };
 
@@ -227,6 +316,23 @@ export default function HRDashboardLayout() {
   const holidayDaySet = useMemo(() => {
     return new Set(monthHolidays.map(h => h.parsed.getDate()));
   }, [monthHolidays]);
+
+  const filteredSidebarLeaves = useMemo(() => {
+    if (!selectedLeaveMonth) return leaveRequests;
+    const [yStr, mStr] = selectedLeaveMonth.split('-');
+    const targetYear = parseInt(yStr, 10);
+    const targetMonth = parseInt(mStr, 10);
+    return leaveRequests
+      .filter(item => item.parsedDate && item.parsedDate.getFullYear() === targetYear && item.parsedDate.getMonth() + 1 === targetMonth)
+      .sort((a, b) => (b.parsedDate?.getTime() || 0) - (a.parsedDate?.getTime() || 0));
+  }, [leaveRequests, selectedLeaveMonth]);
+
+  const getLeaveStatusStyle = (status) => {
+    const s = String(status || '').toLowerCase();
+    if (s.includes('approv') || s.includes('disetujui')) return 'bg-emerald-50 text-emerald-700 border-emerald-200';
+    if (s.includes('reject') || s.includes('tolak') || s.includes('cancel')) return 'bg-red-50 text-red-700 border-red-200';
+    return 'bg-amber-50 text-amber-700 border-amber-200';
+  };
 
   const calendarDays = useMemo(() => {
     const year = calDate.getFullYear();
@@ -528,6 +634,69 @@ export default function HRDashboardLayout() {
                     </div>
                   )}
                 </div>
+              </div>
+            </div>
+
+            {/* Widget Leave Requests List (di atas Birthdays) */}
+            <div className="bg-white rounded-3xl p-5 border border-gray-100 shadow-xs">
+              <div className="flex items-center justify-between gap-2 mb-3">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <CalendarDays className="w-4 h-4 text-[#5558E3] shrink-0" />
+                  <h4 className="text-xs font-bold text-gray-800 truncate">
+                    {currentLang === 'id' ? 'Pengajuan Cuti' : 'Leave Requests List'}
+                  </h4>
+                  <span className="bg-indigo-100 text-[#5558E3] text-[10px] font-extrabold px-2 py-0.5 rounded-full shrink-0">
+                    {filteredSidebarLeaves.length}
+                  </span>
+                </div>
+
+                <input
+                  type="month"
+                  value={selectedLeaveMonth}
+                  onChange={(e) => setSelectedLeaveMonth(e.target.value)}
+                  className="px-2 py-1 bg-[#F5F6FA] border border-gray-200 rounded-xl text-[10px] font-bold text-gray-700 focus:border-[#5558E3] focus:bg-white outline-none cursor-pointer shrink-0"
+                  title={currentLang === 'id' ? 'Filter Bulan' : 'Filter Month'}
+                />
+              </div>
+
+              <div className="space-y-2.5 max-h-[280px] overflow-y-auto pr-0.5">
+                {filteredSidebarLeaves.length > 0 ? (
+                  filteredSidebarLeaves.map((item, idx) => (
+                    <div
+                      key={item.id || idx}
+                      className="p-2.5 rounded-2xl bg-[#F8F9FC] border border-gray-100 flex items-start justify-between gap-2"
+                    >
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        <img
+                          src={item.photo}
+                          alt={item.name}
+                          className="w-8 h-8 rounded-full object-cover border border-gray-200 shrink-0 mt-0.5"
+                          onError={(e) => { e.target.src = 'https://cdn-icons-png.flaticon.com/128/1077/1077063.png'; }}
+                        />
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-gray-800 truncate">{item.name}</p>
+                          <p className="text-[10px] text-gray-400 truncate">{item.dept}</p>
+                          <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                            <span className="px-2 py-0.5 rounded-md bg-indigo-50 text-[#5558E3] font-semibold text-[10px]">
+                              {item.leaveType}
+                            </span>
+                            <span className="text-[10px] font-mono text-gray-500">
+                              {item.startDateRaw}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <span className={`px-2 py-0.5 rounded-full text-[9px] font-bold border shrink-0 ${getLeaveStatusStyle(item.status)}`}>
+                        {item.status}
+                      </span>
+                    </div>
+                  ))
+                ) : (
+                  <p className="text-[11px] text-gray-400 italic text-center py-3">
+                    {currentLang === 'id' ? 'Tidak ada pengajuan cuti bulan ini.' : 'No leave requests in this month.'}
+                  </p>
+                )}
               </div>
             </div>
 
