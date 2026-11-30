@@ -95,7 +95,13 @@ export default function HRDashboardLayout() {
                 .replace(/\s+/g, ' ')
                 .trim()
                 .toLowerCase();
-              return dept === 'human resources' || dept === 'human resource';
+              const jobLevel = getCleanProp(emp, ['Job Level', 'job_level', 'job level', 'joblevel', 'level'], '')
+                .replace(/\s+/g, ' ')
+                .trim()
+                .toLowerCase();
+              const isHrDept = dept === 'human resources' || dept === 'human resource';
+              const isManagerLevel = jobLevel === 'manager';
+              return isHrDept && isManagerLevel;
             });
             const sorted = hrOnly.sort((a, b) => {
               const nameA = getCleanProp(a, ['Name', 'name', 'nama', 'fullname', 'full_name'], '');
