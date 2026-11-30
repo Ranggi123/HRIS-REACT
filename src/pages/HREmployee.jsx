@@ -963,11 +963,21 @@ export default function EmployeeDirectory() {
       </div>
     );
 
-    // 1. Job Title -> Ambil dari database organisation_structure dimana company = user login company
+    // 1. Job Title -> Ambil dari database organisation_structure dimana company = user login company & filter berdasarkan Department yang dipilih
     // Saat Job Title dipilih, otomatis mengisi & mengunci field terkait dari organisation_structure
     if (norm === 'jobtitle' || norm === 'position') {
+      const deptKeyForFilter = findSiblingKey(['Department', 'department', 'dept']);
+      const selectedDeptVal = deptKeyForFilter ? String(formState[deptKeyForFilter] ?? '').trim().toLowerCase() : '';
+
+      const filteredOrgByDept = selectedDeptVal
+        ? orgStructures.filter(o => {
+            const oDept = getPropCaseInsensitive(o, ['Department', 'department', 'dept'], '').trim().toLowerCase();
+            return oDept === selectedDeptVal;
+          })
+        : orgStructures;
+
       const jobTitleOptions = [...new Set(
-        orgStructures
+        filteredOrgByDept
           .map(o => getPropCaseInsensitive(o, ['Job Title', 'job_title', 'position'], ''))
           .filter(Boolean)
       )];
@@ -977,7 +987,10 @@ export default function EmployeeDirectory() {
 
       const handleJobTitleChange = (selectedTitle) => {
         const updates = { [colKey]: selectedTitle };
-        const matchedOrg = orgStructures.find(item => {
+        const matchedOrg = filteredOrgByDept.find(item => {
+          const tVal = getPropCaseInsensitive(item, ['Job Title', 'job_title', 'position'], '');
+          return tVal === selectedTitle;
+        }) || orgStructures.find(item => {
           const tVal = getPropCaseInsensitive(item, ['Job Title', 'job_title', 'position'], '');
           return tVal === selectedTitle;
         });
