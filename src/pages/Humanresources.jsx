@@ -274,14 +274,15 @@ export default function HumanResourcesDashboard() {
     });
   }, [employees]);
 
-  // Daftar Karyawan Baru: month(Join Date) === month(today) pada company yang sama
+  // Daftar Karyawan Baru: month(Join Date) === month(today) && year(Join Date) === year(today) pada company yang sama
   const newEmployees = useMemo(() => {
     const today = new Date();
     const curMonth = today.getMonth();
+    const curYear = today.getFullYear();
     return employees.filter(emp => {
       if (!emp.joinDate || emp.joinDate === '-') return false;
       const pDate = parseFlexibleDate(emp.joinDate);
-      return pDate && pDate.getMonth() === curMonth;
+      return pDate && pDate.getMonth() === curMonth && pDate.getFullYear() === curYear;
     });
   }, [employees]);
 
