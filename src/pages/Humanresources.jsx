@@ -90,6 +90,7 @@ export default function HumanResourcesDashboard() {
   const [showNewEmpList, setShowNewEmpList] = useState(false);
   const [showLeaveModal, setShowLeaveModal] = useState(false);
   const [showBirthdayModal, setShowBirthdayModal] = useState(false);
+  const [showHolidayModal, setShowHolidayModal] = useState(false);
 
   const getCleanProp = (obj, candidateNames, fallback = '') => {
     if (!obj) return fallback;
@@ -848,12 +849,21 @@ export default function HumanResourcesDashboard() {
 
             <div className="mt-5 pt-4 border-t border-gray-100">
               <div className="flex items-center justify-between mb-3">
-                <h4 className="text-xs font-bold text-gray-800">
-                  {currentLang === 'id' ? 'Jadwal & Hari Libur' : 'Schedule & Holidays'}
-                </h4>
-                <Link to="/public-holiday" className="text-[11px] font-semibold text-[#5558E3] hover:underline">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <h4 className="text-xs font-bold text-gray-800 truncate">
+                    {currentLang === 'id' ? 'Jadwal & Hari Libur' : 'Schedule & Holidays'}
+                  </h4>
+                  <span className="bg-red-100 text-red-600 text-[10px] font-extrabold px-2 py-0.5 rounded-full shrink-0">
+                    {monthHolidays.length}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowHolidayModal(true)}
+                  className="text-[11px] font-semibold text-[#5558E3] hover:underline cursor-pointer shrink-0"
+                >
                   {currentLang === 'id' ? 'Lihat Semua' : 'See All'}
-                </Link>
+                </button>
               </div>
 
               <div className="space-y-2.5">
@@ -1004,6 +1014,78 @@ export default function HumanResourcesDashboard() {
           </div>
         </aside>
       </div>
+
+      {/* MODAL TENGAH: See All Schedule & Holidays */}
+      {showHolidayModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setShowHolidayModal(false)}
+        >
+          <div
+            className="bg-white w-full max-w-xl rounded-3xl shadow-2xl border border-gray-100 p-5 sm:p-6 max-h-[85vh] flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between pb-3.5 border-b border-gray-100">
+              <div className="flex items-center gap-2">
+                <div className="w-9 h-9 rounded-xl bg-red-50 text-red-500 flex items-center justify-center">
+                  <CalendarDays className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm sm:text-base font-bold text-gray-900 flex items-center gap-2">
+                    <span>{currentLang === 'id' ? 'Jadwal & Hari Libur' : 'Schedule & Holidays'}</span>
+                    <span className="bg-red-100 text-red-600 text-[11px] font-extrabold px-2.5 py-0.5 rounded-full">
+                      {monthHolidays.length}
+                    </span>
+                  </h3>
+                  <p className="text-[11px] text-gray-400">
+                    {calDate.toLocaleDateString(currentLang === 'id' ? 'id-ID' : 'en-US', {
+                      month: 'long',
+                      year: 'numeric'
+                    })}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowHolidayModal(false)}
+                className="p-2 rounded-xl text-gray-400 hover:text-gray-700 hover:bg-gray-100 transition cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="mt-4 overflow-y-auto space-y-2.5 pr-1 flex-1">
+              {monthHolidays.length > 0 ? (
+                monthHolidays.map((hol, idx) => (
+                  <div
+                    key={idx}
+                    className="p-3 rounded-2xl bg-[#F8F9FC] border border-gray-100 flex items-center justify-between gap-3"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-10 h-10 rounded-xl bg-red-50 text-red-500 flex items-center justify-center shrink-0">
+                        <CalendarDays className="w-5 h-5" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-gray-900 truncate">{hol.title}</p>
+                        <p className="text-[11px] text-gray-500">Public Holiday</p>
+                      </div>
+                    </div>
+
+                    <span className="px-3 py-1 rounded-full bg-red-50 text-red-600 border border-red-200/80 text-xs font-bold shrink-0">
+                      {hol.parsed.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}
+                    </span>
+                  </div>
+                ))
+              ) : (
+                <p className="text-xs text-gray-400 italic text-center py-8">
+                  {currentLang === 'id' ? 'Tidak ada hari libur pada bulan ini.' : 'No public holidays recorded for this month.'}
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* MODAL TENGAH: See All Leave Requests List */}
       {showLeaveModal && (
