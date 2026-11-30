@@ -126,6 +126,12 @@ export default function HRDashboardLayout() {
     const currentMonth = new Date().getMonth() + 1;
     return employees
       .filter(emp => {
+        const statusRaw = getCleanProp(emp, ['status', 'Status', 'STATUS', 'account_status', 'Account Status'])
+          .toLowerCase()
+          .replace(/[\s_-]/g, '');
+        const isAllowedStatus = statusRaw === 'active' || statusRaw === 'offboarding';
+        if (!isAllowedStatus) return false;
+
         const dob = getCleanProp(emp, ['date of birth', 'dob', 'birthday', 'tanggal lahir', 'birth_date']);
         if (!dob) return false;
         const parsed = new Date(dob);
