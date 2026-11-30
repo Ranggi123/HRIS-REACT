@@ -29,10 +29,6 @@ export default function HRDashboardLayout() {
   const [employees, setEmployees] = useState([]);
   const [publicHolidays, setPublicHolidays] = useState([]);
   const [leaveRequests, setLeaveRequests] = useState([]);
-  const [selectedLeaveMonth, setSelectedLeaveMonth] = useState(() => {
-    const now = new Date();
-    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-  });
   const [calDate, setCalDate] = useState(new Date());
 
   const location = useLocation();
@@ -251,7 +247,7 @@ export default function HRDashboardLayout() {
   ];
 
   const birthdayEmployees = useMemo(() => {
-    const currentMonth = new Date().getMonth() + 1;
+    const targetMonth = calDate.getMonth() + 1;
     const userCompany = getCleanProp(currentUser, ['company', 'Company Name', 'companyuid', 'company_uid', 'company_id'])
       .replace(/\s+/g, ' ')
       .trim()
@@ -260,31 +256,52 @@ export default function HRDashboardLayout() {
     if (!userCompany) return [];
 
     return employees
-      .filter(emp => {
+      .map(emp => {
         const empComp = getCleanProp(emp, ['company', 'Company Name', 'companyuid', 'company_uid', 'company_id'])
           .replace(/\s+/g, ' ')
           .trim()
           .toLowerCase();
-        if (!empComp || empComp !== userCompany) return false;
+        if (!empComp || empComp !== userCompany) return null;
 
         const statusRaw = getCleanProp(emp, ['status', 'Status', 'STATUS', 'account_status', 'Account Status'])
           .toLowerCase()
           .replace(/[\s_-]/g, '');
         const isAllowedStatus = statusRaw === 'active' || statusRaw === 'offboarding';
-        if (!isAllowedStatus) return false;
+        if (!isAllowedStatus) return null;
 
         const dob = getCleanProp(emp, ['date of birth', 'dob', 'birthday', 'tanggal lahir', 'birth_date']);
-        if (!dob) return false;
+        if (!dob) return null;
+
+        let bMonth = null;
+        let bDay = null;
         const parsed = new Date(dob);
         if (!isNaN(parsed.getTime())) {
-          return parsed.getMonth() + 1 === currentMonth;
+          bMonth = parsed.getMonth() + 1;
+          bDay = parsed.getDate();
+        } else {
+          const mSlash = dob.match(/^(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})/);
+          if (mSlash) {
+            bDay = parseInt(mSlash[1], 10);
+            bMonth = parseInt(mSlash[2], 10);
+          }
         }
-        const mMatch = dob.match(/^(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})/);
-        if (mMatch) return parseInt(mMatch[2], 10) === currentMonth;
-        return false;
+
+        if (bMonth !== targetMonth || !bDay) return null;
+
+        const displayDate = new Date(calDate.getFullYear(), targetMonth - 1, bDay).toLocaleDateString(
+          currentLang === 'id' ? 'id-ID' : 'en-GB',
+          { day: '2-digit', month: 'short' }
+        );
+
+        return {
+          raw: emp,
+          bDay,
+          displayDate
+        };
       })
-      .slice(0, 4);
-  }, [employees, currentUser]);
+      .filter(Boolean)
+      .sort((a, b) => a.bDay - b.bDay);
+  }, [employees, currentUser, calDate, currentLang]);
 
   const parseHolidayDate = (dateVal) => {
     if (!dateVal) return null;
@@ -318,14 +335,12 @@ export default function HRDashboardLayout() {
   }, [monthHolidays]);
 
   const filteredSidebarLeaves = useMemo(() => {
-    if (!selectedLeaveMonth) return leaveRequests;
-    const [yStr, mStr] = selectedLeaveMonth.split('-');
-    const targetYear = parseInt(yStr, 10);
-    const targetMonth = parseInt(mStr, 10);
+    const targetYear = calDate.getFullYear();
+    const targetMonth = calDate.getMonth() + 1;
     return leaveRequests
       .filter(item => item.parsedDate && item.parsedDate.getFullYear() === targetYear && item.parsedDate.getMonth() + 1 === targetMonth)
       .sort((a, b) => (b.parsedDate?.getTime() || 0) - (a.parsedDate?.getTime() || 0));
-  }, [leaveRequests, selectedLeaveMonth]);
+  }, [leaveRequests, calDate]);
 
   const getLeaveStatusStyle = (status) => {
     const s = String(status || '').toLowerCase();
@@ -637,7 +652,7 @@ export default function HRDashboardLayout() {
               </div>
             </div>
 
-            {/* Widget Leave Requests List (di atas Birthdays) */}
+            {/* Widget Leave Requests List (mengikuti bulan kalender di atas) */}
             <div className="bg-white rounded-3xl p-5 border border-gray-100 shadow-xs">
               <div className="flex items-center justify-between gap-2 mb-3">
                 <div className="flex items-center gap-1.5 min-w-0">
@@ -650,13 +665,12 @@ export default function HRDashboardLayout() {
                   </span>
                 </div>
 
-                <input
-                  type="month"
-                  value={selectedLeaveMonth}
-                  onChange={(e) => setSelectedLeaveMonth(e.target.value)}
-                  className="px-2 py-1 bg-[#F5F6FA] border border-gray-200 rounded-xl text-[10px] font-bold text-gray-700 focus:border-[#5558E3] focus:bg-white outline-none cursor-pointer shrink-0"
-                  title={currentLang === 'id' ? 'Filter Bulan' : 'Filter Month'}
-                />
+                <span className="text-[10px] font-semibold px-2.5 py-1 rounded-full bg-indigo-50 text-[#5558E3] shrink-0">
+                  {calDate.toLocaleDateString(currentLang === 'id' ? 'id-ID' : 'en-US', {
+                    month: 'short',
+                    year: 'numeric'
+                  })}
+                </span>
               </div>
 
               <div className="space-y-2.5 max-h-[280px] overflow-y-auto pr-0.5">
@@ -704,16 +718,20 @@ export default function HRDashboardLayout() {
               <div className="flex items-center justify-between mb-3.5">
                 <h4 className="text-xs font-bold text-gray-800 flex items-center gap-1.5">
                   <Gift className="w-4 h-4 text-[#5558E3]" />
-                  <span>{currentLang === 'id' ? 'Ulang Tahun Bulan Ini' : 'Birthdays'}</span>
+                  <span>{currentLang === 'id' ? 'Ulang Tahun' : 'Birthdays'}</span>
                 </h4>
                 <span className="text-[10px] font-semibold px-2.5 py-1 rounded-full bg-indigo-50 text-[#5558E3]">
-                  {currentLang === 'id' ? 'Bulan Ini' : 'This Month'}
+                  {calDate.toLocaleDateString(currentLang === 'id' ? 'id-ID' : 'en-US', {
+                    month: 'short',
+                    year: 'numeric'
+                  })}
                 </span>
               </div>
 
-              <div className="space-y-3">
+              <div className="space-y-3 max-h-[260px] overflow-y-auto pr-0.5">
                 {birthdayEmployees.length > 0 ? (
-                  birthdayEmployees.map((emp, idx) => {
+                  birthdayEmployees.map((item, idx) => {
+                    const emp = item.raw;
                     const name = getCleanProp(emp, ['name', 'nama', 'fullname'], 'Employee');
                     const role = getCleanProp(emp, ['job title', 'job_title', 'department'], '-');
                     const avatar = getCleanProp(emp, ['link', 'photo', 'avatar'], 'https://cdn-icons-png.flaticon.com/128/1077/1077063.png');
@@ -731,12 +749,18 @@ export default function HRDashboardLayout() {
                             <p className="text-[10px] text-gray-400 truncate">{role}</p>
                           </div>
                         </div>
-                        <Link
-                          to="/hr-employee"
-                          className="px-2.5 py-1 rounded-full bg-[#5558E3] hover:bg-[#4346C8] text-white text-[10px] font-semibold shrink-0 transition"
-                        >
-                          {currentLang === 'id' ? 'Profil' : 'View'}
-                        </Link>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200/80 text-[10px] font-bold">
+                            {item.displayDate}
+                          </span>
+                          <Link
+                            to="/hr-employee"
+                            className="px-2.5 py-1 rounded-full bg-[#5558E3] hover:bg-[#4346C8] text-white text-[10px] font-semibold transition"
+                          >
+                            {currentLang === 'id' ? 'Profil' : 'View'}
+                          </Link>
+                        </div>
                       </div>
                     );
                   })
