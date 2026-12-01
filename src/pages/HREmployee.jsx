@@ -195,6 +195,7 @@ export default function EmployeeDirectory() {
     offBoardingTitle: 'Proses Off-Boarding Karyawan',
     inactiveTitle: 'Proses Nonaktifkan Karyawan (Inactive)',
     labelPersonalEmail: 'Personal Email',
+    labelLastWorkingDate: 'Last Working Date',
     labelBpjsTk: 'Have you off-boarded them for BPJS Ketenagakerjaan Status',
     labelBpjsKes: 'Have you off-boarded them for BPJS Kesehatan Status',
     labelServiceCharge: 'Have you paid the last Service charge?',
@@ -265,6 +266,7 @@ export default function EmployeeDirectory() {
     offBoardingTitle: 'Employee Off-Boarding Process',
     inactiveTitle: 'Set Employee to Inactive',
     labelPersonalEmail: 'Personal Email',
+    labelLastWorkingDate: 'Last Working Date',
     labelBpjsTk: 'Have you off-boarded them for BPJS Ketenagakerjaan Status',
     labelBpjsKes: 'Have you off-boarded them for BPJS Kesehatan Status',
     labelServiceCharge: 'Have you paid the last Service charge?',
@@ -324,6 +326,7 @@ export default function EmployeeDirectory() {
   const [statusModalMode, setStatusModalMode] = useState(null); // 'Off-Boarding' | 'Inactive' | null
   const [statusForm, setStatusForm] = useState({
     personalEmail: '',
+    lastWorkingDate: '',
     bpjsTk: '',
     bpjsKes: '',
     serviceCharge: '',
@@ -436,8 +439,21 @@ export default function EmployeeDirectory() {
       ''
     );
 
+    const existingLastWorkingRaw = getPropCaseInsensitive(
+      rawObj,
+      ['Last Working Date', 'last_working_date', 'last working date', 'lastworkingdate', 'Last Working Day', 'last_working_day'],
+      ''
+    );
+    const parsedExistingLwd = parseFlexibleDate(existingLastWorkingRaw);
+    const todayLocal = new Date();
+    const formatYMD = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const defaultLastWorkingDate = (parsedExistingLwd && !isNaN(parsedExistingLwd.getTime()))
+      ? formatYMD(parsedExistingLwd)
+      : (targetMode === 'Off-Boarding' ? formatYMD(todayLocal) : '');
+
     setStatusForm({
       personalEmail: existingPersonalEmail,
+      lastWorkingDate: defaultLastWorkingDate,
       bpjsTk: existingBpjsTk === 'Yes' || existingBpjsTk === 'No' ? existingBpjsTk : '',
       bpjsKes: existingBpjsKes === 'Yes' || existingBpjsKes === 'No' ? existingBpjsKes : '',
       serviceCharge: existingServiceCharge === 'Yes' || existingServiceCharge === 'No' ? existingServiceCharge : '',
@@ -453,6 +469,7 @@ export default function EmployeeDirectory() {
 
     if (
       !statusForm.personalEmail.trim() ||
+      (statusModalMode === 'Off-Boarding' && !statusForm.lastWorkingDate) ||
       !statusForm.bpjsTk ||
       !statusForm.bpjsKes ||
       !statusForm.serviceCharge ||
@@ -480,6 +497,18 @@ export default function EmployeeDirectory() {
 
       const personalEmailKey = resolveExistingKey(['Personal Email', 'personal_email', 'personalemail']);
       if (personalEmailKey) payload[personalEmailKey] = statusForm.personalEmail.trim();
+
+      if (statusForm.lastWorkingDate) {
+        const lastWorkingDateKey = resolveExistingKey([
+          'Last Working Date',
+          'last_working_date',
+          'last working date',
+          'lastworkingdate',
+          'Last Working Day',
+          'last_working_day'
+        ]) || 'Last Working Date';
+        if (lastWorkingDateKey) payload[lastWorkingDateKey] = statusForm.lastWorkingDate;
+      }
 
       const bpjsTkKey = resolveExistingKey([
         'Have you off-boarded them for BPJS Ketenagakerjaan Status',
@@ -1905,6 +1934,33 @@ export default function EmployeeDirectory() {
                         )}
                       </div>
                     </div>
+
+                    {/* Row 1.5: Last Working Date* (khusus form Off-Boarding) */}
+                    {statusModalMode === 'Off-Boarding' && (
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 sm:gap-4 items-start sm:items-center">
+                        <label className="sm:col-span-4 text-xs sm:text-sm font-medium text-gray-600">
+                          {t.labelLastWorkingDate}<span className="text-blue-500 ml-0.5">*</span>
+                        </label>
+                        <div className="sm:col-span-8">
+                          <input
+                            type="date"
+                            value={statusForm.lastWorkingDate}
+                            onChange={(e) => setStatusForm({ ...statusForm, lastWorkingDate: e.target.value })}
+                            className={`w-full px-3.5 py-2.5 border rounded-lg text-xs sm:text-sm outline-none transition ${
+                              statusTouched && !statusForm.lastWorkingDate
+                                ? 'border-red-400 focus:ring-2 focus:ring-red-200'
+                                : 'border-gray-300 focus:ring-2 focus:ring-blue-500 text-gray-800'
+                            }`}
+                          />
+                          {statusTouched && !statusForm.lastWorkingDate && (
+                            <p className="mt-1.5 text-xs text-red-500 flex items-center gap-1.5">
+                              <span className="w-4 h-4 rounded-full border border-red-500 inline-flex items-center justify-center text-[10px] font-bold">!</span>
+                              <span>{t.reqEntry}</span>
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    )}
 
                     {/* Row 2: BPJS Ketenagakerjaan */}
                     <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 sm:gap-4 items-start">
