@@ -247,16 +247,16 @@ export default function HRDashboardLayout() {
       icon: Network
     },
     {
-      label: 'Public Holiday',
-      subLabel: 'PublicHoliday.jsx',
-      to: '/public-holiday',
-      icon: CalendarDays
-    },
-    {
       label: 'Salary Structure',
       subLabel: 'salarystructure.jsx',
       to: '/salarystructure',
       icon: Wallet
+    },
+    {
+      label: 'Public Holiday',
+      subLabel: 'PublicHoliday.jsx',
+      to: '/public-holiday',
+      icon: CalendarDays
     },
     {
       label: 'Report',
