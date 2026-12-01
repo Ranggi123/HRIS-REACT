@@ -632,6 +632,8 @@ export default function EmployeeDirectory() {
         const norm = col.toLowerCase().replace(/[^a-z0-9]/g, '');
         // CreatedBy & CreatedDate hanya diisi saat pertama created (tidak ditimpa saat edit)
         if (norm === 'createdby' || norm === 'createddate') return;
+        // Personal Email hanya bisa diubah saat edit jika Super Admin Mode aktif
+        if (!isSuperAdminActive && (norm === 'personalemail' || norm === 'email')) return;
 
         if (norm === 'lasteditby') {
           payload[col] = loggedInUserName;
@@ -863,8 +865,8 @@ export default function EmployeeDirectory() {
     const yyyy = String(now.getFullYear());
     const mm = String(now.getMonth() + 1).padStart(2, '0');
     const dd = String(now.getDate()).padStart(2, '0');
-    const uniqueNum = Math.random().toString(36).substring(2, 10).toUpperCase();
-    return `${yyyy}${mm}${dd}${uniqueNum}`;
+    const randBetween4 = String(Math.floor(1000 + Math.random() * 9000));
+    return `${yyyy}${mm}${dd}-${randBetween4}`;
   };
 
   const handleOpenAddModal = () => {
@@ -981,7 +983,8 @@ export default function EmployeeDirectory() {
     fallbackLabel = null,
     formState,
     setFormState,
-    allCols
+    allCols,
+    isEditMode = false
   }) => {
     if (!colKey) return null;
     const norm = colKey.toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -1172,6 +1175,11 @@ export default function EmployeeDirectory() {
       norm === 'createddate' ||
       norm === 'refresh'
     ) {
+      return renderLockedInput(currentVal);
+    }
+
+    // 5b. Personal Email hanya bisa diisi saat create, dan saat edit hanya bisa diubah jika Super Admin Mode aktif
+    if (isEditMode && !isSuperAdminActive && (norm === 'personalemail' || norm === 'email')) {
       return renderLockedInput(currentVal);
     }
 
@@ -2155,7 +2163,8 @@ export default function EmployeeDirectory() {
                     fallbackLabel,
                     formState: editForm,
                     setFormState: setEditForm,
-                    allCols: allAvailableCols
+                    allCols: allAvailableCols,
+                    isEditMode: true
                   });
 
                                 // Definisi field per grup sesuai susunan tab Detail
