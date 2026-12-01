@@ -3,6 +3,60 @@ import { useOutletContext } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 
 const TABLE_ORG = ['organisation_structure', 'organisation structure', 'Organisation Structure', 'organization_structure'];
+const TABLE_SALARY = ['salary_structure', 'salary structure', 'Salary Structure', 'salary_structures'];
+
+// Daftar standar Job Level sesuai urutan hirarki (Executive -> Manager -> Assistant Manager -> Supervisor -> Staff Rank & File paling bawah)
+const STANDARD_JOB_LEVELS = [
+  'Executive',
+  'Manager',
+  'Assistant Manager',
+  'Supervisor',
+  'Staff Rank & File'
+];
+
+// Level jabatan yang berhak tampil di dropdown Line Manager
+const LINE_MANAGER_ELIGIBLE_LEVELS = new Set([
+  'executive',
+  'manager',
+  'assistant manager'
+]);
+
+// Daftar kata salah ketik (typo) yang harus dihapus / dinormalisasi
+const TYPO_SUPERVISOR_SET = new Set(['suoervisor', 'suovisor', 'supervisior', 'suprevisor']);
+
+// Helper menormalisasi Job Level & membersihkan typo seperti "Suoervisor"
+const normalizeJobLevel = (rawLevel) => {
+  if (!rawLevel) return '-';
+  const trimmed = String(rawLevel).trim();
+  if (!trimmed || trimmed === '-') return '-';
+
+  const lower = trimmed.toLowerCase();
+  if (TYPO_SUPERVISOR_SET.has(lower)) {
+    return 'Supervisor';
+  }
+
+  const matchedStandard = STANDARD_JOB_LEVELS.find(lvl => lvl.toLowerCase() === lower);
+  return matchedStandard || trimmed;
+};
+
+// Bobot urutan Job Level agar Assistant Manager di bawah Manager dan Staff Rank & File selalu paling bawah
+const getJobLevelRank = (level) => {
+  const lower = String(level || '').trim().toLowerCase();
+  if (lower === 'executive') return 1;
+  if (lower === 'manager') return 2;
+  if (lower === 'assistant manager') return 3;
+  if (lower === 'supervisor') return 4;
+  if (lower === 'staff rank & file' || lower.includes('rank & file') || lower.includes('rank and file')) return 999;
+  return 50;
+};
+
+const sortJobLevelsHierarchy = (levels) => {
+  return [...levels].sort((a, b) => {
+    const rankDiff = getJobLevelRank(a) - getJobLevelRank(b);
+    if (rankDiff !== 0) return rankDiff;
+    return a.localeCompare(b);
+  });
+};
 
 // Helper untuk mengambil properti object secara case-insensitive & mengabaikan spasi/underscore
 const getPropCaseInsensitive = (obj, candidateNames, fallback = '') => {
@@ -30,16 +84,45 @@ const resolveDbColumnName = (sampleRow, defaultName, candidateNames) => {
   return defaultName;
 };
 
+// Generator Unique ID otomatis untuk structureID (mendukung UUID atau 8-char UNIQUEID unik)
+const generateUniqueStructureId = (existingList = []) => {
+  const existingIds = new Set(existingList.map(s => String(s.structureID || '').trim().toLowerCase()));
+  const sampleId = existingList.find(s => s.structureID && s.structureID !== '-')?.structureID || '';
+  const isUuidFormat = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(sampleId);
+  const isUpperHex = sampleId && sampleId === sampleId.toUpperCase() && /[A-Z]/.test(sampleId) && !isUuidFormat;
+
+  let candidate = '';
+  do {
+    if (isUuidFormat && typeof crypto !== 'undefined' && crypto.randomUUID) {
+      candidate = crypto.randomUUID();
+    } else {
+      const bytes = new Uint8Array(4);
+      if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+        crypto.getRandomValues(bytes);
+        candidate = Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join('');
+      } else {
+        candidate = Math.random().toString(16).substring(2, 10).padEnd(8, '0');
+      }
+      if (isUpperHex) candidate = candidate.toUpperCase();
+    }
+  } while (existingIds.has(candidate.toLowerCase()));
+
+  return candidate;
+};
+
 // Warna aksen badge berdasarkan job_level
 const getLevelBadgeStyle = (level) => {
   const l = (level || '').toLowerCase();
-  if (l.includes('c-level') || l.includes('director') || l.includes('executive') || l.includes('ceo') || l.includes('vp') || l.includes('president') || l.includes('commissioner')) {
+  if (l === 'executive' || l.includes('c-level') || l.includes('director') || l.includes('ceo') || l.includes('vp')) {
     return 'bg-purple-100 text-purple-800 border-purple-200';
   }
-  if (l.includes('head') || l.includes('manager') || l.includes('lead') || l.includes('gm')) {
+  if (l === 'manager' || (!l.includes('assistant') && (l.includes('head') || l.includes('manager') || l.includes('gm')))) {
     return 'bg-blue-100 text-blue-800 border-blue-200';
   }
-  if (l.includes('supervisor') || l.includes('coordinator') || l.includes('senior') || l.includes('specialist')) {
+  if (l === 'assistant manager' || l.includes('assistant manager')) {
+    return 'bg-sky-100 text-sky-800 border-sky-200';
+  }
+  if (l === 'supervisor' || l.includes('supervisor') || l.includes('coordinator') || l.includes('senior')) {
     return 'bg-teal-100 text-teal-800 border-teal-200';
   }
   return 'bg-slate-100 text-slate-700 border-slate-200';
@@ -59,12 +142,14 @@ const OrgTreeNode = ({
   onToggleNode,
   onSelectNode,
   selectedId,
+  resolvePositionLabel,
   t
 }) => {
   const hasChildren = node.children && node.children.length > 0;
   const isExpanded = expandedIds.has(node.structureID);
   const isSelected = selectedId === node.structureID;
   const totalSubordinates = useMemo(() => countAllSubordinates(node), [node]);
+  const managerDisplay = resolvePositionLabel(node.line_manager);
 
   return (
     <div className="flex flex-col items-center">
@@ -124,14 +209,14 @@ const OrgTreeNode = ({
           )}
         </div>
 
-        {/* Direct Reporting Line / Manager Info */}
-        {node.line_manager && node.line_manager !== '-' && (
+        {/* Line Manager Info */}
+        {managerDisplay && managerDisplay !== '-' && (
           <div className="mt-2.5 pt-2 border-t border-dashed border-gray-100 flex items-center gap-1.5 text-[11px] text-gray-500">
             <svg className="w-3.5 h-3.5 text-gray-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M5 10l7-7m0 0l7 7m-7-7v18" />
             </svg>
             <span className="truncate">
-              {t.reportsTo}: <strong className="text-gray-700">{node.line_manager}</strong>
+              {t.reportsTo}: <strong className="text-gray-700">{managerDisplay}</strong>
             </span>
           </div>
         )}
@@ -188,10 +273,8 @@ const OrgTreeNode = ({
       {/* Garis Penghubung Presisi & Anak-anak (Subordinates) saat Terbuka (Expanded) */}
       {hasChildren && isExpanded && (
         <div className="flex flex-col items-center">
-          {/* Garis vertikal turun dari parent */}
           <div className="w-0.5 h-6 bg-slate-300" />
 
-          {/* Baris anak-anak dengan garis konektor dinamis per cabang */}
           <div className="flex items-start justify-center">
             {node.children.map((child, idx) => {
               const isFirst = idx === 0;
@@ -210,7 +293,6 @@ const OrgTreeNode = ({
                     <div className="absolute top-0 right-0 w-1/2 h-0.5 bg-slate-300" />
                   )}
 
-                  {/* Garis vertikal turun ke kartu anak */}
                   <div className="absolute top-0 left-1/2 -translate-x-1/2 w-0.5 h-6 bg-slate-300" />
 
                   <OrgTreeNode
@@ -220,6 +302,7 @@ const OrgTreeNode = ({
                     onToggleNode={onToggleNode}
                     onSelectNode={onSelectNode}
                     selectedId={selectedId}
+                    resolvePositionLabel={resolvePositionLabel}
                     t={t}
                   />
                 </div>
@@ -286,18 +369,22 @@ export default function OrganisationStructure() {
     detailTitle: 'Detail Posisi & Kualifikasi',
     addModalTitle: 'Tambah Posisi Struktur Organisasi',
     addModalDesc: 'Masukkan informasi posisi baru ke dalam database struktur organisasi',
-    structureId: 'Structure ID',
+    structureId: 'Structure ID (Unique ID)',
     company: 'Perusahaan',
     jobTitle: 'Nama Jabatan (Job Title)',
     department: 'Departemen',
     jobLevel: 'Job Level',
+    selectJobLevel: '— Pilih Job Level —',
     jobGrade: 'Job Grade',
+    selectJobGrade: '— Pilih Job Grade —',
+    noJobGradeOption: '— Belum ada data Job Grade di Salary Structure —',
     contractType: 'Tipe Kontrak',
-    directReportingLine: 'Direct Reporting Line (ID / Jabatan Atasan)',
-    lineManager: 'Line Manager',
+    directReportingLine: 'Direct Reporting Line',
+    lineManager: 'Line Manager (Executive, Manager & Asst. Manager)',
     keyResponsibilities: 'Tanggung Jawab Utama (Key Responsibilities)',
     qualifications: 'Kualifikasi & Pengalaman (Qualifications & Experience)',
-    topLevelOption: '— Posisi Puncak (Tanpa Atasan) —',
+    topLevelOption: '— Posisi Puncak (Tanpa Atasan Langsung) —',
+    topLineManagerOption: '— Tanpa Line Manager / Posisi Puncak —',
     saveBtn: 'Simpan Posisi',
     savingBtn: 'Menyimpan...',
     cancelBtn: 'Batal',
@@ -310,7 +397,7 @@ export default function OrganisationStructure() {
     resetZoom: 'Reset Zoom',
     saveSuccess: 'Posisi berhasil ditambahkan ke struktur organisasi.',
     saveError: 'Gagal menyimpan data: ',
-    reqWarning: 'Structure ID dan Job Title wajib diisi.'
+    reqWarning: 'Job Title dan Job Level wajib diisi.'
   } : {
     loadingRec: 'Loading organisation structure...',
     title: 'Organisation Structure',
@@ -337,18 +424,22 @@ export default function OrganisationStructure() {
     detailTitle: 'Position Details & Qualifications',
     addModalTitle: 'Add Organisation Structure Position',
     addModalDesc: 'Insert a new position record into the organisation structure database',
-    structureId: 'Structure ID',
+    structureId: 'Structure ID (Unique ID)',
     company: 'Company',
     jobTitle: 'Job Title',
     department: 'Department',
     jobLevel: 'Job Level',
+    selectJobLevel: '— Select Job Level —',
     jobGrade: 'Job Grade',
+    selectJobGrade: '— Select Job Grade —',
+    noJobGradeOption: '— No Job Grade found in Salary Structure —',
     contractType: 'Contract Type',
-    directReportingLine: 'Direct Reporting Line (Parent ID / Title)',
-    lineManager: 'Line Manager',
+    directReportingLine: 'Direct Reporting Line',
+    lineManager: 'Line Manager (Executive, Manager & Asst. Manager)',
     keyResponsibilities: 'Key Responsibilities',
     qualifications: 'Qualifications & Experience',
     topLevelOption: '— Top-Level Position (No Direct Superior) —',
+    topLineManagerOption: '— No Line Manager / Top-Level —',
     saveBtn: 'Save Position',
     savingBtn: 'Saving...',
     cancelBtn: 'Cancel',
@@ -361,15 +452,17 @@ export default function OrganisationStructure() {
     resetZoom: 'Reset Zoom',
     saveSuccess: 'New position added successfully.',
     saveError: 'Failed to save position: ',
-    reqWarning: 'Structure ID and Job Title are required.'
+    reqWarning: 'Job Title and Job Level are required.'
   };
 
-  const defaultUserCompany = useMemo(
-    () => getPropCaseInsensitive(currentUser, ['company', 'Company Name', 'companyuid'], ''),
+  // Company dikunci sesuai user yang sedang login
+  const userLoginCompany = useMemo(
+    () => getPropCaseInsensitive(currentUser, ['company', 'Company Name', 'company_name', 'companyuid', 'company_uid'], ''),
     [currentUser]
   );
 
   const [structures, setStructures] = useState([]);
+  const [salaryGrades, setSalaryGrades] = useState([]);
   const [activeTable, setActiveTable] = useState('organisation_structure');
   const [sampleDbRow, setSampleDbRow] = useState(null);
 
@@ -418,9 +511,10 @@ export default function OrganisationStructure() {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
+  // Fetch data struktur organisasi dari tabel organisation_structure
   const fetchStructures = useCallback(async () => {
     setIsLoading(true);
-    const userCompany = defaultUserCompany.trim().toLowerCase();
+    const userCompanyLower = userLoginCompany.trim().toLowerCase();
 
     try {
       let rawData = [];
@@ -442,12 +536,13 @@ export default function OrganisationStructure() {
       if (rawData.length > 0) {
         setSampleDbRow(rawData[0]);
 
-        let formatted = rawData.map((row, index) => {
-          const structureID = getPropCaseInsensitive(row, ['structureID', 'structure_id', 'id'], `STR-${index + 1}`);
+        let formatted = rawData.map((row) => {
+          const structureID = getPropCaseInsensitive(row, ['structureID', 'structure_id', 'id'], generateUniqueStructureId());
           const company = getPropCaseInsensitive(row, ['company', 'Company', 'company_name'], '-');
           const job_title = getPropCaseInsensitive(row, ['job_title', 'job title', 'Job Title', 'position'], '-');
           const department = getPropCaseInsensitive(row, ['department', 'Department', 'dept'], 'General');
-          const job_level = getPropCaseInsensitive(row, ['job_level', 'job level', 'Job Level', 'level'], '-');
+          const rawLevel = getPropCaseInsensitive(row, ['job_level', 'job level', 'Job Level', 'level'], '-');
+          const job_level = normalizeJobLevel(rawLevel);
           const job_grade = getPropCaseInsensitive(row, ['job_grade', 'job grade', 'Job Grade', 'grade'], '-');
           const contract_type = getPropCaseInsensitive(row, ['contract_type', 'contract type', 'Contract Type'], '-');
           const key_responsibilities = getPropCaseInsensitive(row, ['Key Responsibilities', 'key_responsibilities', 'key responsibilities', 'responsibilities'], '-');
@@ -471,10 +566,10 @@ export default function OrganisationStructure() {
           };
         });
 
-        if (userCompany) {
+        if (userCompanyLower) {
           const companyFiltered = formatted.filter(item => {
             const c = item.company.toLowerCase();
-            return c === userCompany || c.includes(userCompany) || userCompany.includes(c);
+            return c === userCompanyLower || c.includes(userCompanyLower) || userCompanyLower.includes(c);
           });
           if (companyFiltered.length > 0) {
             formatted = companyFiltered;
@@ -490,19 +585,150 @@ export default function OrganisationStructure() {
     } finally {
       setIsLoading(false);
     }
-  }, [defaultUserCompany]);
+  }, [userLoginCompany]);
+
+  // Company terkunci sesuai user login (fallback ke company dari data jika objek user tidak menyimpan field company)
+  const lockedCompanyValue = useMemo(() => {
+    if (userLoginCompany) return userLoginCompany;
+    if (structures.length > 0 && structures[0].company && structures[0].company !== '-') {
+      return structures[0].company;
+    }
+    return '';
+  }, [userLoginCompany, structures]);
+
+  // Fetch daftar JOB GRADE dari database salary_structure khusus Company = user company
+  const fetchSalaryJobGrades = useCallback(async () => {
+    const targetCompany = (userLoginCompany || lockedCompanyValue || '').trim().toLowerCase();
+
+    try {
+      let salaryRows = [];
+      for (const tbl of TABLE_SALARY) {
+        const { data: resData, error } = await supabase.from(tbl).select('*').limit(3000);
+        if (!error && resData && resData.length > 0) {
+          salaryRows = resData;
+          break;
+        }
+      }
+
+      if (salaryRows.length > 0) {
+        const filteredByCompany = targetCompany
+          ? salaryRows.filter(row => {
+              const rowComp = getPropCaseInsensitive(
+                row,
+                ['Company', 'company', 'Company Name', 'company_name', 'companyuid', 'company_uid'],
+                ''
+              ).trim().toLowerCase();
+              return rowComp === targetCompany;
+            })
+          : salaryRows;
+
+        const gradeSet = new Set();
+        filteredByCompany.forEach(row => {
+          const gradeVal = getPropCaseInsensitive(
+            row,
+            ['JOB GRADE', 'Job Grade', 'job_grade', 'job grade', 'grade'],
+            ''
+          );
+          if (gradeVal && gradeVal !== '-') {
+            gradeSet.add(gradeVal);
+          }
+        });
+
+        const sortedGrades = [...gradeSet].sort((a, b) =>
+          a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' })
+        );
+        setSalaryGrades(sortedGrades);
+      } else {
+        setSalaryGrades([]);
+      }
+    } catch (err) {
+      console.warn('Gagal mengambil JOB GRADE dari salary_structure:', err);
+    }
+  }, [userLoginCompany, lockedCompanyValue]);
 
   useEffect(() => {
     fetchStructures();
   }, [fetchStructures]);
 
+  useEffect(() => {
+    fetchSalaryJobGrades();
+  }, [fetchSalaryJobGrades]);
+
+  const handleRefreshAll = useCallback(() => {
+    fetchStructures();
+    fetchSalaryJobGrades();
+  }, [fetchStructures, fetchSalaryJobGrades]);
+
   const departments = useMemo(() => {
     return [...new Set(structures.map(s => s.department))].filter(d => d && d !== '-').sort();
   }, [structures]);
 
+  // Daftar Job Level terurut hirarki (tanpa typo "Suoervisor", Assistant Manager di bawah Manager, Staff Rank & File paling bawah)
   const jobLevels = useMemo(() => {
-    return [...new Set(structures.map(s => s.job_level))].filter(l => l && l !== '-').sort();
+    const combined = new Set(STANDARD_JOB_LEVELS);
+    structures.forEach(s => {
+      const normalized = normalizeJobLevel(s.job_level);
+      if (normalized && normalized !== '-' && !TYPO_SUPERVISOR_SET.has(normalized.toLowerCase())) {
+        combined.add(normalized);
+      }
+    });
+    return sortJobLevelsHierarchy([...combined]);
   }, [structures]);
+
+  // Deteksi apakah kolom Direct Reporting Line / Line Manager di DB menyimpan structureID atau job_title
+  const usesIdReference = useMemo(() => {
+    const idSet = new Set(structures.map(s => s.structureID.toLowerCase()));
+    const titleSet = new Set(structures.map(s => s.job_title.toLowerCase()));
+    let idMatches = 0;
+    let titleMatches = 0;
+
+    structures.forEach(s => {
+      const drl = (s.direct_reporting_line || '').trim().toLowerCase();
+      const lm = (s.line_manager || '').trim().toLowerCase();
+      if (drl && drl !== '-') {
+        if (idSet.has(drl)) idMatches++;
+        else if (titleSet.has(drl)) titleMatches++;
+      }
+      if (lm && lm !== '-') {
+        if (idSet.has(lm)) idMatches++;
+        else if (titleSet.has(lm)) titleMatches++;
+      }
+    });
+
+    return idMatches > titleMatches;
+  }, [structures]);
+
+  // Helper meresolusi ID menjadi nama jabatan agar tampilan kartu & modal selalu terbaca jelas
+  const resolvePositionLabel = useCallback((refVal) => {
+    if (!refVal || refVal === '-') return '-';
+    const clean = String(refVal).trim();
+    const foundById = structures.find(s => s.structureID.toLowerCase() === clean.toLowerCase());
+    if (foundById) return foundById.job_title;
+    return clean;
+  }, [structures]);
+
+  // Opsi dropdown Direct Reporting Line (diurutkan berdasarkan level hirarki lalu nama jabatan)
+  const reportingLineOptions = useMemo(() => {
+    return [...structures].sort((a, b) => {
+      const rankDiff = getJobLevelRank(a.job_level) - getJobLevelRank(b.job_level);
+      if (rankDiff !== 0) return rankDiff;
+      return a.job_title.localeCompare(b.job_title);
+    });
+  }, [structures]);
+
+  // Opsi dropdown Line Manager: isinya sama seperti Direct Reporting Line, menampilkan level Executive, Manager, dan Assistant Manager
+  const lineManagerOptions = useMemo(() => {
+    return reportingLineOptions.filter(item => {
+      const lvl = normalizeJobLevel(item.job_level).toLowerCase();
+      return LINE_MANAGER_ELIGIBLE_LEVELS.has(lvl);
+    });
+  }, [reportingLineOptions]);
+
+  // Nilai referensi yang disimpan saat memilih opsi pada Direct Reporting Line / Line Manager
+  const getOptionRefValue = useCallback((item) => {
+    if (!item) return '';
+    return usesIdReference ? item.structureID : item.job_title;
+  }, [usesIdReference]);
 
   // Filter data berdasarkan pencarian, departemen, dan level
   const filteredStructures = useMemo(() => {
@@ -511,15 +737,16 @@ export default function OrganisationStructure() {
       if (levelFilter && item.job_level !== levelFilter) return false;
       if (searchQuery) {
         const q = searchQuery.toLowerCase();
+        const managerLabel = resolvePositionLabel(item.line_manager).toLowerCase();
         const matchTitle = item.job_title.toLowerCase().includes(q);
         const matchId = item.structureID.toLowerCase().includes(q);
-        const matchManager = item.line_manager.toLowerCase().includes(q);
+        const matchManager = item.line_manager.toLowerCase().includes(q) || managerLabel.includes(q);
         const matchDept = item.department.toLowerCase().includes(q);
         if (!matchTitle && !matchId && !matchManager && !matchDept) return false;
       }
       return true;
     });
-  }, [structures, deptFilter, levelFilter, searchQuery]);
+  }, [structures, deptFilter, levelFilter, searchQuery, resolvePositionLabel]);
 
   // Membangun struktur pohon (Tree Hierarchy) dari Direct Reporting Line / Line Manager / structureID
   const orgTreeRoots = useMemo(() => {
@@ -544,14 +771,15 @@ export default function OrganisationStructure() {
         parentNode = nodeMap.get(parentRef);
       }
 
-      // 2. Jika tidak cocok ID, cocokkan Direct Reporting Line atau Line Manager dengan job_title
+      // 2. Jika tidak cocok ID, cocokkan Direct Reporting Line atau Line Manager dengan job_title / ID
       if (!parentNode) {
         for (const candidate of nodeMap.values()) {
           if (candidate.structureID === item.structureID) continue;
           const candTitle = candidate.job_title.toLowerCase();
+          const candId = candidate.structureID.toLowerCase();
           if (
             (parentRef && parentRef !== '-' && candTitle === parentRef) ||
-            (managerRef && managerRef !== '-' && candTitle === managerRef)
+            (managerRef && managerRef !== '-' && (candTitle === managerRef || candId === managerRef))
           ) {
             parentNode = candidate;
             break;
@@ -633,61 +861,78 @@ export default function OrganisationStructure() {
     return groups;
   }, [filteredStructures]);
 
-  // Generate saran Structure ID berikutnya secara otomatis
-  const generateNextStructureId = useCallback(() => {
-    let maxNum = 0;
-    let prefix = 'STR-';
-    structures.forEach(s => {
-      const m = String(s.structureID || '').match(/^([A-Za-z_-]*)(\d+)$/);
-      if (m) {
-        if (m[1]) prefix = m[1];
-        const num = parseInt(m[2], 10);
-        if (num > maxNum) maxNum = num;
-      }
-    });
-    const nextNum = String(maxNum + 1).padStart(3, '0');
-    return `${prefix}${nextNum}`;
-  }, [structures]);
-
-  // Buka Modal Tambah Posisi (opsional pre-fill atasan jika dipicu dari detail node)
+  // Buka Modal Tambah Posisi (otomatis generate Unique ID & kunci Company sesuai user login)
   const handleOpenAddModal = (parentNode = null) => {
-    const inferredCompany =
-      defaultUserCompany ||
-      (structures.length > 0 && structures[0].company !== '-' ? structures[0].company : '');
+    let defaultLineManager = '';
+    if (parentNode) {
+      const parentLvl = normalizeJobLevel(parentNode.job_level).toLowerCase();
+      if (LINE_MANAGER_ELIGIBLE_LEVELS.has(parentLvl)) {
+        defaultLineManager = getOptionRefValue(parentNode);
+      } else if (parentNode.line_manager && parentNode.line_manager !== '-') {
+        const matchedLm = lineManagerOptions.find(
+          m =>
+            m.structureID.toLowerCase() === parentNode.line_manager.toLowerCase() ||
+            m.job_title.toLowerCase() === parentNode.line_manager.toLowerCase()
+        );
+        if (matchedLm) {
+          defaultLineManager = getOptionRefValue(matchedLm);
+        }
+      }
+    }
 
     setFormError('');
     setFormData({
-      structureID: generateNextStructureId(),
-      company: parentNode && parentNode.company !== '-' ? parentNode.company : inferredCompany,
+      structureID: generateUniqueStructureId(structures),
+      company: lockedCompanyValue,
       job_title: '',
       department: parentNode && parentNode.department !== '-' ? parentNode.department : '',
       job_level: '',
       job_grade: '',
       contract_type: 'Permanent',
-      direct_reporting_line: parentNode ? parentNode.structureID : '',
-      line_manager: parentNode ? parentNode.job_title : '',
+      direct_reporting_line: parentNode ? getOptionRefValue(parentNode) : '',
+      line_manager: defaultLineManager,
       key_responsibilities: '',
       qualifications_experience: ''
     });
     setShowAddModal(true);
   };
 
-  // Saat memilih Direct Reporting Line di form, otomatis bantu isi Line Manager jika cocok dengan posisi yang ada
+  // Saat memilih Direct Reporting Line, jika atasan berlevel Executive / Manager / Assistant Manager maka otomatis sesuaikan Line Manager
   const handleReportingLineChange = (val) => {
-    const matched = structures.find(
-      s => s.structureID.toLowerCase() === val.trim().toLowerCase() || s.job_title.toLowerCase() === val.trim().toLowerCase()
+    const matchedSuperior = structures.find(
+      s => getOptionRefValue(s) === val || s.structureID === val || s.job_title === val
     );
+
+    let nextLineManager = formData.line_manager;
+    if (!val) {
+      nextLineManager = '';
+    } else if (matchedSuperior) {
+      const supLevel = normalizeJobLevel(matchedSuperior.job_level).toLowerCase();
+      if (LINE_MANAGER_ELIGIBLE_LEVELS.has(supLevel)) {
+        nextLineManager = getOptionRefValue(matchedSuperior);
+      } else if (matchedSuperior.line_manager && matchedSuperior.line_manager !== '-') {
+        const inheritedLm = lineManagerOptions.find(
+          m =>
+            m.structureID.toLowerCase() === matchedSuperior.line_manager.toLowerCase() ||
+            m.job_title.toLowerCase() === matchedSuperior.line_manager.toLowerCase()
+        );
+        if (inheritedLm) {
+          nextLineManager = getOptionRefValue(inheritedLm);
+        }
+      }
+    }
+
     setFormData(prev => ({
       ...prev,
       direct_reporting_line: val,
-      line_manager: matched ? matched.job_title : prev.line_manager
+      line_manager: nextLineManager
     }));
   };
 
   // Simpan Posisi Baru ke Supabase
   const handleSavePosition = async (e) => {
     e.preventDefault();
-    if (!formData.structureID.trim() || !formData.job_title.trim()) {
+    if (!formData.job_title.trim() || !formData.job_level.trim()) {
       setFormError(t.reqWarning);
       return;
     }
@@ -695,13 +940,17 @@ export default function OrganisationStructure() {
     setIsSaving(true);
     setFormError('');
 
+    const finalUniqueId = formData.structureID.trim() || generateUniqueStructureId(structures);
+    const finalCompany = (lockedCompanyValue || formData.company || '-').trim();
+    const cleanedJobLevel = normalizeJobLevel(formData.job_level);
+
     try {
       const payload = {
-        [resolveDbColumnName(sampleDbRow, 'structureID', ['structure_id', 'id'])]: formData.structureID.trim(),
-        [resolveDbColumnName(sampleDbRow, 'company', ['Company', 'company_name'])]: formData.company.trim() || '-',
+        [resolveDbColumnName(sampleDbRow, 'structureID', ['structure_id', 'id'])]: finalUniqueId,
+        [resolveDbColumnName(sampleDbRow, 'company', ['Company', 'company_name'])]: finalCompany,
         [resolveDbColumnName(sampleDbRow, 'job_title', ['job title', 'Job Title', 'position'])]: formData.job_title.trim(),
         [resolveDbColumnName(sampleDbRow, 'department', ['Department', 'dept'])]: formData.department.trim() || 'General',
-        [resolveDbColumnName(sampleDbRow, 'job_level', ['job level', 'Job Level', 'level'])]: formData.job_level.trim() || '-',
+        [resolveDbColumnName(sampleDbRow, 'job_level', ['job level', 'Job Level', 'level'])]: cleanedJobLevel,
         [resolveDbColumnName(sampleDbRow, 'job_grade', ['job grade', 'Job Grade', 'grade'])]: formData.job_grade.trim() || '-',
         [resolveDbColumnName(sampleDbRow, 'contract_type', ['contract type', 'Contract Type'])]: formData.contract_type.trim() || '-',
         [resolveDbColumnName(sampleDbRow, 'Key Responsibilities', ['key_responsibilities', 'key responsibilities', 'responsibilities'])]: formData.key_responsibilities.trim() || '-',
@@ -987,7 +1236,7 @@ export default function OrganisationStructure() {
           {/* Tombol Refresh */}
           <button
             type="button"
-            onClick={fetchStructures}
+            onClick={handleRefreshAll}
             disabled={isLoading}
             className="px-3 py-2 border border-gray-200 hover:bg-gray-50 text-gray-700 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 shadow-xs cursor-pointer active:scale-95 disabled:opacity-50"
             title={t.btnRefresh}
@@ -1043,7 +1292,6 @@ export default function OrganisationStructure() {
         <div className="relative border border-gray-200/80 rounded-2xl bg-slate-50/60 overflow-hidden">
           {/* Top Toolbar: Kontrol Buka/Tutup Level & Zoom */}
           <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-white/90 backdrop-blur-xs border-b border-gray-200/80">
-            {/* Kontrol Cepat Level Hirarki */}
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
@@ -1118,6 +1366,7 @@ export default function OrganisationStructure() {
                     onToggleNode={handleToggleNode}
                     onSelectNode={setSelectedNode}
                     selectedId={selectedNode?.structureID}
+                    resolvePositionLabel={resolvePositionLabel}
                     t={t}
                   />
                 ))}
@@ -1128,65 +1377,71 @@ export default function OrganisationStructure() {
       ) : (
         /* VIEW MODE 2: GROUPED BY DEPARTMENT */
         <div className="space-y-6">
-          {Object.entries(groupedByDepartment).sort(([a], [b]) => a.localeCompare(b)).map(([dept, items]) => (
-            <div key={dept} className="border border-gray-200 rounded-2xl overflow-hidden bg-slate-50/40">
-              <div className="bg-slate-100/80 px-4 py-3 border-b border-gray-200 flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <span className="w-2.5 h-2.5 rounded-full bg-blue-600" />
-                  <h4 className="font-bold text-gray-900 text-sm">{dept}</h4>
-                </div>
-                <span className="text-xs font-bold text-gray-600 bg-white px-2.5 py-0.5 rounded-full border border-gray-200">
-                  {items.length} {t.totalPositions}
-                </span>
-              </div>
-
-              <div className="p-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
-                {items.map((item, idx) => (
-                  <div
-                    key={item.structureID || idx}
-                    onClick={() => setSelectedNode(item)}
-                    className={`bg-white rounded-xl p-4 border transition cursor-pointer hover:shadow-md ${
-                      selectedNode?.structureID === item.structureID
-                        ? 'border-blue-600 ring-2 ring-blue-100'
-                        : 'border-gray-200 hover:border-blue-300'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2 mb-2">
-                      <span className="text-[10px] font-mono font-semibold text-gray-500 bg-gray-100 px-2 py-0.5 rounded">
-                        {item.structureID}
-                      </span>
-                      {item.job_level !== '-' && (
-                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${getLevelBadgeStyle(item.job_level)}`}>
-                          {item.job_level}
-                        </span>
-                      )}
-                    </div>
-
-                    <h5 className="text-sm font-bold text-gray-900 mb-1">{item.job_title}</h5>
-
-                    <div className="flex flex-wrap gap-1.5 mt-2 text-[11px]">
-                      {item.job_grade !== '-' && (
-                        <span className="bg-amber-50 text-amber-800 px-2 py-0.5 rounded font-medium">
-                          {t.grade}: {item.job_grade}
-                        </span>
-                      )}
-                      {item.contract_type !== '-' && (
-                        <span className="bg-emerald-50 text-emerald-800 px-2 py-0.5 rounded font-medium">
-                          {item.contract_type}
-                        </span>
-                      )}
-                    </div>
-
-                    {item.line_manager !== '-' && (
-                      <p className="mt-3 pt-2 border-t border-gray-100 text-[11px] text-gray-500 truncate">
-                        {t.reportsTo}: <strong className="text-gray-700">{item.line_manager}</strong>
-                      </p>
-                    )}
+          {Object.entries(groupedByDepartment).sort(([a], [b]) => a.localeCompare(b)).map(([dept, items]) => {
+            const sortedDeptItems = [...items].sort((a, b) => getJobLevelRank(a.job_level) - getJobLevelRank(b.job_level));
+            return (
+              <div key={dept} className="border border-gray-200 rounded-2xl overflow-hidden bg-slate-50/40">
+                <div className="bg-slate-100/80 px-4 py-3 border-b border-gray-200 flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <span className="w-2.5 h-2.5 rounded-full bg-blue-600" />
+                    <h4 className="font-bold text-gray-900 text-sm">{dept}</h4>
                   </div>
-                ))}
+                  <span className="text-xs font-bold text-gray-600 bg-white px-2.5 py-0.5 rounded-full border border-gray-200">
+                    {sortedDeptItems.length} {t.totalPositions}
+                  </span>
+                </div>
+
+                <div className="p-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                  {sortedDeptItems.map((item, idx) => {
+                    const managerDisplay = resolvePositionLabel(item.line_manager);
+                    return (
+                      <div
+                        key={item.structureID || idx}
+                        onClick={() => setSelectedNode(item)}
+                        className={`bg-white rounded-xl p-4 border transition cursor-pointer hover:shadow-md ${
+                          selectedNode?.structureID === item.structureID
+                            ? 'border-blue-600 ring-2 ring-blue-100'
+                            : 'border-gray-200 hover:border-blue-300'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2 mb-2">
+                          <span className="text-[10px] font-mono font-semibold text-gray-500 bg-gray-100 px-2 py-0.5 rounded">
+                            {item.structureID}
+                          </span>
+                          {item.job_level !== '-' && (
+                            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${getLevelBadgeStyle(item.job_level)}`}>
+                              {item.job_level}
+                            </span>
+                          )}
+                        </div>
+
+                        <h5 className="text-sm font-bold text-gray-900 mb-1">{item.job_title}</h5>
+
+                        <div className="flex flex-wrap gap-1.5 mt-2 text-[11px]">
+                          {item.job_grade !== '-' && (
+                            <span className="bg-amber-50 text-amber-800 px-2 py-0.5 rounded font-medium">
+                              {t.grade}: {item.job_grade}
+                            </span>
+                          )}
+                          {item.contract_type !== '-' && (
+                            <span className="bg-emerald-50 text-emerald-800 px-2 py-0.5 rounded font-medium">
+                              {item.contract_type}
+                            </span>
+                          )}
+                        </div>
+
+                        {managerDisplay !== '-' && (
+                          <p className="mt-3 pt-2 border-t border-gray-100 text-[11px] text-gray-500 truncate">
+                            {t.reportsTo}: <strong className="text-gray-700">{managerDisplay}</strong>
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
@@ -1226,33 +1481,44 @@ export default function OrganisationStructure() {
               )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                {/* structureID */}
+                {/* structureID: Otomatis Unique ID & Read-Only */}
                 <div>
                   <label className="block text-xs font-bold text-gray-700 mb-1">
-                    {t.structureId} <span className="text-red-500">*</span>
+                    {t.structureId}
                   </label>
-                  <input
-                    type="text"
-                    required
-                    value={formData.structureID}
-                    onChange={(e) => setFormData(prev => ({ ...prev, structureID: e.target.value }))}
-                    placeholder="STR-001"
-                    className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none font-mono"
-                  />
+                  <div className="relative">
+                    <input
+                      type="text"
+                      readOnly
+                      disabled
+                      value={formData.structureID}
+                      className="w-full px-3 py-2 bg-slate-100 border border-gray-200 rounded-xl text-xs sm:text-sm text-gray-500 font-mono cursor-not-allowed select-none"
+                    />
+                  </div>
                 </div>
 
-                {/* company */}
+                {/* company: Terkunci sesuai User Login & Read-Only */}
                 <div>
                   <label className="block text-xs font-bold text-gray-700 mb-1">
                     {t.company}
                   </label>
-                  <input
-                    type="text"
-                    value={formData.company}
-                    onChange={(e) => setFormData(prev => ({ ...prev, company: e.target.value }))}
-                    placeholder="Nama Perusahaan"
-                    className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none"
-                  />
+                  <div className="relative">
+                    <input
+                      type="text"
+                      readOnly
+                      disabled
+                      value={lockedCompanyValue || formData.company}
+                      className="w-full px-3 py-2 pr-8 bg-slate-100 border border-gray-200 rounded-xl text-xs sm:text-sm text-gray-600 font-semibold cursor-not-allowed select-none"
+                    />
+                    <svg
+                      className="w-4 h-4 text-gray-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                      fill="none"
+                      stroke="currentColor"
+                      viewBox="0 0 24 24"
+                    >
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+                    </svg>
+                  </div>
                 </div>
 
                 {/* job_title */}
@@ -1290,41 +1556,48 @@ export default function OrganisationStructure() {
                   </datalist>
                 </div>
 
-                {/* job_level */}
+                {/* job_level: Dropdown terurut (Executive -> Manager -> Assistant Manager -> Supervisor -> Staff Rank & File paling bawah) */}
                 <div>
                   <label className="block text-xs font-bold text-gray-700 mb-1">
-                    {t.jobLevel}
+                    {t.jobLevel} <span className="text-red-500">*</span>
                   </label>
-                  <input
-                    type="text"
-                    list="org-level-list"
+                  <select
+                    required
                     value={formData.job_level}
                     onChange={(e) => setFormData(prev => ({ ...prev, job_level: e.target.value }))}
-                    placeholder="Contoh: Manager / Supervisor / Staff"
-                    className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none"
-                  />
-                  <datalist id="org-level-list">
-                    {jobLevels.map(l => (
-                      <option key={l} value={l} />
+                    className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none cursor-pointer"
+                  >
+                    <option value="">{t.selectJobLevel}</option>
+                    {jobLevels.map(lvl => (
+                      <option key={lvl} value={lvl}>
+                        {lvl}
+                      </option>
                     ))}
-                  </datalist>
+                  </select>
                 </div>
 
-                {/* job_grade */}
+                {/* job_grade: Enum Dropdown dari database salary_structure (JOB GRADE di mana Company = user company) */}
                 <div>
                   <label className="block text-xs font-bold text-gray-700 mb-1">
                     {t.jobGrade}
                   </label>
-                  <input
-                    type="text"
+                  <select
                     value={formData.job_grade}
                     onChange={(e) => setFormData(prev => ({ ...prev, job_grade: e.target.value }))}
-                    placeholder="Contoh: M1 / G4"
-                    className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none"
-                  />
+                    className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none cursor-pointer"
+                  >
+                    <option value="">
+                      {salaryGrades.length > 0 ? t.selectJobGrade : t.noJobGradeOption}
+                    </option>
+                    {salaryGrades.map(grade => (
+                      <option key={grade} value={grade}>
+                        {grade}
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
-                {/* contract_type */}
+                {/* contract_type: Probation diganti dengan Outsource */}
                 <div>
                   <label className="block text-xs font-bold text-gray-700 mb-1">
                     {t.contractType}
@@ -1336,7 +1609,7 @@ export default function OrganisationStructure() {
                   >
                     <option value="Permanent">Permanent</option>
                     <option value="Contract">Contract</option>
-                    <option value="Probation">Probation</option>
+                    <option value="Outsource">Outsource</option>
                     <option value="Internship">Internship</option>
                     <option value="Freelance">Freelance</option>
                   </select>
@@ -1353,26 +1626,37 @@ export default function OrganisationStructure() {
                     className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none cursor-pointer"
                   >
                     <option value="">{t.topLevelOption}</option>
-                    {structures.map(item => (
-                      <option key={item.structureID} value={item.structureID}>
-                        {item.structureID} — {item.job_title} ({item.department})
-                      </option>
-                    ))}
+                    {reportingLineOptions.map(item => {
+                      const optVal = getOptionRefValue(item);
+                      return (
+                        <option key={item.structureID} value={optVal}>
+                          {item.job_title} ({item.department})
+                        </option>
+                      );
+                    })}
                   </select>
                 </div>
 
-                {/* Line Manager */}
+                {/* Line Manager: Sama seperti Direct Reporting Line namun menampilkan Executive, Manager, dan Assistant Manager */}
                 <div>
                   <label className="block text-xs font-bold text-gray-700 mb-1">
                     {t.lineManager}
                   </label>
-                  <input
-                    type="text"
+                  <select
                     value={formData.line_manager}
                     onChange={(e) => setFormData(prev => ({ ...prev, line_manager: e.target.value }))}
-                    placeholder="Jabatan / Nama Line Manager"
-                    className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none"
-                  />
+                    className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none cursor-pointer"
+                  >
+                    <option value="">{t.topLineManagerOption}</option>
+                    {lineManagerOptions.map(item => {
+                      const optVal = getOptionRefValue(item);
+                      return (
+                        <option key={item.structureID} value={optVal}>
+                          {item.job_title} ({item.department})
+                        </option>
+                      );
+                    })}
+                  </select>
                 </div>
 
                 {/* Key Responsibilities */}
@@ -1491,11 +1775,15 @@ export default function OrganisationStructure() {
                 </div>
                 <div className="col-span-2 sm:col-span-1">
                   <span className="text-gray-400 block mb-0.5">{t.directReportingLine}</span>
-                  <span className="font-bold text-gray-800">{selectedNode.direct_reporting_line || '-'}</span>
+                  <span className="font-bold text-gray-800">
+                    {resolvePositionLabel(selectedNode.direct_reporting_line)}
+                  </span>
                 </div>
                 <div className="col-span-2">
                   <span className="text-gray-400 block mb-0.5">{t.lineManager}</span>
-                  <span className="font-bold text-gray-800">{selectedNode.line_manager}</span>
+                  <span className="font-bold text-gray-800">
+                    {resolvePositionLabel(selectedNode.line_manager)}
+                  </span>
                 </div>
               </div>
 
