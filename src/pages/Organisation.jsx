@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 
@@ -16,6 +16,18 @@ const getPropCaseInsensitive = (obj, candidateNames, fallback = '') => {
     }
   }
   return fallback;
+};
+
+// Helper untuk mencocokkan nama kolom asli di tabel database saat insert
+const resolveDbColumnName = (sampleRow, defaultName, candidateNames) => {
+  if (!sampleRow) return defaultName;
+  const keys = Object.keys(sampleRow);
+  for (const cand of [defaultName, ...candidateNames]) {
+    const normalizedCand = cand.toLowerCase().replace(/[\s_-]/g, '');
+    const found = keys.find(k => k.toLowerCase().replace(/[\s_-]/g, '') === normalizedCand);
+    if (found) return found;
+  }
+  return defaultName;
 };
 
 // Warna aksen badge berdasarkan job_level
@@ -191,7 +203,6 @@ const OrgTreeNode = ({
                   key={child.structureID || idx}
                   className="relative flex flex-col items-center px-3 pt-6"
                 >
-                  {/* Garis horizontal kiri & kanan di atas tiap cabang agar selalu presisi walau lebar subtree berbeda */}
                   {!isOnly && !isFirst && (
                     <div className="absolute top-0 left-0 w-1/2 h-0.5 bg-slate-300" />
                   )}
@@ -253,6 +264,10 @@ export default function OrganisationStructure() {
     loadingRec: 'Memuat struktur organisasi...',
     title: 'Struktur Organisasi',
     subtitle: 'Hirarki jabatan, lini pelaporan, tanggung jawab, dan kualifikasi posisi',
+    btnAdd: 'Tambah Posisi',
+    btnExport: 'Export',
+    exportCsv: 'Export ke CSV (.csv)',
+    exportExcel: 'Export ke Excel (.xls)',
     btnRefresh: 'Muat Ulang',
     btnLoading: 'Memuat...',
     allDepts: 'Semua Departemen',
@@ -269,26 +284,41 @@ export default function OrganisationStructure() {
     expandAll: 'Buka Semua',
     collapseAll: 'Tutup Semua',
     detailTitle: 'Detail Posisi & Kualifikasi',
+    addModalTitle: 'Tambah Posisi Struktur Organisasi',
+    addModalDesc: 'Masukkan informasi posisi baru ke dalam database struktur organisasi',
     structureId: 'Structure ID',
     company: 'Perusahaan',
+    jobTitle: 'Nama Jabatan (Job Title)',
     department: 'Departemen',
     jobLevel: 'Job Level',
     jobGrade: 'Job Grade',
     contractType: 'Tipe Kontrak',
-    directReportingLine: 'Direct Reporting Line',
+    directReportingLine: 'Direct Reporting Line (ID / Jabatan Atasan)',
     lineManager: 'Line Manager',
     keyResponsibilities: 'Tanggung Jawab Utama (Key Responsibilities)',
     qualifications: 'Kualifikasi & Pengalaman (Qualifications & Experience)',
+    topLevelOption: '— Posisi Puncak (Tanpa Atasan) —',
+    saveBtn: 'Simpan Posisi',
+    savingBtn: 'Menyimpan...',
+    cancelBtn: 'Batal',
     close: 'Tutup',
+    addChildHere: 'Tambah Bawahan di Posisi Ini',
     totalPositions: 'Total Posisi',
     totalDepts: 'Departemen',
     zoomIn: 'Perbesar',
     zoomOut: 'Perkecil',
-    resetZoom: 'Reset Zoom'
+    resetZoom: 'Reset Zoom',
+    saveSuccess: 'Posisi berhasil ditambahkan ke struktur organisasi.',
+    saveError: 'Gagal menyimpan data: ',
+    reqWarning: 'Structure ID dan Job Title wajib diisi.'
   } : {
     loadingRec: 'Loading organisation structure...',
     title: 'Organisation Structure',
     subtitle: 'Position hierarchy, reporting lines, responsibilities, and qualifications',
+    btnAdd: 'Add Position',
+    btnExport: 'Export',
+    exportCsv: 'Export to CSV (.csv)',
+    exportExcel: 'Export to Excel (.xls)',
     btnRefresh: 'Refresh',
     btnLoading: 'Loading...',
     allDepts: 'All Departments',
@@ -305,25 +335,44 @@ export default function OrganisationStructure() {
     expandAll: 'Expand All',
     collapseAll: 'Collapse All',
     detailTitle: 'Position Details & Qualifications',
+    addModalTitle: 'Add Organisation Structure Position',
+    addModalDesc: 'Insert a new position record into the organisation structure database',
     structureId: 'Structure ID',
     company: 'Company',
+    jobTitle: 'Job Title',
     department: 'Department',
     jobLevel: 'Job Level',
     jobGrade: 'Job Grade',
     contractType: 'Contract Type',
-    directReportingLine: 'Direct Reporting Line',
+    directReportingLine: 'Direct Reporting Line (Parent ID / Title)',
     lineManager: 'Line Manager',
     keyResponsibilities: 'Key Responsibilities',
     qualifications: 'Qualifications & Experience',
+    topLevelOption: '— Top-Level Position (No Direct Superior) —',
+    saveBtn: 'Save Position',
+    savingBtn: 'Saving...',
+    cancelBtn: 'Cancel',
     close: 'Close',
+    addChildHere: 'Add Subordinate Under This Position',
     totalPositions: 'Total Positions',
     totalDepts: 'Departments',
     zoomIn: 'Zoom In',
     zoomOut: 'Zoom Out',
-    resetZoom: 'Reset Zoom'
+    resetZoom: 'Reset Zoom',
+    saveSuccess: 'New position added successfully.',
+    saveError: 'Failed to save position: ',
+    reqWarning: 'Structure ID and Job Title are required.'
   };
 
+  const defaultUserCompany = useMemo(
+    () => getPropCaseInsensitive(currentUser, ['company', 'Company Name', 'companyuid'], ''),
+    [currentUser]
+  );
+
   const [structures, setStructures] = useState([]);
+  const [activeTable, setActiveTable] = useState('organisation_structure');
+  const [sampleDbRow, setSampleDbRow] = useState(null);
+
   const [isLoading, setIsLoading] = useState(false);
   const [deptFilter, setDeptFilter] = useState('');
   const [levelFilter, setLevelFilter] = useState('');
@@ -332,24 +381,67 @@ export default function OrganisationStructure() {
   const [selectedNode, setSelectedNode] = useState(null);
   const [zoomLevel, setZoomLevel] = useState(1);
 
+  // State Export Dropdown
+  const [showExportMenu, setShowExportMenu] = useState(false);
+  const exportMenuRef = useRef(null);
+
+  // State Modal Add Position
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [formError, setFormError] = useState('');
+  const [toastMsg, setToastMsg] = useState('');
+  const [formData, setFormData] = useState({
+    structureID: '',
+    company: '',
+    job_title: '',
+    department: '',
+    job_level: '',
+    job_grade: '',
+    contract_type: 'Permanent',
+    direct_reporting_line: '',
+    line_manager: '',
+    key_responsibilities: '',
+    qualifications_experience: ''
+  });
+
   // State ID node yang sedang dibuka (expanded)
   const [expandedIds, setExpandedIds] = useState(() => new Set());
 
+  // Tutup dropdown export ketika klik di luar
+  useEffect(() => {
+    const handleClickOutside = (e) => {
+      if (exportMenuRef.current && !exportMenuRef.current.contains(e.target)) {
+        setShowExportMenu(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
   const fetchStructures = useCallback(async () => {
     setIsLoading(true);
-    const userCompany = getPropCaseInsensitive(currentUser, ['company', 'Company Name', 'companyuid']).trim().toLowerCase();
+    const userCompany = defaultUserCompany.trim().toLowerCase();
 
     try {
       let rawData = [];
+      let detectedTable = 'organisation_structure';
+
       for (const tbl of TABLE_ORG) {
         const { data: resData, error } = await supabase.from(tbl).select('*').limit(3000);
-        if (!error && resData && resData.length > 0) {
-          rawData = resData;
-          break;
+        if (!error && resData) {
+          detectedTable = tbl;
+          if (resData.length > 0) {
+            rawData = resData;
+            break;
+          }
         }
       }
 
+      setActiveTable(detectedTable);
+
       if (rawData.length > 0) {
+        setSampleDbRow(rawData[0]);
+
         let formatted = rawData.map((row, index) => {
           const structureID = getPropCaseInsensitive(row, ['structureID', 'structure_id', 'id'], `STR-${index + 1}`);
           const company = getPropCaseInsensitive(row, ['company', 'Company', 'company_name'], '-');
@@ -398,7 +490,7 @@ export default function OrganisationStructure() {
     } finally {
       setIsLoading(false);
     }
-  }, [currentUser]);
+  }, [defaultUserCompany]);
 
   useEffect(() => {
     fetchStructures();
@@ -477,7 +569,7 @@ export default function OrganisationStructure() {
     return roots;
   }, [filteredStructures]);
 
-  // Helper: Set agar hanya 2 line teratas yang tampil (Line 1 = Root dibuka, sehingga Line 2 tampil; Line 2 ditutup sehingga Line 3+ sembunyi)
+  // Helper: Set agar hanya 2 line teratas yang tampil
   const applyTopTwoLines = useCallback((roots) => {
     const initialExpanded = new Set();
     roots.forEach(root => {
@@ -521,7 +613,7 @@ export default function OrganisationStructure() {
     });
   }, []);
 
-  // Saat data / filter berubah: otomatis tampilkan hanya 2 line teratas (kecuali sedang mengetik kata pencarian, buka hasil agar terlihat)
+  // Saat data / filter berubah: otomatis tampilkan hanya 2 line teratas (kecuali sedang mencari)
   useEffect(() => {
     if (searchQuery.trim() !== '') {
       handleExpandAll();
@@ -541,6 +633,223 @@ export default function OrganisationStructure() {
     return groups;
   }, [filteredStructures]);
 
+  // Generate saran Structure ID berikutnya secara otomatis
+  const generateNextStructureId = useCallback(() => {
+    let maxNum = 0;
+    let prefix = 'STR-';
+    structures.forEach(s => {
+      const m = String(s.structureID || '').match(/^([A-Za-z_-]*)(\d+)$/);
+      if (m) {
+        if (m[1]) prefix = m[1];
+        const num = parseInt(m[2], 10);
+        if (num > maxNum) maxNum = num;
+      }
+    });
+    const nextNum = String(maxNum + 1).padStart(3, '0');
+    return `${prefix}${nextNum}`;
+  }, [structures]);
+
+  // Buka Modal Tambah Posisi (opsional pre-fill atasan jika dipicu dari detail node)
+  const handleOpenAddModal = (parentNode = null) => {
+    const inferredCompany =
+      defaultUserCompany ||
+      (structures.length > 0 && structures[0].company !== '-' ? structures[0].company : '');
+
+    setFormError('');
+    setFormData({
+      structureID: generateNextStructureId(),
+      company: parentNode && parentNode.company !== '-' ? parentNode.company : inferredCompany,
+      job_title: '',
+      department: parentNode && parentNode.department !== '-' ? parentNode.department : '',
+      job_level: '',
+      job_grade: '',
+      contract_type: 'Permanent',
+      direct_reporting_line: parentNode ? parentNode.structureID : '',
+      line_manager: parentNode ? parentNode.job_title : '',
+      key_responsibilities: '',
+      qualifications_experience: ''
+    });
+    setShowAddModal(true);
+  };
+
+  // Saat memilih Direct Reporting Line di form, otomatis bantu isi Line Manager jika cocok dengan posisi yang ada
+  const handleReportingLineChange = (val) => {
+    const matched = structures.find(
+      s => s.structureID.toLowerCase() === val.trim().toLowerCase() || s.job_title.toLowerCase() === val.trim().toLowerCase()
+    );
+    setFormData(prev => ({
+      ...prev,
+      direct_reporting_line: val,
+      line_manager: matched ? matched.job_title : prev.line_manager
+    }));
+  };
+
+  // Simpan Posisi Baru ke Supabase
+  const handleSavePosition = async (e) => {
+    e.preventDefault();
+    if (!formData.structureID.trim() || !formData.job_title.trim()) {
+      setFormError(t.reqWarning);
+      return;
+    }
+
+    setIsSaving(true);
+    setFormError('');
+
+    try {
+      const payload = {
+        [resolveDbColumnName(sampleDbRow, 'structureID', ['structure_id', 'id'])]: formData.structureID.trim(),
+        [resolveDbColumnName(sampleDbRow, 'company', ['Company', 'company_name'])]: formData.company.trim() || '-',
+        [resolveDbColumnName(sampleDbRow, 'job_title', ['job title', 'Job Title', 'position'])]: formData.job_title.trim(),
+        [resolveDbColumnName(sampleDbRow, 'department', ['Department', 'dept'])]: formData.department.trim() || 'General',
+        [resolveDbColumnName(sampleDbRow, 'job_level', ['job level', 'Job Level', 'level'])]: formData.job_level.trim() || '-',
+        [resolveDbColumnName(sampleDbRow, 'job_grade', ['job grade', 'Job Grade', 'grade'])]: formData.job_grade.trim() || '-',
+        [resolveDbColumnName(sampleDbRow, 'contract_type', ['contract type', 'Contract Type'])]: formData.contract_type.trim() || '-',
+        [resolveDbColumnName(sampleDbRow, 'Key Responsibilities', ['key_responsibilities', 'key responsibilities', 'responsibilities'])]: formData.key_responsibilities.trim() || '-',
+        [resolveDbColumnName(sampleDbRow, 'Qualifications & Experience', ['qualifications_experience', 'qualifications & experience', 'qualifications'])]: formData.qualifications_experience.trim() || '-',
+        [resolveDbColumnName(sampleDbRow, 'Direct Reporting Line', ['direct_reporting_line', 'direct reporting line', 'reporting_line', 'parent_id'])]: formData.direct_reporting_line.trim() || '',
+        [resolveDbColumnName(sampleDbRow, 'Line Manager', ['line_manager', 'line manager', 'manager'])]: formData.line_manager.trim() || '-'
+      };
+
+      const { error } = await supabase.from(activeTable).insert([payload]);
+      if (error) throw error;
+
+      setShowAddModal(false);
+      setToastMsg(t.saveSuccess);
+      setTimeout(() => setToastMsg(''), 3500);
+      await fetchStructures();
+    } catch (err) {
+      setFormError(t.saveError + (err?.message || String(err)));
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  // Fungsi Export ke CSV (.csv)
+  const handleExportCSV = () => {
+    setShowExportMenu(false);
+    if (filteredStructures.length === 0) return;
+
+    const headers = [
+      'structureID',
+      'company',
+      'job_title',
+      'department',
+      'job_level',
+      'job_grade',
+      'contract_type',
+      'Key Responsibilities',
+      'Qualifications & Experience',
+      'Direct Reporting Line',
+      'Line Manager'
+    ];
+
+    const escapeCsv = (val) => {
+      const str = val === null || val === undefined ? '' : String(val);
+      return `"${str.replace(/"/g, '""')}"`;
+    };
+
+    const rows = filteredStructures.map(item => [
+      escapeCsv(item.structureID),
+      escapeCsv(item.company),
+      escapeCsv(item.job_title),
+      escapeCsv(item.department),
+      escapeCsv(item.job_level),
+      escapeCsv(item.job_grade),
+      escapeCsv(item.contract_type),
+      escapeCsv(item.key_responsibilities),
+      escapeCsv(item.qualifications_experience),
+      escapeCsv(item.direct_reporting_line),
+      escapeCsv(item.line_manager)
+    ].join(','));
+
+    const csvContent = '\uFEFF' + [headers.map(escapeCsv).join(','), ...rows].join('\r\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    const dateStr = new Date().toISOString().slice(0, 10);
+    link.href = url;
+    link.download = `organisation_structure_${dateStr}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  // Fungsi Export ke Excel (.xls) dengan tabel terformat rapi
+  const handleExportExcel = () => {
+    setShowExportMenu(false);
+    if (filteredStructures.length === 0) return;
+
+    const escapeHtml = (val) => {
+      return String(val ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/\r?\n/g, '<br/>');
+    };
+
+    const tableRows = filteredStructures
+      .map(
+        (item, idx) => `
+        <tr style="background-color: ${idx % 2 === 0 ? '#ffffff' : '#f8fafc'};">
+          <td style="border:1px solid #cbd5e1; padding:6px 10px; font-family:monospace;">${escapeHtml(item.structureID)}</td>
+          <td style="border:1px solid #cbd5e1; padding:6px 10px;">${escapeHtml(item.company)}</td>
+          <td style="border:1px solid #cbd5e1; padding:6px 10px; font-weight:bold;">${escapeHtml(item.job_title)}</td>
+          <td style="border:1px solid #cbd5e1; padding:6px 10px;">${escapeHtml(item.department)}</td>
+          <td style="border:1px solid #cbd5e1; padding:6px 10px;">${escapeHtml(item.job_level)}</td>
+          <td style="border:1px solid #cbd5e1; padding:6px 10px;">${escapeHtml(item.job_grade)}</td>
+          <td style="border:1px solid #cbd5e1; padding:6px 10px;">${escapeHtml(item.contract_type)}</td>
+          <td style="border:1px solid #cbd5e1; padding:6px 10px;">${escapeHtml(item.key_responsibilities)}</td>
+          <td style="border:1px solid #cbd5e1; padding:6px 10px;">${escapeHtml(item.qualifications_experience)}</td>
+          <td style="border:1px solid #cbd5e1; padding:6px 10px;">${escapeHtml(item.direct_reporting_line)}</td>
+          <td style="border:1px solid #cbd5e1; padding:6px 10px;">${escapeHtml(item.line_manager)}</td>
+        </tr>`
+      )
+      .join('');
+
+    const htmlTemplate = `
+      <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
+      <head>
+        <meta charset="UTF-8" />
+      </head>
+      <body>
+        <table style="border-collapse:collapse; font-family:Calibri, Arial, sans-serif; font-size:11pt;">
+          <thead>
+            <tr style="background-color:#1e3a8a; color:#ffffff; font-weight:bold;">
+              <th style="border:1px solid #1e3a8a; padding:8px 12px;">structureID</th>
+              <th style="border:1px solid #1e3a8a; padding:8px 12px;">company</th>
+              <th style="border:1px solid #1e3a8a; padding:8px 12px;">job_title</th>
+              <th style="border:1px solid #1e3a8a; padding:8px 12px;">department</th>
+              <th style="border:1px solid #1e3a8a; padding:8px 12px;">job_level</th>
+              <th style="border:1px solid #1e3a8a; padding:8px 12px;">job_grade</th>
+              <th style="border:1px solid #1e3a8a; padding:8px 12px;">contract_type</th>
+              <th style="border:1px solid #1e3a8a; padding:8px 12px;">Key Responsibilities</th>
+              <th style="border:1px solid #1e3a8a; padding:8px 12px;">Qualifications &amp; Experience</th>
+              <th style="border:1px solid #1e3a8a; padding:8px 12px;">Direct Reporting Line</th>
+              <th style="border:1px solid #1e3a8a; padding:8px 12px;">Line Manager</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${tableRows}
+          </tbody>
+        </table>
+      </body>
+      </html>
+    `;
+
+    const blob = new Blob(['\uFEFF', htmlTemplate], { type: 'application/vnd.ms-excel;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    const dateStr = new Date().toISOString().slice(0, 10);
+    link.href = url;
+    link.download = `organisation_structure_${dateStr}.xls`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
   // Helper untuk memformat teks multiline (misal poin-poin responsibilities)
   const renderMultilineText = (text) => {
     if (!text || text === '-') return <p className="text-xs text-gray-400 italic">-</p>;
@@ -559,6 +868,16 @@ export default function OrganisationStructure() {
 
   return (
     <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-3.5 sm:p-6 relative">
+      {/* Toast Notifikasi Sukses */}
+      {toastMsg && (
+        <div className="fixed bottom-5 right-5 z-50 bg-emerald-600 text-white px-4 py-2.5 rounded-xl shadow-lg text-xs sm:text-sm font-semibold flex items-center gap-2">
+          <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M5 13l4 4L19 7" />
+          </svg>
+          <span>{toastMsg}</span>
+        </div>
+      )}
+
       {/* Loading Overlay */}
       {isLoading && (
         <div className="absolute inset-0 bg-white bg-opacity-75 z-30 flex flex-col items-center justify-center rounded-2xl backdrop-blur-sm">
@@ -571,7 +890,7 @@ export default function OrganisationStructure() {
       )}
 
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-gray-100 mb-4 sm:mb-5">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-4 border-b border-gray-100 mb-4 sm:mb-5">
         <div>
           <div className="flex items-center gap-2.5">
             <h3 className="text-base sm:text-lg font-bold text-gray-900 leading-tight">
@@ -586,7 +905,8 @@ export default function OrganisationStructure() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2 self-start sm:self-auto">
+        {/* Action Buttons: View Switcher + Add + Export + Refresh */}
+        <div className="flex flex-wrap items-center gap-2 self-start lg:self-auto">
           {/* Switch Mode Tampilan */}
           <div className="flex bg-slate-100 rounded-xl p-1 border border-slate-200/60">
             <button
@@ -613,10 +933,63 @@ export default function OrganisationStructure() {
             </button>
           </div>
 
+          {/* Tombol Add Posisi */}
           <button
+            type="button"
+            onClick={() => handleOpenAddModal(null)}
+            className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold transition flex items-center gap-1.5 shadow-xs cursor-pointer active:scale-95"
+          >
+            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M12 4v16m8-8H4" />
+            </svg>
+            <span>{t.btnAdd}</span>
+          </button>
+
+          {/* Tombol Export dengan Dropdown (.csv & .xls) */}
+          <div className="relative" ref={exportMenuRef}>
+            <button
+              type="button"
+              onClick={() => setShowExportMenu(prev => !prev)}
+              disabled={filteredStructures.length === 0}
+              className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-semibold transition flex items-center gap-1.5 shadow-xs cursor-pointer active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+              </svg>
+              <span>{t.btnExport}</span>
+              <svg className={`w-3.5 h-3.5 transition-transform ${showExportMenu ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7" />
+              </svg>
+            </button>
+
+            {showExportMenu && (
+              <div className="absolute right-0 mt-1.5 w-48 bg-white rounded-xl shadow-lg border border-gray-200 py-1.5 z-30">
+                <button
+                  type="button"
+                  onClick={handleExportExcel}
+                  className="w-full px-3.5 py-2 text-left text-xs font-semibold text-gray-700 hover:bg-emerald-50 hover:text-emerald-700 flex items-center gap-2 transition cursor-pointer"
+                >
+                  <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                  <span>{t.exportExcel}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportCSV}
+                  className="w-full px-3.5 py-2 text-left text-xs font-semibold text-gray-700 hover:bg-blue-50 hover:text-blue-700 flex items-center gap-2 transition cursor-pointer"
+                >
+                  <span className="w-2 h-2 rounded-full bg-blue-500" />
+                  <span>{t.exportCsv}</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Tombol Refresh */}
+          <button
+            type="button"
             onClick={fetchStructures}
             disabled={isLoading}
-            className="px-3.5 py-2 border border-gray-200 hover:bg-gray-50 text-gray-700 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 shadow-xs cursor-pointer active:scale-95 disabled:opacity-50"
+            className="px-3 py-2 border border-gray-200 hover:bg-gray-50 text-gray-700 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 shadow-xs cursor-pointer active:scale-95 disabled:opacity-50"
             title={t.btnRefresh}
           >
             <svg className={`w-4 h-4 ${isLoading ? 'animate-spin text-blue-600' : 'text-gray-500'}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -817,6 +1190,249 @@ export default function OrganisationStructure() {
         </div>
       )}
 
+      {/* Modal Tambah Posisi Baru (Add Position) */}
+      {showAddModal && (
+        <div
+          onClick={() => !isSaving && setShowAddModal(false)}
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-2xl shadow-xl border border-gray-200 max-w-2xl w-full max-h-[90vh] flex flex-col overflow-hidden"
+          >
+            {/* Header Modal Add */}
+            <div className="px-5 py-4 border-b border-gray-100 flex items-start justify-between gap-4 bg-slate-50/70">
+              <div>
+                <h3 className="text-base sm:text-lg font-bold text-gray-900">{t.addModalTitle}</h3>
+                <p className="text-xs text-gray-500 mt-0.5">{t.addModalDesc}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => !isSaving && setShowAddModal(false)}
+                className="p-1.5 rounded-lg text-gray-400 hover:text-gray-700 hover:bg-gray-200/60 transition cursor-pointer"
+              >
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+
+            {/* Form Body */}
+            <form onSubmit={handleSavePosition} className="p-5 overflow-y-auto space-y-4">
+              {formError && (
+                <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-red-700">
+                  {formError}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                {/* structureID */}
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 mb-1">
+                    {t.structureId} <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={formData.structureID}
+                    onChange={(e) => setFormData(prev => ({ ...prev, structureID: e.target.value }))}
+                    placeholder="STR-001"
+                    className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none font-mono"
+                  />
+                </div>
+
+                {/* company */}
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 mb-1">
+                    {t.company}
+                  </label>
+                  <input
+                    type="text"
+                    value={formData.company}
+                    onChange={(e) => setFormData(prev => ({ ...prev, company: e.target.value }))}
+                    placeholder="Nama Perusahaan"
+                    className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                  />
+                </div>
+
+                {/* job_title */}
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-bold text-gray-700 mb-1">
+                    {t.jobTitle} <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={formData.job_title}
+                    onChange={(e) => setFormData(prev => ({ ...prev, job_title: e.target.value }))}
+                    placeholder="Contoh: HR Manager"
+                    className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                  />
+                </div>
+
+                {/* department */}
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 mb-1">
+                    {t.department}
+                  </label>
+                  <input
+                    type="text"
+                    list="org-dept-list"
+                    value={formData.department}
+                    onChange={(e) => setFormData(prev => ({ ...prev, department: e.target.value }))}
+                    placeholder="Contoh: Human Resources"
+                    className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                  />
+                  <datalist id="org-dept-list">
+                    {departments.map(d => (
+                      <option key={d} value={d} />
+                    ))}
+                  </datalist>
+                </div>
+
+                {/* job_level */}
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 mb-1">
+                    {t.jobLevel}
+                  </label>
+                  <input
+                    type="text"
+                    list="org-level-list"
+                    value={formData.job_level}
+                    onChange={(e) => setFormData(prev => ({ ...prev, job_level: e.target.value }))}
+                    placeholder="Contoh: Manager / Supervisor / Staff"
+                    className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                  />
+                  <datalist id="org-level-list">
+                    {jobLevels.map(l => (
+                      <option key={l} value={l} />
+                    ))}
+                  </datalist>
+                </div>
+
+                {/* job_grade */}
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 mb-1">
+                    {t.jobGrade}
+                  </label>
+                  <input
+                    type="text"
+                    value={formData.job_grade}
+                    onChange={(e) => setFormData(prev => ({ ...prev, job_grade: e.target.value }))}
+                    placeholder="Contoh: M1 / G4"
+                    className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                  />
+                </div>
+
+                {/* contract_type */}
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 mb-1">
+                    {t.contractType}
+                  </label>
+                  <select
+                    value={formData.contract_type}
+                    onChange={(e) => setFormData(prev => ({ ...prev, contract_type: e.target.value }))}
+                    className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none cursor-pointer"
+                  >
+                    <option value="Permanent">Permanent</option>
+                    <option value="Contract">Contract</option>
+                    <option value="Probation">Probation</option>
+                    <option value="Internship">Internship</option>
+                    <option value="Freelance">Freelance</option>
+                  </select>
+                </div>
+
+                {/* Direct Reporting Line */}
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 mb-1">
+                    {t.directReportingLine}
+                  </label>
+                  <select
+                    value={formData.direct_reporting_line}
+                    onChange={(e) => handleReportingLineChange(e.target.value)}
+                    className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none cursor-pointer"
+                  >
+                    <option value="">{t.topLevelOption}</option>
+                    {structures.map(item => (
+                      <option key={item.structureID} value={item.structureID}>
+                        {item.structureID} — {item.job_title} ({item.department})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* Line Manager */}
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 mb-1">
+                    {t.lineManager}
+                  </label>
+                  <input
+                    type="text"
+                    value={formData.line_manager}
+                    onChange={(e) => setFormData(prev => ({ ...prev, line_manager: e.target.value }))}
+                    placeholder="Jabatan / Nama Line Manager"
+                    className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                  />
+                </div>
+
+                {/* Key Responsibilities */}
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-bold text-gray-700 mb-1">
+                    {t.keyResponsibilities}
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={formData.key_responsibilities}
+                    onChange={(e) => setFormData(prev => ({ ...prev, key_responsibilities: e.target.value }))}
+                    placeholder="Tuliskan tanggung jawab utama (pisahkan dengan baris baru untuk poin-poin)..."
+                    className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                  />
+                </div>
+
+                {/* Qualifications & Experience */}
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-bold text-gray-700 mb-1">
+                    {t.qualifications}
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={formData.qualifications_experience}
+                    onChange={(e) => setFormData(prev => ({ ...prev, qualifications_experience: e.target.value }))}
+                    placeholder="Tuliskan kualifikasi & pengalaman yang dibutuhkan..."
+                    className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                  />
+                </div>
+              </div>
+
+              {/* Footer Modal Add */}
+              <div className="pt-3 border-t border-gray-100 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={isSaving}
+                  onClick={() => setShowAddModal(false)}
+                  className="px-4 py-2 border border-gray-300 hover:bg-gray-50 text-gray-700 text-xs font-semibold rounded-xl transition cursor-pointer"
+                >
+                  {t.cancelBtn}
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSaving}
+                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-xl transition flex items-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
+                >
+                  {isSaving && (
+                    <svg className="animate-spin h-3.5 w-3.5 text-white" viewBox="0 0 24 24" fill="none">
+                      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+                    </svg>
+                  )}
+                  <span>{isSaving ? t.savingBtn : t.saveBtn}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {/* Modal Detail Posisi (Key Responsibilities, Qualifications & Experience, dll.) */}
       {selectedNode && (
         <div
@@ -910,8 +1526,23 @@ export default function OrganisationStructure() {
               </div>
             </div>
 
-            {/* Modal Footer */}
-            <div className="px-5 py-3 border-t border-gray-100 bg-gray-50 flex justify-end">
+            {/* Modal Footer: Pintasan Tambah Bawahan + Tutup */}
+            <div className="px-5 py-3 border-t border-gray-100 bg-gray-50 flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const parent = selectedNode;
+                  setSelectedNode(null);
+                  handleOpenAddModal(parent);
+                }}
+                className="px-3.5 py-2 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs font-semibold rounded-xl transition flex items-center gap-1.5 cursor-pointer"
+              >
+                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M12 4v16m8-8H4" />
+                </svg>
+                <span>{t.addChildHere}</span>
+              </button>
+
               <button
                 type="button"
                 onClick={() => setSelectedNode(null)}
