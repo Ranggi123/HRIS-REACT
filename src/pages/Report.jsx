@@ -111,6 +111,31 @@ const StatusBadge = ({ status }) => {
 };
 
 export default function EmployeeDirectory() {
+  // Disable klik kanan, F12, dan shortcut Inspect Element / View Source
+  useEffect(() => {
+    const handleContextMenu = (e) => {
+      e.preventDefault();
+    };
+    const handleKeyDown = (e) => {
+      if (
+        e.key === 'F12' ||
+        e.keyCode === 123 ||
+        (e.ctrlKey && e.shiftKey && ['I', 'J', 'C', 'i', 'j', 'c'].includes(e.key)) ||
+        (e.metaKey && e.altKey && ['I', 'J', 'C', 'i', 'j', 'c'].includes(e.key)) ||
+        (e.ctrlKey && ['U', 'u', 'S', 's'].includes(e.key)) ||
+        (e.metaKey && ['U', 'u', 'S', 's'].includes(e.key))
+      ) {
+        e.preventDefault();
+      }
+    };
+    document.addEventListener('contextmenu', handleContextMenu);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('contextmenu', handleContextMenu);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, []);
+
   const context = useOutletContext() || {};
   const currentUser = context.currentUser;
   const currentLang = context.currentLang || 'en';
@@ -170,6 +195,7 @@ export default function EmployeeDirectory() {
     offBoardingTitle: 'Proses Off-Boarding Karyawan',
     inactiveTitle: 'Proses Nonaktifkan Karyawan (Inactive)',
     labelPersonalEmail: 'Personal Email',
+    labelLastWorkingDate: 'Last Working Date',
     labelBpjsTk: 'Have you off-boarded them for BPJS Ketenagakerjaan Status',
     labelBpjsKes: 'Have you off-boarded them for BPJS Kesehatan Status',
     labelServiceCharge: 'Have you paid the last Service charge?',
@@ -240,6 +266,7 @@ export default function EmployeeDirectory() {
     offBoardingTitle: 'Employee Off-Boarding Process',
     inactiveTitle: 'Set Employee to Inactive',
     labelPersonalEmail: 'Personal Email',
+    labelLastWorkingDate: 'Last Working Date',
     labelBpjsTk: 'Have you off-boarded them for BPJS Ketenagakerjaan Status',
     labelBpjsKes: 'Have you off-boarded them for BPJS Kesehatan Status',
     labelServiceCharge: 'Have you paid the last Service charge?',
@@ -299,6 +326,8 @@ export default function EmployeeDirectory() {
   const [statusModalMode, setStatusModalMode] = useState(null); // 'Off-Boarding' | 'Inactive' | null
   const [statusForm, setStatusForm] = useState({
     personalEmail: '',
+    lastWorkingDate: '',
+    isLastWorkingDateLocked: false,
     bpjsTk: '',
     bpjsKes: '',
     serviceCharge: '',
@@ -411,8 +440,23 @@ export default function EmployeeDirectory() {
       ''
     );
 
+    const existingLastWorkingRaw = getPropCaseInsensitive(
+      rawObj,
+      ['Last Working Date', 'last_working_date', 'last working date', 'lastworkingdate', 'Last Working Day', 'last_working_day'],
+      ''
+    );
+    const parsedExistingLwd = parseFlexibleDate(existingLastWorkingRaw);
+    const hasExistingLwd = Boolean(parsedExistingLwd && !isNaN(parsedExistingLwd.getTime()));
+    const todayLocal = new Date();
+    const formatYMD = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const defaultLastWorkingDate = hasExistingLwd
+      ? formatYMD(parsedExistingLwd)
+      : (targetMode === 'Off-Boarding' ? formatYMD(todayLocal) : '');
+
     setStatusForm({
       personalEmail: existingPersonalEmail,
+      lastWorkingDate: defaultLastWorkingDate,
+      isLastWorkingDateLocked: hasExistingLwd,
       bpjsTk: existingBpjsTk === 'Yes' || existingBpjsTk === 'No' ? existingBpjsTk : '',
       bpjsKes: existingBpjsKes === 'Yes' || existingBpjsKes === 'No' ? existingBpjsKes : '',
       serviceCharge: existingServiceCharge === 'Yes' || existingServiceCharge === 'No' ? existingServiceCharge : '',
@@ -428,6 +472,7 @@ export default function EmployeeDirectory() {
 
     if (
       !statusForm.personalEmail.trim() ||
+      (statusModalMode === 'Off-Boarding' && !statusForm.lastWorkingDate) ||
       !statusForm.bpjsTk ||
       !statusForm.bpjsKes ||
       !statusForm.serviceCharge ||
@@ -455,6 +500,18 @@ export default function EmployeeDirectory() {
 
       const personalEmailKey = resolveExistingKey(['Personal Email', 'personal_email', 'personalemail']);
       if (personalEmailKey) payload[personalEmailKey] = statusForm.personalEmail.trim();
+
+      if (statusForm.lastWorkingDate && !statusForm.isLastWorkingDateLocked) {
+        const lastWorkingDateKey = resolveExistingKey([
+          'Last Working Date',
+          'last_working_date',
+          'last working date',
+          'lastworkingdate',
+          'Last Working Day',
+          'last_working_day'
+        ]) || 'Last Working Date';
+        if (lastWorkingDateKey) payload[lastWorkingDateKey] = statusForm.lastWorkingDate;
+      }
 
       const bpjsTkKey = resolveExistingKey([
         'Have you off-boarded them for BPJS Ketenagakerjaan Status',
@@ -575,6 +632,8 @@ export default function EmployeeDirectory() {
         const norm = col.toLowerCase().replace(/[^a-z0-9]/g, '');
         // CreatedBy & CreatedDate hanya diisi saat pertama created (tidak ditimpa saat edit)
         if (norm === 'createdby' || norm === 'createddate') return;
+        // Personal Email hanya bisa diubah saat edit jika Super Admin Mode aktif
+        if (!isSuperAdminActive && (norm === 'personalemail' || norm === 'email')) return;
 
         if (norm === 'lasteditby') {
           payload[col] = loggedInUserName;
@@ -801,6 +860,15 @@ export default function EmployeeDirectory() {
     });
   }, [tableColumns, employees]);
 
+  const generateAutoEmployeeId = () => {
+    const now = new Date();
+    const yyyy = String(now.getFullYear());
+    const mm = String(now.getMonth() + 1).padStart(2, '0');
+    const dd = String(now.getDate()).padStart(2, '0');
+    const randBetween3 = String(Math.floor(100 + Math.random() * 900));
+    return `${yyyy}${mm}${dd}${randBetween3}`;
+  };
+
   const handleOpenAddModal = () => {
     setFormError('');
     setActiveAddTab('personal');
@@ -809,9 +877,13 @@ export default function EmployeeDirectory() {
     const nowStr = getNowTimestamp();
     const initialValues = {};
 
+    const autoEmpId = generateAutoEmployeeId();
+
     editableColumns.forEach(col => {
       const norm = col.toLowerCase().replace(/[^a-z0-9]/g, '');
-      if (norm === 'status') {
+      if (norm === 'employeeid' || norm === 'id') {
+        initialValues[col] = autoEmpId;
+      } else if (norm === 'status') {
         initialValues[col] = 'Active';
       } else if (norm.includes('employeetype') || norm === 'type' || norm.includes('employmenttype')) {
         initialValues[col] = 'Permanent';
@@ -855,7 +927,7 @@ export default function EmployeeDirectory() {
           payload[key] = rawUserCompany;
         } else if (val !== '' && val !== null && val !== undefined) {
           payload[key] = typeof val === 'string' ? val.trim() : val;
-          if (!['status', 'employeetype', 'joindate'].includes(norm)) {
+          if (!['status', 'employeetype', 'joindate', 'employeeid', 'id'].includes(norm)) {
             hasAnyValue = true;
           }
         }
@@ -911,7 +983,8 @@ export default function EmployeeDirectory() {
     fallbackLabel = null,
     formState,
     setFormState,
-    allCols
+    allCols,
+    isEditMode = false
   }) => {
     if (!colKey) return null;
     const norm = colKey.toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -1092,14 +1165,21 @@ export default function EmployeeDirectory() {
       return renderLockedInput(userCompDisplay);
     }
 
-    // 5. Audit Fields yang di-lock (LastEditBy, LastEditDate, CreatedBy, CreatedDate, Refresh)
+    // 5. Employee ID & Audit Fields yang di-lock (Employee ID, LastEditBy, LastEditDate, CreatedBy, CreatedDate, Refresh)
     if (
+      norm === 'employeeid' ||
+      norm === 'id' ||
       norm === 'lasteditby' ||
       norm === 'lasteditdate' ||
       norm === 'createdby' ||
       norm === 'createddate' ||
       norm === 'refresh'
     ) {
+      return renderLockedInput(currentVal);
+    }
+
+    // 5b. Personal Email hanya bisa diisi saat create, dan saat edit hanya bisa diubah jika Super Admin Mode aktif
+    if (isEditMode && !isSuperAdminActive && (norm === 'personalemail' || norm === 'email')) {
       return renderLockedInput(currentVal);
     }
 
@@ -1881,6 +1961,37 @@ export default function EmployeeDirectory() {
                       </div>
                     </div>
 
+                    {/* Row 1.5: Last Working Date* (khusus form Off-Boarding) */}
+                    {statusModalMode === 'Off-Boarding' && (
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 sm:gap-4 items-start sm:items-center">
+                        <label className="sm:col-span-4 text-xs sm:text-sm font-medium text-gray-600">
+                          {t.labelLastWorkingDate}<span className="text-blue-500 ml-0.5">*</span>
+                        </label>
+                        <div className="sm:col-span-8">
+                          <input
+                            type="date"
+                            value={statusForm.lastWorkingDate}
+                            disabled={statusForm.isLastWorkingDateLocked}
+                            readOnly={statusForm.isLastWorkingDateLocked}
+                            onChange={(e) => setStatusForm({ ...statusForm, lastWorkingDate: e.target.value })}
+                            className={`w-full px-3.5 py-2.5 border rounded-lg text-xs sm:text-sm outline-none transition ${
+                              statusForm.isLastWorkingDateLocked
+                                ? 'bg-gray-100 border-gray-200 text-gray-500 cursor-not-allowed'
+                                : statusTouched && !statusForm.lastWorkingDate
+                                  ? 'border-red-400 focus:ring-2 focus:ring-red-200 bg-white'
+                                  : 'border-gray-300 focus:ring-2 focus:ring-blue-500 text-gray-800 bg-white'
+                            }`}
+                          />
+                          {statusTouched && !statusForm.lastWorkingDate && (
+                            <p className="mt-1.5 text-xs text-red-500 flex items-center gap-1.5">
+                              <span className="w-4 h-4 rounded-full border border-red-500 inline-flex items-center justify-center text-[10px] font-bold">!</span>
+                              <span>{t.reqEntry}</span>
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
                     {/* Row 2: BPJS Ketenagakerjaan */}
                     <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 sm:gap-4 items-start">
                       <label className="sm:col-span-4 text-xs sm:text-sm font-medium text-gray-600 leading-snug pt-1">
@@ -2052,7 +2163,8 @@ export default function EmployeeDirectory() {
                     fallbackLabel,
                     formState: editForm,
                     setFormState: setEditForm,
-                    allCols: allAvailableCols
+                    allCols: allAvailableCols,
+                    isEditMode: true
                   });
 
                                 // Definisi field per grup sesuai susunan tab Detail

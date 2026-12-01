@@ -13,7 +13,9 @@ import {
   ChevronDown,
   Zap,
   ArrowLeftRight,
-  Clock
+  Clock,
+  Wallet,
+  FileText
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 
@@ -249,6 +251,18 @@ export default function HRDashboardLayout() {
       subLabel: 'PublicHoliday.jsx',
       to: '/public-holiday',
       icon: CalendarDays
+    },
+    {
+      label: 'Salary Structure',
+      subLabel: 'salarystructure.jsx',
+      to: '/salarystructure',
+      icon: Wallet
+    },
+    {
+      label: 'Report',
+      subLabel: 'report.jsx',
+      to: '/report',
+      icon: FileText
     }
   ];
 
