@@ -858,6 +858,15 @@ export default function EmployeeDirectory() {
     });
   }, [tableColumns, employees]);
 
+  const generateAutoEmployeeId = () => {
+    const now = new Date();
+    const yyyy = String(now.getFullYear());
+    const mm = String(now.getMonth() + 1).padStart(2, '0');
+    const dd = String(now.getDate()).padStart(2, '0');
+    const uniqueNum = Math.random().toString(36).substring(2, 10).toUpperCase();
+    return `${yyyy}${mm}${dd}${uniqueNum}`;
+  };
+
   const handleOpenAddModal = () => {
     setFormError('');
     setActiveAddTab('personal');
@@ -866,9 +875,13 @@ export default function EmployeeDirectory() {
     const nowStr = getNowTimestamp();
     const initialValues = {};
 
+    const autoEmpId = generateAutoEmployeeId();
+
     editableColumns.forEach(col => {
       const norm = col.toLowerCase().replace(/[^a-z0-9]/g, '');
-      if (norm === 'status') {
+      if (norm === 'employeeid' || norm === 'id') {
+        initialValues[col] = autoEmpId;
+      } else if (norm === 'status') {
         initialValues[col] = 'Active';
       } else if (norm.includes('employeetype') || norm === 'type' || norm.includes('employmenttype')) {
         initialValues[col] = 'Permanent';
@@ -912,7 +925,7 @@ export default function EmployeeDirectory() {
           payload[key] = rawUserCompany;
         } else if (val !== '' && val !== null && val !== undefined) {
           payload[key] = typeof val === 'string' ? val.trim() : val;
-          if (!['status', 'employeetype', 'joindate'].includes(norm)) {
+          if (!['status', 'employeetype', 'joindate', 'employeeid', 'id'].includes(norm)) {
             hasAnyValue = true;
           }
         }
@@ -1149,8 +1162,10 @@ export default function EmployeeDirectory() {
       return renderLockedInput(userCompDisplay);
     }
 
-    // 5. Audit Fields yang di-lock (LastEditBy, LastEditDate, CreatedBy, CreatedDate, Refresh)
+    // 5. Employee ID & Audit Fields yang di-lock (Employee ID, LastEditBy, LastEditDate, CreatedBy, CreatedDate, Refresh)
     if (
+      norm === 'employeeid' ||
+      norm === 'id' ||
       norm === 'lasteditby' ||
       norm === 'lasteditdate' ||
       norm === 'createdby' ||
