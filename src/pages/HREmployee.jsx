@@ -327,6 +327,7 @@ export default function EmployeeDirectory() {
   const [statusForm, setStatusForm] = useState({
     personalEmail: '',
     lastWorkingDate: '',
+    isLastWorkingDateLocked: false,
     bpjsTk: '',
     bpjsKes: '',
     serviceCharge: '',
@@ -445,15 +446,17 @@ export default function EmployeeDirectory() {
       ''
     );
     const parsedExistingLwd = parseFlexibleDate(existingLastWorkingRaw);
+    const hasExistingLwd = Boolean(parsedExistingLwd && !isNaN(parsedExistingLwd.getTime()));
     const todayLocal = new Date();
     const formatYMD = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    const defaultLastWorkingDate = (parsedExistingLwd && !isNaN(parsedExistingLwd.getTime()))
+    const defaultLastWorkingDate = hasExistingLwd
       ? formatYMD(parsedExistingLwd)
       : (targetMode === 'Off-Boarding' ? formatYMD(todayLocal) : '');
 
     setStatusForm({
       personalEmail: existingPersonalEmail,
       lastWorkingDate: defaultLastWorkingDate,
+      isLastWorkingDateLocked: hasExistingLwd,
       bpjsTk: existingBpjsTk === 'Yes' || existingBpjsTk === 'No' ? existingBpjsTk : '',
       bpjsKes: existingBpjsKes === 'Yes' || existingBpjsKes === 'No' ? existingBpjsKes : '',
       serviceCharge: existingServiceCharge === 'Yes' || existingServiceCharge === 'No' ? existingServiceCharge : '',
@@ -498,7 +501,7 @@ export default function EmployeeDirectory() {
       const personalEmailKey = resolveExistingKey(['Personal Email', 'personal_email', 'personalemail']);
       if (personalEmailKey) payload[personalEmailKey] = statusForm.personalEmail.trim();
 
-      if (statusForm.lastWorkingDate) {
+      if (statusForm.lastWorkingDate && !statusForm.isLastWorkingDateLocked) {
         const lastWorkingDateKey = resolveExistingKey([
           'Last Working Date',
           'last_working_date',
@@ -1945,11 +1948,15 @@ export default function EmployeeDirectory() {
                           <input
                             type="date"
                             value={statusForm.lastWorkingDate}
+                            disabled={statusForm.isLastWorkingDateLocked}
+                            readOnly={statusForm.isLastWorkingDateLocked}
                             onChange={(e) => setStatusForm({ ...statusForm, lastWorkingDate: e.target.value })}
                             className={`w-full px-3.5 py-2.5 border rounded-lg text-xs sm:text-sm outline-none transition ${
-                              statusTouched && !statusForm.lastWorkingDate
-                                ? 'border-red-400 focus:ring-2 focus:ring-red-200'
-                                : 'border-gray-300 focus:ring-2 focus:ring-blue-500 text-gray-800'
+                              statusForm.isLastWorkingDateLocked
+                                ? 'bg-gray-100 border-gray-200 text-gray-500 cursor-not-allowed'
+                                : statusTouched && !statusForm.lastWorkingDate
+                                  ? 'border-red-400 focus:ring-2 focus:ring-red-200 bg-white'
+                                  : 'border-gray-300 focus:ring-2 focus:ring-blue-500 text-gray-800 bg-white'
                             }`}
                           />
                           {statusTouched && !statusForm.lastWorkingDate && (
