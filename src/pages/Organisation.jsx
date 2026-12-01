@@ -134,7 +134,7 @@ const countAllSubordinates = (node) => {
   return node.children.reduce((acc, child) => acc + 1 + countAllSubordinates(child), 0);
 };
 
-// Komponen Node Rekursif untuk Bagan Struktur Organisasi (Bisa Buka-Tutup / Expand-Collapse)
+// Komponen Node Rekursif Versi Compact untuk Bagan Struktur Organisasi
 const OrgTreeNode = ({
   node,
   depth = 0,
@@ -153,18 +153,19 @@ const OrgTreeNode = ({
 
   return (
     <div className="flex flex-col items-center">
-      {/* Kartu Posisi / Jabatan */}
+      {/* Kartu Posisi Compact */}
       <div
         onClick={() => onSelectNode(node)}
-        className={`relative w-64 sm:w-72 bg-white rounded-2xl p-4 border-2 transition-all duration-200 cursor-pointer shadow-xs hover:shadow-md text-left group ${
+        title={`${node.job_title} (${node.department})`}
+        className={`relative w-44 sm:w-48 bg-white rounded-xl p-2.5 border transition-all duration-150 cursor-pointer shadow-2xs hover:shadow-sm text-left group ${
           isSelected
-            ? 'border-blue-600 ring-4 ring-blue-50'
+            ? 'border-blue-600 ring-2 ring-blue-100'
             : 'border-gray-200 hover:border-blue-300'
         }`}
       >
-        {/* Top Accent Bar berdasarkan baris/depth */}
+        {/* Top Accent Bar tipis */}
         <div
-          className={`absolute top-0 left-0 right-0 h-1.5 rounded-t-xl ${
+          className={`absolute top-0 left-0 right-0 h-1 rounded-t-xl ${
             depth === 0
               ? 'bg-indigo-600'
               : depth === 1
@@ -175,53 +176,52 @@ const OrgTreeNode = ({
           }`}
         />
 
-        {/* Header: Structure ID & Job Level */}
-        <div className="flex items-center justify-between gap-2 mb-2 mt-0.5">
-          <span className="text-[10px] font-mono font-semibold text-gray-500 bg-gray-100 px-2 py-0.5 rounded border border-gray-200">
+        {/* Baris Atas: Structure ID & Job Level */}
+        <div className="flex items-center justify-between gap-1 mb-1 mt-0.5">
+          <span className="text-[9px] font-mono text-gray-400 truncate max-w-[68px]">
             {node.structureID || '-'}
           </span>
           {node.job_level && node.job_level !== '-' && (
-            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${getLevelBadgeStyle(node.job_level)}`}>
+            <span className={`text-[9px] font-bold px-1.5 py-0.2 rounded-full border leading-tight truncate ${getLevelBadgeStyle(node.job_level)}`}>
               {node.job_level}
             </span>
           )}
         </div>
 
         {/* Job Title & Department */}
-        <h4 className="text-sm font-bold text-gray-900 leading-snug mb-1 group-hover:text-blue-700 transition-colors">
+        <h4 className="text-xs font-bold text-gray-900 leading-snug line-clamp-2 group-hover:text-blue-700 transition-colors">
           {node.job_title}
         </h4>
-        <p className="text-xs font-medium text-blue-600 uppercase tracking-wider mb-3">
+        <p className="text-[10px] font-semibold text-blue-600 uppercase tracking-wide truncate mt-0.5">
           {node.department}
         </p>
 
-        {/* Metadata Badges: Grade & Contract */}
-        <div className="flex flex-wrap items-center gap-1.5 pt-2.5 border-t border-gray-100 text-[11px] text-gray-600">
-          {node.job_grade && node.job_grade !== '-' && (
-            <span className="bg-amber-50 text-amber-800 border border-amber-200/70 px-2 py-0.5 rounded-md font-medium">
-              {t.grade}: {node.job_grade}
-            </span>
-          )}
-          {node.contract_type && node.contract_type !== '-' && (
-            <span className="bg-emerald-50 text-emerald-800 border border-emerald-200/70 px-2 py-0.5 rounded-md font-medium">
-              {node.contract_type}
-            </span>
-          )}
-        </div>
+        {/* Metadata Badges Compact: Grade & Contract */}
+        {((node.job_grade && node.job_grade !== '-') || (node.contract_type && node.contract_type !== '-')) && (
+          <div className="flex flex-wrap items-center gap-1 mt-1.5 pt-1.5 border-t border-gray-100 text-[9px]">
+            {node.job_grade && node.job_grade !== '-' && (
+              <span className="bg-amber-50 text-amber-800 border border-amber-200/70 px-1.5 py-0.2 rounded font-semibold">
+                {node.job_grade}
+              </span>
+            )}
+            {node.contract_type && node.contract_type !== '-' && (
+              <span className="bg-emerald-50 text-emerald-800 border border-emerald-200/70 px-1.5 py-0.2 rounded font-medium truncate max-w-[90px]">
+                {node.contract_type}
+              </span>
+            )}
+          </div>
+        )}
 
-        {/* Line Manager Info */}
+        {/* Line Manager Ringkas (1 baris kecil) */}
         {managerDisplay && managerDisplay !== '-' && (
-          <div className="mt-2.5 pt-2 border-t border-dashed border-gray-100 flex items-center gap-1.5 text-[11px] text-gray-500">
-            <svg className="w-3.5 h-3.5 text-gray-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M5 10l7-7m0 0l7 7m-7-7v18" />
-            </svg>
+          <div className="mt-1 pt-1 border-t border-dashed border-gray-100 flex items-center gap-1 text-[9px] text-gray-400">
             <span className="truncate">
-              {t.reportsTo}: <strong className="text-gray-700">{managerDisplay}</strong>
+              {t.reportsTo}: <strong className="text-gray-600 font-semibold">{managerDisplay}</strong>
             </span>
           </div>
         )}
 
-        {/* Tombol Buka / Tutup Bawahan */}
+        {/* Tombol Buka / Tutup Bawahan Compact */}
         {hasChildren && (
           <button
             type="button"
@@ -229,51 +229,35 @@ const OrgTreeNode = ({
               e.stopPropagation();
               onToggleNode(node.structureID);
             }}
-            className={`mt-3 w-full py-1.5 px-2.5 rounded-xl border text-[11px] font-semibold flex items-center justify-between transition cursor-pointer ${
+            className={`mt-1.5 w-full py-1 px-2 rounded-lg border text-[10px] font-semibold flex items-center justify-between transition cursor-pointer ${
               isExpanded
                 ? 'bg-blue-50/80 hover:bg-blue-100/80 text-blue-700 border-blue-200'
                 : 'bg-slate-50 hover:bg-blue-50 text-slate-700 hover:text-blue-700 border-slate-200'
             }`}
           >
-            <span className="flex items-center gap-1.5">
+            <span className="flex items-center gap-1 truncate">
               <span
-                className={`w-4 h-4 rounded-full flex items-center justify-center text-[10px] font-bold ${
+                className={`w-3.5 h-3.5 rounded-full flex items-center justify-center text-[9px] font-bold shrink-0 ${
                   isExpanded ? 'bg-blue-600 text-white' : 'bg-slate-200 text-slate-700'
                 }`}
               >
                 {isExpanded ? '−' : '+'}
               </span>
-              <span>
-                {isExpanded ? t.hideSub : t.showSub}
-              </span>
+              <span className="truncate">{isExpanded ? t.hideSubShort : t.showSubShort}</span>
             </span>
-            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-white/90 border border-current/15">
+            <span className="text-[9px] font-bold px-1.5 rounded-full bg-white/90 border border-current/15 shrink-0">
               {node.children.length}
-              {totalSubordinates > node.children.length ? ` / ${totalSubordinates}` : ''}
+              {totalSubordinates > node.children.length ? `/${totalSubordinates}` : ''}
             </span>
           </button>
         )}
       </div>
 
-      {/* Indikator Titik Sambung saat Tertutup (Collapsed) */}
-      {hasChildren && !isExpanded && (
-        <button
-          type="button"
-          onClick={() => onToggleNode(node.structureID)}
-          title={t.showSub}
-          className="group flex flex-col items-center cursor-pointer focus:outline-none"
-        >
-          <div className="w-0.5 h-3 bg-slate-300 group-hover:bg-blue-400 transition-colors" />
-          <div className="px-2 py-0.5 rounded-full bg-slate-200/80 group-hover:bg-blue-600 text-slate-600 group-hover:text-white text-[10px] font-bold border border-slate-300 group-hover:border-blue-600 shadow-2xs transition-all">
-            +{node.children.length}
-          </div>
-        </button>
-      )}
-
-      {/* Garis Penghubung Presisi & Anak-anak (Subordinates) saat Terbuka (Expanded) */}
+      {/* Garis Penghubung Compact & Anak-anak (Subordinates) saat Terbuka */}
       {hasChildren && isExpanded && (
         <div className="flex flex-col items-center">
-          <div className="w-0.5 h-6 bg-slate-300" />
+          {/* Garis vertikal pendek dari parent */}
+          <div className="w-px h-3.5 bg-slate-300" />
 
           <div className="flex items-start justify-center">
             {node.children.map((child, idx) => {
@@ -284,16 +268,16 @@ const OrgTreeNode = ({
               return (
                 <div
                   key={child.structureID || idx}
-                  className="relative flex flex-col items-center px-3 pt-6"
+                  className="relative flex flex-col items-center px-1.5 pt-3.5"
                 >
                   {!isOnly && !isFirst && (
-                    <div className="absolute top-0 left-0 w-1/2 h-0.5 bg-slate-300" />
+                    <div className="absolute top-0 left-0 w-1/2 h-px bg-slate-300" />
                   )}
                   {!isOnly && !isLast && (
-                    <div className="absolute top-0 right-0 w-1/2 h-0.5 bg-slate-300" />
+                    <div className="absolute top-0 right-0 w-1/2 h-px bg-slate-300" />
                   )}
 
-                  <div className="absolute top-0 left-1/2 -translate-x-1/2 w-0.5 h-6 bg-slate-300" />
+                  <div className="absolute top-0 left-1/2 -translate-x-1/2 w-px h-3.5 bg-slate-300" />
 
                   <OrgTreeNode
                     node={child}
@@ -360,9 +344,9 @@ export default function OrganisationStructure() {
     viewDept: 'Per Departemen',
     noMatch: 'Tidak ada data struktur organisasi yang cocok.',
     grade: 'Grade',
-    reportsTo: 'Melapor ke',
-    showSub: 'Buka Bawahan',
-    hideSub: 'Tutup Bawahan',
+    reportsTo: 'Atasan',
+    showSubShort: 'Bawahan',
+    hideSubShort: 'Tutup',
     top2Lines: '2 Line Teratas',
     expandAll: 'Buka Semua',
     collapseAll: 'Tutup Semua',
@@ -390,7 +374,7 @@ export default function OrganisationStructure() {
     cancelBtn: 'Batal',
     close: 'Tutup',
     addChildHere: 'Tambah Bawahan di Posisi Ini',
-    totalPositions: 'Total Posisi',
+    totalPositions: 'Posisi',
     totalDepts: 'Departemen',
     zoomIn: 'Perbesar',
     zoomOut: 'Perkecil',
@@ -415,9 +399,9 @@ export default function OrganisationStructure() {
     viewDept: 'By Department',
     noMatch: 'No organisation structure records matched.',
     grade: 'Grade',
-    reportsTo: 'Reports to',
-    showSub: 'Expand Subordinates',
-    hideSub: 'Collapse Subordinates',
+    reportsTo: 'Manager',
+    showSubShort: 'Subordinates',
+    hideSubShort: 'Collapse',
     top2Lines: 'Top 2 Lines',
     expandAll: 'Expand All',
     collapseAll: 'Collapse All',
@@ -445,7 +429,7 @@ export default function OrganisationStructure() {
     cancelBtn: 'Cancel',
     close: 'Close',
     addChildHere: 'Add Subordinate Under This Position',
-    totalPositions: 'Total Positions',
+    totalPositions: 'Positions',
     totalDepts: 'Departments',
     zoomIn: 'Zoom In',
     zoomOut: 'Zoom Out',
@@ -663,7 +647,7 @@ export default function OrganisationStructure() {
     return [...new Set(structures.map(s => s.department))].filter(d => d && d !== '-').sort();
   }, [structures]);
 
-  // Daftar Job Level terurut hirarki (tanpa typo "Suoervisor", Assistant Manager di bawah Manager, Staff Rank & File paling bawah)
+  // Daftar Job Level terurut hirarki
   const jobLevels = useMemo(() => {
     const combined = new Set(STANDARD_JOB_LEVELS);
     structures.forEach(s => {
@@ -707,7 +691,7 @@ export default function OrganisationStructure() {
     return clean;
   }, [structures]);
 
-  // Opsi dropdown Direct Reporting Line (diurutkan berdasarkan level hirarki lalu nama jabatan)
+  // Opsi dropdown Direct Reporting Line
   const reportingLineOptions = useMemo(() => {
     return [...structures].sort((a, b) => {
       const rankDiff = getJobLevelRank(a.job_level) - getJobLevelRank(b.job_level);
@@ -716,7 +700,7 @@ export default function OrganisationStructure() {
     });
   }, [structures]);
 
-  // Opsi dropdown Line Manager: isinya sama seperti Direct Reporting Line, menampilkan level Executive, Manager, dan Assistant Manager
+  // Opsi dropdown Line Manager: Executive, Manager, dan Assistant Manager
   const lineManagerOptions = useMemo(() => {
     return reportingLineOptions.filter(item => {
       const lvl = normalizeJobLevel(item.job_level).toLowerCase();
@@ -724,7 +708,6 @@ export default function OrganisationStructure() {
     });
   }, [reportingLineOptions]);
 
-  // Nilai referensi yang disimpan saat memilih opsi pada Direct Reporting Line / Line Manager
   const getOptionRefValue = useCallback((item) => {
     if (!item) return '';
     return usesIdReference ? item.structureID : item.job_title;
@@ -748,7 +731,7 @@ export default function OrganisationStructure() {
     });
   }, [structures, deptFilter, levelFilter, searchQuery, resolvePositionLabel]);
 
-  // Membangun struktur pohon (Tree Hierarchy) dari Direct Reporting Line / Line Manager / structureID
+  // Membangun struktur pohon (Tree Hierarchy)
   const orgTreeRoots = useMemo(() => {
     if (filteredStructures.length === 0) return [];
 
@@ -766,12 +749,10 @@ export default function OrganisationStructure() {
 
       let parentNode = null;
 
-      // 1. Cocokkan Direct Reporting Line dengan structureID
       if (parentRef && parentRef !== '-' && nodeMap.has(parentRef) && parentRef !== item.structureID.toLowerCase()) {
         parentNode = nodeMap.get(parentRef);
       }
 
-      // 2. Jika tidak cocok ID, cocokkan Direct Reporting Line atau Line Manager dengan job_title / ID
       if (!parentNode) {
         for (const candidate of nodeMap.values()) {
           if (candidate.structureID === item.structureID) continue;
@@ -808,7 +789,6 @@ export default function OrganisationStructure() {
     setExpandedIds(initialExpanded);
   }, []);
 
-  // Helper: Buka semua level pada bagan
   const handleExpandAll = useCallback(() => {
     const allIds = new Set();
     const traverse = (nodes) => {
@@ -823,25 +803,78 @@ export default function OrganisationStructure() {
     setExpandedIds(allIds);
   }, [orgTreeRoots]);
 
-  // Helper: Tutup semua level (hanya tampil Line 1 / Root paling atas)
   const handleCollapseAll = useCallback(() => {
     setExpandedIds(new Set());
   }, []);
 
-  // Toggle buka/tutup satu kartu posisi tertentu
+  // Pemetaan relasi hirarki (depth, jalur atasan/ancestors, dan bawahan/descendants) untuk fitur auto-collapse
+  const treeMeta = useMemo(() => {
+    const ancestorsMap = new Map();
+    const descendantsMap = new Map();
+    const depthMap = new Map();
+
+    const traverse = (node, depth, ancestors) => {
+      const id = node.structureID;
+      depthMap.set(id, depth);
+      ancestorsMap.set(id, ancestors);
+
+      const desc = [];
+      if (node.children && node.children.length > 0) {
+        node.children.forEach(child => {
+          desc.push(child.structureID);
+          const childDesc = traverse(child, depth + 1, [...ancestors, id]);
+          desc.push(...childDesc);
+        });
+      }
+      descendantsMap.set(id, desc);
+      return desc;
+    };
+
+    orgTreeRoots.forEach(root => {
+      traverse(root, 0, []);
+    });
+
+    return { ancestorsMap, descendantsMap, depthMap };
+  }, [orgTreeRoots]);
+
+  // Buka/tutup posisi dengan otomatis menutup (auto-collapse) cabang/bagan lain yang sedang terbuka
   const handleToggleNode = useCallback((structureID) => {
     setExpandedIds(prev => {
-      const next = new Set(prev);
-      if (next.has(structureID)) {
+      const isCurrentlyExpanded = prev.has(structureID);
+      const descendants = treeMeta.descendantsMap.get(structureID) || [];
+
+      // Jika sedang terbuka -> tutup node ini beserta seluruh sub-bawahannya
+      if (isCurrentlyExpanded) {
+        const next = new Set(prev);
         next.delete(structureID);
+        descendants.forEach(dId => next.delete(dId));
+        return next;
+      }
+
+      // Jika sedang tertutup -> buka node ini & otomatis tutup cabang/bagan lain yang terbuka
+      const nodeDepth = treeMeta.depthMap.get(structureID) ?? 0;
+      const ancestors = treeMeta.ancestorsMap.get(structureID) || [];
+      const next = new Set();
+
+      if (nodeDepth === 0) {
+        // Jika membuka root (Line 1), tutup root/bagan lain agar fokus pada bagan yang dipilih
+        next.add(structureID);
       } else {
+        // Pertahankan root (Line 1) yang sedang terbuka agar tampilan 2 line teratas tetap utuh,
+        // dan tutup seluruh cabang bawahan (depth >= 1) lain di luar jalur hirarki node yang baru dibuka
+        prev.forEach(openId => {
+          if ((treeMeta.depthMap.get(openId) ?? 0) === 0) {
+            next.add(openId);
+          }
+        });
+        ancestors.forEach(aId => next.add(aId));
         next.add(structureID);
       }
+
       return next;
     });
-  }, []);
+  }, [treeMeta]);
 
-  // Saat data / filter berubah: otomatis tampilkan hanya 2 line teratas (kecuali sedang mencari)
   useEffect(() => {
     if (searchQuery.trim() !== '') {
       handleExpandAll();
@@ -861,7 +894,7 @@ export default function OrganisationStructure() {
     return groups;
   }, [filteredStructures]);
 
-  // Buka Modal Tambah Posisi (otomatis generate Unique ID & kunci Company sesuai user login)
+  // Buka Modal Tambah Posisi
   const handleOpenAddModal = (parentNode = null) => {
     let defaultLineManager = '';
     if (parentNode) {
@@ -897,7 +930,6 @@ export default function OrganisationStructure() {
     setShowAddModal(true);
   };
 
-  // Saat memilih Direct Reporting Line, jika atasan berlevel Executive / Manager / Assistant Manager maka otomatis sesuaikan Line Manager
   const handleReportingLineChange = (val) => {
     const matchedSuperior = structures.find(
       s => getOptionRefValue(s) === val || s.structureID === val || s.job_title === val
@@ -1024,7 +1056,7 @@ export default function OrganisationStructure() {
     URL.revokeObjectURL(url);
   };
 
-  // Fungsi Export ke Excel (.xls) dengan tabel terformat rapi
+  // Fungsi Export ke Excel (.xls)
   const handleExportExcel = () => {
     setShowExportMenu(false);
     if (filteredStructures.length === 0) return;
@@ -1099,7 +1131,7 @@ export default function OrganisationStructure() {
     URL.revokeObjectURL(url);
   };
 
-  // Helper untuk memformat teks multiline (misal poin-poin responsibilities)
+  // Helper untuk memformat teks multiline
   const renderMultilineText = (text) => {
     if (!text || text === '-') return <p className="text-xs text-gray-400 italic">-</p>;
     const lines = text.split(/\r?\n|•/).map(l => l.trim()).filter(Boolean);
@@ -1116,7 +1148,7 @@ export default function OrganisationStructure() {
   };
 
   return (
-    <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-3.5 sm:p-6 relative">
+    <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-3 sm:p-5 relative">
       {/* Toast Notifikasi Sukses */}
       {toastMsg && (
         <div className="fixed bottom-5 right-5 z-50 bg-emerald-600 text-white px-4 py-2.5 rounded-xl shadow-lg text-xs sm:text-sm font-semibold flex items-center gap-2">
@@ -1130,7 +1162,7 @@ export default function OrganisationStructure() {
       {/* Loading Overlay */}
       {isLoading && (
         <div className="absolute inset-0 bg-white bg-opacity-75 z-30 flex flex-col items-center justify-center rounded-2xl backdrop-blur-sm">
-          <svg className="animate-spin h-8 w-8 text-blue-600 mb-2" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+          <svg className="animate-spin h-7 w-7 text-blue-600 mb-2" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
             <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
             <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
           </svg>
@@ -1138,32 +1170,31 @@ export default function OrganisationStructure() {
         </div>
       )}
 
-      {/* Header */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-4 border-b border-gray-100 mb-4 sm:mb-5">
+      {/* Header Compact */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 pb-3 border-b border-gray-100 mb-3.5">
         <div>
-          <div className="flex items-center gap-2.5">
-            <h3 className="text-base sm:text-lg font-bold text-gray-900 leading-tight">
+          <div className="flex items-center gap-2">
+            <h3 className="text-base font-bold text-gray-900 leading-tight">
               {t.title}
             </h3>
-            <span className="bg-blue-50 text-blue-700 border border-blue-200 text-[11px] font-bold px-2.5 py-0.5 rounded-full">
+            <span className="bg-blue-50 text-blue-700 border border-blue-200 text-[10px] font-bold px-2 py-0.5 rounded-full">
               {filteredStructures.length} {t.totalPositions}
             </span>
           </div>
-          <p className="text-xs text-gray-500 mt-0.5">
+          <p className="text-[11px] text-gray-500 mt-0.5">
             {t.subtitle}
           </p>
         </div>
 
-        {/* Action Buttons: View Switcher + Add + Export + Refresh */}
-        <div className="flex flex-wrap items-center gap-2 self-start lg:self-auto">
-          {/* Switch Mode Tampilan */}
-          <div className="flex bg-slate-100 rounded-xl p-1 border border-slate-200/60">
+        {/* Action Buttons */}
+        <div className="flex flex-wrap items-center gap-1.5 self-start lg:self-auto">
+          <div className="flex bg-slate-100 rounded-xl p-0.5 border border-slate-200/60">
             <button
               type="button"
               onClick={() => setViewMode('chart')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+              className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
                 viewMode === 'chart'
-                  ? 'bg-white text-slate-900 shadow-xs'
+                  ? 'bg-white text-slate-900 shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
@@ -1172,9 +1203,9 @@ export default function OrganisationStructure() {
             <button
               type="button"
               onClick={() => setViewMode('department')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+              className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
                 viewMode === 'department'
-                  ? 'bg-white text-slate-900 shadow-xs'
+                  ? 'bg-white text-slate-900 shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
@@ -1182,31 +1213,29 @@ export default function OrganisationStructure() {
             </button>
           </div>
 
-          {/* Tombol Add Posisi */}
           <button
             type="button"
             onClick={() => handleOpenAddModal(null)}
-            className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold transition flex items-center gap-1.5 shadow-xs cursor-pointer active:scale-95"
+            className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold transition flex items-center gap-1 shadow-2xs cursor-pointer active:scale-95"
           >
-            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M12 4v16m8-8H4" />
             </svg>
             <span>{t.btnAdd}</span>
           </button>
 
-          {/* Tombol Export dengan Dropdown (.csv & .xls) */}
           <div className="relative" ref={exportMenuRef}>
             <button
               type="button"
               onClick={() => setShowExportMenu(prev => !prev)}
               disabled={filteredStructures.length === 0}
-              className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-semibold transition flex items-center gap-1.5 shadow-xs cursor-pointer active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
+              className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-semibold transition flex items-center gap-1 shadow-2xs cursor-pointer active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
               </svg>
               <span>{t.btnExport}</span>
-              <svg className={`w-3.5 h-3.5 transition-transform ${showExportMenu ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <svg className={`w-3 h-3 transition-transform ${showExportMenu ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7" />
               </svg>
             </button>
@@ -1233,15 +1262,14 @@ export default function OrganisationStructure() {
             )}
           </div>
 
-          {/* Tombol Refresh */}
           <button
             type="button"
             onClick={handleRefreshAll}
             disabled={isLoading}
-            className="px-3 py-2 border border-gray-200 hover:bg-gray-50 text-gray-700 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 shadow-xs cursor-pointer active:scale-95 disabled:opacity-50"
+            className="px-2.5 py-1.5 border border-gray-200 hover:bg-gray-50 text-gray-700 rounded-xl text-xs font-semibold transition flex items-center gap-1 shadow-2xs cursor-pointer active:scale-95 disabled:opacity-50"
             title={t.btnRefresh}
           >
-            <svg className={`w-4 h-4 ${isLoading ? 'animate-spin text-blue-600' : 'text-gray-500'}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <svg className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin text-blue-600' : 'text-gray-500'}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
             </svg>
             <span className="hidden sm:inline">{isLoading ? t.btnLoading : t.btnRefresh}</span>
@@ -1249,12 +1277,12 @@ export default function OrganisationStructure() {
         </div>
       </div>
 
-      {/* Filter Bar */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-3 mb-5">
+      {/* Filter Bar Compact */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 mb-3.5">
         <select
           value={deptFilter}
           onChange={(e) => setDeptFilter(e.target.value)}
-          className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none text-gray-700 shadow-xs cursor-pointer"
+          className="w-full px-3 py-1.5 bg-white border border-gray-300 rounded-xl text-xs focus:ring-2 focus:ring-blue-500 outline-none text-gray-700 shadow-2xs cursor-pointer"
         >
           <option value="">{t.allDepts}</option>
           {departments.map(d => (
@@ -1265,7 +1293,7 @@ export default function OrganisationStructure() {
         <select
           value={levelFilter}
           onChange={(e) => setLevelFilter(e.target.value)}
-          className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none text-gray-700 shadow-xs cursor-pointer"
+          className="w-full px-3 py-1.5 bg-white border border-gray-300 rounded-xl text-xs focus:ring-2 focus:ring-blue-500 outline-none text-gray-700 shadow-2xs cursor-pointer"
         >
           <option value="">{t.allLevels}</option>
           {jobLevels.map(l => (
@@ -1278,61 +1306,61 @@ export default function OrganisationStructure() {
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
           placeholder={t.searchPh}
-          className="w-full px-3.5 py-2 border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none shadow-xs"
+          className="w-full px-3 py-1.5 border border-gray-300 rounded-xl text-xs focus:ring-2 focus:ring-blue-500 outline-none shadow-2xs"
         />
       </div>
 
       {/* Empty State */}
       {filteredStructures.length === 0 && !isLoading ? (
-        <div className="p-10 text-center text-gray-400 text-sm border border-dashed border-gray-200 rounded-2xl italic">
+        <div className="p-8 text-center text-gray-400 text-xs border border-dashed border-gray-200 rounded-2xl italic">
           {t.noMatch}
         </div>
       ) : viewMode === 'chart' ? (
-        /* VIEW MODE 1: HIERARCHY ORG CHART */
-        <div className="relative border border-gray-200/80 rounded-2xl bg-slate-50/60 overflow-hidden">
-          {/* Top Toolbar: Kontrol Buka/Tutup Level & Zoom */}
-          <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-white/90 backdrop-blur-xs border-b border-gray-200/80">
-            <div className="flex flex-wrap items-center gap-1.5">
+        /* VIEW MODE 1: COMPACT HIERARCHY ORG CHART */
+        <div className="relative border border-gray-200/80 rounded-xl bg-slate-50/60 overflow-hidden">
+          {/* Top Toolbar Compact */}
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 bg-white/90 backdrop-blur-xs border-b border-gray-200/80">
+            <div className="flex flex-wrap items-center gap-1">
               <button
                 type="button"
                 onClick={() => applyTopTwoLines(orgTreeRoots)}
-                className="px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs font-semibold transition cursor-pointer"
+                className="px-2 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-[11px] font-semibold transition cursor-pointer"
               >
                 {t.top2Lines}
               </button>
               <button
                 type="button"
                 onClick={handleExpandAll}
-                className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-gray-100 text-gray-700 border border-gray-200 text-xs font-semibold transition cursor-pointer"
+                className="px-2 py-1 rounded-lg bg-white hover:bg-gray-100 text-gray-700 border border-gray-200 text-[11px] font-semibold transition cursor-pointer"
               >
                 {t.expandAll}
               </button>
               <button
                 type="button"
                 onClick={handleCollapseAll}
-                className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-gray-100 text-gray-700 border border-gray-200 text-xs font-semibold transition cursor-pointer"
+                className="px-2 py-1 rounded-lg bg-white hover:bg-gray-100 text-gray-700 border border-gray-200 text-[11px] font-semibold transition cursor-pointer"
               >
                 {t.collapseAll}
               </button>
             </div>
 
-            {/* Zoom Controls */}
-            <div className="flex items-center gap-1 bg-slate-50 border border-gray-200 rounded-xl p-0.5">
+            {/* Zoom Controls (40% - 130%) */}
+            <div className="flex items-center gap-0.5 bg-slate-50 border border-gray-200 rounded-lg p-0.5">
               <button
                 type="button"
-                onClick={() => setZoomLevel(z => Math.max(0.5, +(z - 0.1).toFixed(1)))}
-                className="w-7 h-7 flex items-center justify-center rounded-lg hover:bg-white text-gray-700 text-sm font-bold cursor-pointer"
+                onClick={() => setZoomLevel(z => Math.max(0.4, +(z - 0.1).toFixed(1)))}
+                className="w-6 h-6 flex items-center justify-center rounded-md hover:bg-white text-gray-700 text-xs font-bold cursor-pointer"
                 title={t.zoomOut}
               >
                 −
               </button>
-              <span className="text-[11px] font-mono font-semibold text-gray-600 px-1.5">
+              <span className="text-[10px] font-mono font-semibold text-gray-600 px-1.5">
                 {Math.round(zoomLevel * 100)}%
               </span>
               <button
                 type="button"
                 onClick={() => setZoomLevel(z => Math.min(1.3, +(z + 0.1).toFixed(1)))}
-                className="w-7 h-7 flex items-center justify-center rounded-lg hover:bg-white text-gray-700 text-sm font-bold cursor-pointer"
+                className="w-6 h-6 flex items-center justify-center rounded-md hover:bg-white text-gray-700 text-xs font-bold cursor-pointer"
                 title={t.zoomIn}
               >
                 +
@@ -1341,7 +1369,7 @@ export default function OrganisationStructure() {
                 <button
                   type="button"
                   onClick={() => setZoomLevel(1)}
-                  className="px-2 h-7 flex items-center justify-center rounded-lg hover:bg-white text-[10px] font-semibold text-blue-600 cursor-pointer"
+                  className="px-1.5 h-6 flex items-center justify-center rounded-md hover:bg-white text-[10px] font-semibold text-blue-600 cursor-pointer"
                   title={t.resetZoom}
                 >
                   Reset
@@ -1350,13 +1378,13 @@ export default function OrganisationStructure() {
             </div>
           </div>
 
-          {/* Scrollable Org Chart Canvas */}
-          <div className="overflow-x-auto p-6 sm:p-10 min-h-[420px]">
+          {/* Scrollable Compact Org Chart Canvas */}
+          <div className="overflow-x-auto p-4 sm:p-5 min-h-[280px]">
             <div
               style={{ transform: `scale(${zoomLevel})`, transformOrigin: 'top center' }}
-              className="transition-transform duration-200 inline-flex flex-col items-center min-w-full gap-10"
+              className="transition-transform duration-200 inline-flex flex-col items-center min-w-full"
             >
-              <div className="flex flex-wrap justify-center gap-8">
+              <div className="flex flex-wrap justify-center gap-4">
                 {orgTreeRoots.map((rootNode, idx) => (
                   <OrgTreeNode
                     key={rootNode.structureID || idx}
@@ -1375,64 +1403,64 @@ export default function OrganisationStructure() {
           </div>
         </div>
       ) : (
-        /* VIEW MODE 2: GROUPED BY DEPARTMENT */
-        <div className="space-y-6">
+        /* VIEW MODE 2: COMPACT GROUPED BY DEPARTMENT */
+        <div className="space-y-4">
           {Object.entries(groupedByDepartment).sort(([a], [b]) => a.localeCompare(b)).map(([dept, items]) => {
             const sortedDeptItems = [...items].sort((a, b) => getJobLevelRank(a.job_level) - getJobLevelRank(b.job_level));
             return (
-              <div key={dept} className="border border-gray-200 rounded-2xl overflow-hidden bg-slate-50/40">
-                <div className="bg-slate-100/80 px-4 py-3 border-b border-gray-200 flex items-center justify-between">
+              <div key={dept} className="border border-gray-200 rounded-xl overflow-hidden bg-slate-50/40">
+                <div className="bg-slate-100/80 px-3.5 py-2 border-b border-gray-200 flex items-center justify-between">
                   <div className="flex items-center gap-2">
-                    <span className="w-2.5 h-2.5 rounded-full bg-blue-600" />
-                    <h4 className="font-bold text-gray-900 text-sm">{dept}</h4>
+                    <span className="w-2 h-2 rounded-full bg-blue-600" />
+                    <h4 className="font-bold text-gray-900 text-xs sm:text-sm">{dept}</h4>
                   </div>
-                  <span className="text-xs font-bold text-gray-600 bg-white px-2.5 py-0.5 rounded-full border border-gray-200">
+                  <span className="text-[10px] font-bold text-gray-600 bg-white px-2 py-0.5 rounded-full border border-gray-200">
                     {sortedDeptItems.length} {t.totalPositions}
                   </span>
                 </div>
 
-                <div className="p-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                <div className="p-3 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2.5">
                   {sortedDeptItems.map((item, idx) => {
                     const managerDisplay = resolvePositionLabel(item.line_manager);
                     return (
                       <div
                         key={item.structureID || idx}
                         onClick={() => setSelectedNode(item)}
-                        className={`bg-white rounded-xl p-4 border transition cursor-pointer hover:shadow-md ${
+                        className={`bg-white rounded-xl p-3 border transition cursor-pointer hover:shadow-sm ${
                           selectedNode?.structureID === item.structureID
                             ? 'border-blue-600 ring-2 ring-blue-100'
                             : 'border-gray-200 hover:border-blue-300'
                         }`}
                       >
-                        <div className="flex items-center justify-between gap-2 mb-2">
-                          <span className="text-[10px] font-mono font-semibold text-gray-500 bg-gray-100 px-2 py-0.5 rounded">
+                        <div className="flex items-center justify-between gap-1.5 mb-1.5">
+                          <span className="text-[9px] font-mono text-gray-400 truncate max-w-[75px]">
                             {item.structureID}
                           </span>
                           {item.job_level !== '-' && (
-                            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${getLevelBadgeStyle(item.job_level)}`}>
+                            <span className={`text-[9px] font-bold px-1.5 py-0.2 rounded-full border truncate ${getLevelBadgeStyle(item.job_level)}`}>
                               {item.job_level}
                             </span>
                           )}
                         </div>
 
-                        <h5 className="text-sm font-bold text-gray-900 mb-1">{item.job_title}</h5>
+                        <h5 className="text-xs font-bold text-gray-900 line-clamp-2 leading-snug">{item.job_title}</h5>
 
-                        <div className="flex flex-wrap gap-1.5 mt-2 text-[11px]">
+                        <div className="flex flex-wrap gap-1 mt-1.5 text-[9px]">
                           {item.job_grade !== '-' && (
-                            <span className="bg-amber-50 text-amber-800 px-2 py-0.5 rounded font-medium">
-                              {t.grade}: {item.job_grade}
+                            <span className="bg-amber-50 text-amber-800 border border-amber-200/70 px-1.5 py-0.2 rounded font-semibold">
+                              {item.job_grade}
                             </span>
                           )}
                           {item.contract_type !== '-' && (
-                            <span className="bg-emerald-50 text-emerald-800 px-2 py-0.5 rounded font-medium">
+                            <span className="bg-emerald-50 text-emerald-800 border border-emerald-200/70 px-1.5 py-0.2 rounded font-medium">
                               {item.contract_type}
                             </span>
                           )}
                         </div>
 
                         {managerDisplay !== '-' && (
-                          <p className="mt-3 pt-2 border-t border-gray-100 text-[11px] text-gray-500 truncate">
-                            {t.reportsTo}: <strong className="text-gray-700">{managerDisplay}</strong>
+                          <p className="mt-2 pt-1.5 border-t border-gray-100 text-[9px] text-gray-400 truncate">
+                            {t.reportsTo}: <strong className="text-gray-600">{managerDisplay}</strong>
                           </p>
                         )}
                       </div>
@@ -1486,15 +1514,13 @@ export default function OrganisationStructure() {
                   <label className="block text-xs font-bold text-gray-700 mb-1">
                     {t.structureId}
                   </label>
-                  <div className="relative">
-                    <input
-                      type="text"
-                      readOnly
-                      disabled
-                      value={formData.structureID}
-                      className="w-full px-3 py-2 bg-slate-100 border border-gray-200 rounded-xl text-xs sm:text-sm text-gray-500 font-mono cursor-not-allowed select-none"
-                    />
-                  </div>
+                  <input
+                    type="text"
+                    readOnly
+                    disabled
+                    value={formData.structureID}
+                    className="w-full px-3 py-2 bg-slate-100 border border-gray-200 rounded-xl text-xs sm:text-sm text-gray-500 font-mono cursor-not-allowed select-none"
+                  />
                 </div>
 
                 {/* company: Terkunci sesuai User Login & Read-Only */}
@@ -1556,7 +1582,7 @@ export default function OrganisationStructure() {
                   </datalist>
                 </div>
 
-                {/* job_level: Dropdown terurut (Executive -> Manager -> Assistant Manager -> Supervisor -> Staff Rank & File paling bawah) */}
+                {/* job_level */}
                 <div>
                   <label className="block text-xs font-bold text-gray-700 mb-1">
                     {t.jobLevel} <span className="text-red-500">*</span>
@@ -1576,7 +1602,7 @@ export default function OrganisationStructure() {
                   </select>
                 </div>
 
-                {/* job_grade: Enum Dropdown dari database salary_structure (JOB GRADE di mana Company = user company) */}
+                {/* job_grade: Enum Dropdown dari database salary_structure */}
                 <div>
                   <label className="block text-xs font-bold text-gray-700 mb-1">
                     {t.jobGrade}
@@ -1597,7 +1623,7 @@ export default function OrganisationStructure() {
                   </select>
                 </div>
 
-                {/* contract_type: Probation diganti dengan Outsource */}
+                {/* contract_type */}
                 <div>
                   <label className="block text-xs font-bold text-gray-700 mb-1">
                     {t.contractType}
@@ -1637,7 +1663,7 @@ export default function OrganisationStructure() {
                   </select>
                 </div>
 
-                {/* Line Manager: Sama seperti Direct Reporting Line namun menampilkan Executive, Manager, dan Assistant Manager */}
+                {/* Line Manager: Executive, Manager, dan Assistant Manager */}
                 <div>
                   <label className="block text-xs font-bold text-gray-700 mb-1">
                     {t.lineManager}
@@ -1717,7 +1743,7 @@ export default function OrganisationStructure() {
         </div>
       )}
 
-      {/* Modal Detail Posisi (Key Responsibilities, Qualifications & Experience, dll.) */}
+      {/* Modal Detail Posisi */}
       {selectedNode && (
         <div
           onClick={() => setSelectedNode(null)}
@@ -1727,7 +1753,6 @@ export default function OrganisationStructure() {
             onClick={(e) => e.stopPropagation()}
             className="bg-white rounded-2xl shadow-xl border border-gray-200 max-w-2xl w-full max-h-[88vh] flex flex-col overflow-hidden"
           >
-            {/* Modal Header */}
             <div className="px-5 py-4 border-b border-gray-100 flex items-start justify-between gap-4 bg-slate-50/70">
               <div>
                 <div className="flex flex-wrap items-center gap-2 mb-1">
@@ -1757,9 +1782,7 @@ export default function OrganisationStructure() {
               </button>
             </div>
 
-            {/* Modal Body */}
             <div className="p-5 overflow-y-auto space-y-5">
-              {/* Grid Metadata */}
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 bg-slate-50 p-3.5 rounded-xl border border-gray-100 text-xs">
                 <div>
                   <span className="text-gray-400 block mb-0.5">{t.jobGrade}</span>
@@ -1787,7 +1810,6 @@ export default function OrganisationStructure() {
                 </div>
               </div>
 
-              {/* Key Responsibilities */}
               <div>
                 <h4 className="text-xs font-bold uppercase tracking-wider text-blue-700 mb-2 flex items-center gap-1.5">
                   <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -1800,7 +1822,6 @@ export default function OrganisationStructure() {
                 </div>
               </div>
 
-              {/* Qualifications & Experience */}
               <div>
                 <h4 className="text-xs font-bold uppercase tracking-wider text-indigo-700 mb-2 flex items-center gap-1.5">
                   <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -1814,7 +1835,6 @@ export default function OrganisationStructure() {
               </div>
             </div>
 
-            {/* Modal Footer: Pintasan Tambah Bawahan + Tutup */}
             <div className="px-5 py-3 border-t border-gray-100 bg-gray-50 flex flex-wrap items-center justify-between gap-2">
               <button
                 type="button"
