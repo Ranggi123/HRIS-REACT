@@ -128,6 +128,156 @@ const getLevelBadgeStyle = (level) => {
   return 'bg-slate-100 text-slate-700 border-slate-200';
 };
 
+// Helper menggambar kotak bersudut membulat pada Canvas (untuk Export PDF)
+const drawRoundedRect = (ctx, x, y, w, h, r) => {
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.lineTo(x + w - radius, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+  ctx.lineTo(x + w, y + h - radius);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+  ctx.lineTo(x + radius, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+  ctx.lineTo(x, y + radius);
+  ctx.quadraticCurveTo(x, y, x + radius, y);
+  ctx.closePath();
+};
+
+// Helper memotong teks menjadi beberapa baris sesuai lebar kartu pada Canvas
+const wrapCanvasText = (ctx, text, maxWidth, maxLines = 2) => {
+  const cleanText = String(text || '-').trim() || '-';
+  const words = cleanText.split(/\s+/);
+  const lines = [];
+  let currentLine = '';
+
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i];
+    const testLine = currentLine ? `${currentLine} ${word}` : word;
+    if (ctx.measureText(testLine).width <= maxWidth) {
+      currentLine = testLine;
+    } else {
+      if (currentLine) {
+        lines.push(currentLine);
+        if (lines.length === maxLines - 1) {
+          const remaining = words.slice(i).join(' ');
+          let truncated = remaining;
+          while (truncated.length > 0 && ctx.measureText(`${truncated}...`).width > maxWidth) {
+            truncated = truncated.slice(0, -1).trim();
+          }
+          lines.push(truncated.length < remaining.length ? `${truncated}...` : remaining);
+          return lines;
+        }
+        currentLine = word;
+      } else {
+        let truncated = word;
+        while (truncated.length > 0 && ctx.measureText(`${truncated}...`).width > maxWidth) {
+          truncated = truncated.slice(0, -1);
+        }
+        lines.push(`${truncated}...`);
+        if (lines.length >= maxLines) return lines;
+        currentLine = '';
+      }
+    }
+  }
+
+  if (currentLine && lines.length < maxLines) {
+    lines.push(currentLine);
+  }
+  return lines.length > 0 ? lines : ['-'];
+};
+
+// Warna palet Canvas sesuai Job Level
+const getCanvasLevelColors = (level) => {
+  const l = (level || '').toLowerCase();
+  if (l === 'executive' || l.includes('c-level') || l.includes('director') || l.includes('ceo') || l.includes('vp')) {
+    return { bg: '#f3e8ff', text: '#6b21a8', border: '#e9d5ff' };
+  }
+  if (l === 'manager' || (!l.includes('assistant') && (l.includes('head') || l.includes('manager') || l.includes('gm')))) {
+    return { bg: '#dbeafe', text: '#1e40af', border: '#bfdbfe' };
+  }
+  if (l === 'assistant manager' || l.includes('assistant manager')) {
+    return { bg: '#e0f2fe', text: '#075985', border: '#bae6fd' };
+  }
+  if (l === 'supervisor' || l.includes('supervisor') || l.includes('coordinator') || l.includes('senior')) {
+    return { bg: '#ccfbf1', text: '#115e59', border: '#99f6e4' };
+  }
+  return { bg: '#f1f5f9', text: '#334155', border: '#e2e8f0' };
+};
+
+// Membungkus gambar JPEG hasil render Canvas menjadi file binary PDF (.pdf) murni tanpa library eksternal
+const buildPdfBlobFromJpegDataUrl = (jpegDataUrl, imgWidthPx, imgHeightPx, pdfWidthPt, pdfHeightPt) => {
+  const base64Data = jpegDataUrl.split(',')[1];
+  const binaryStr = atob(base64Data);
+  const jpegBytes = new Uint8Array(binaryStr.length);
+  for (let i = 0; i < binaryStr.length; i++) {
+    jpegBytes[i] = binaryStr.charCodeAt(i);
+  }
+
+  const encoder = new TextEncoder();
+  const chunks = [];
+  const offsets = {};
+  let byteOffset = 0;
+
+  const pushBytes = (uint8) => {
+    chunks.push(uint8);
+    byteOffset += uint8.byteLength;
+  };
+
+  const pushAscii = (str) => {
+    pushBytes(encoder.encode(str));
+  };
+
+  // PDF 1.4 Header + binary marker
+  pushBytes(new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34, 0x0a, 0x25, 0xff, 0xff, 0xff, 0xff, 0x0a]));
+
+  const wStr = pdfWidthPt.toFixed(2);
+  const hStr = pdfHeightPt.toFixed(2);
+
+  // 1: Catalog
+  offsets[1] = byteOffset;
+  pushAscii('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n');
+
+  // 2: Pages
+  offsets[2] = byteOffset;
+  pushAscii('2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n');
+
+  // 3: Page
+  offsets[3] = byteOffset;
+  pushAscii(
+    `3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${wStr} ${hStr}] ` +
+    `/Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>\nendobj\n`
+  );
+
+  // 4: Image XObject (DCTDecode / JPEG)
+  offsets[4] = byteOffset;
+  pushAscii(
+    `4 0 obj\n<< /Type /XObject /Subtype /Image /Width ${imgWidthPx} /Height ${imgHeightPx} ` +
+    `/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpegBytes.byteLength} >>\nstream\n`
+  );
+  pushBytes(jpegBytes);
+  pushAscii('\nendstream\nendobj\n');
+
+  // 5: Page Content Stream
+  const contentStreamBytes = encoder.encode(`q\n${wStr} 0 0 ${hStr} 0 0 cm\n/Im0 Do\nQ\n`);
+  offsets[5] = byteOffset;
+  pushAscii(`5 0 obj\n<< /Length ${contentStreamBytes.byteLength} >>\nstream\n`);
+  pushBytes(contentStreamBytes);
+  pushAscii('\nendstream\nendobj\n');
+
+  // XRef Table
+  const xrefStart = byteOffset;
+  pushAscii('xref\n0 6\n0000000000 65535 f \n');
+  for (let id = 1; id <= 5; id++) {
+    pushAscii(`${String(offsets[id]).padStart(10, '0')} 00000 n \n`);
+  }
+
+  // Trailer
+  pushAscii(`trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF`);
+
+  return new Blob(chunks, { type: 'application/pdf' });
+};
+
 // Menghitung total seluruh bawahan (langsung + tidak langsung) pada suatu node
 const countAllSubordinates = (node) => {
   if (!node.children || node.children.length === 0) return 0;
@@ -149,7 +299,7 @@ const OrgTreeNode = ({
   const isExpanded = expandedIds.has(node.structureID);
   const isSelected = selectedId === node.structureID;
   const totalSubordinates = useMemo(() => countAllSubordinates(node), [node]);
-  const managerDisplay = resolvePositionLabel(node.line_manager);
+  const reportingDisplay = resolvePositionLabel(node.direct_reporting_line);
 
   return (
     <div className="flex flex-col items-center">
@@ -212,11 +362,11 @@ const OrgTreeNode = ({
           </div>
         )}
 
-        {/* Line Manager Ringkas (1 baris kecil) */}
-        {managerDisplay && managerDisplay !== '-' && (
+        {/* Direct Reporting Line Ringkas (1 baris kecil) */}
+        {reportingDisplay && reportingDisplay !== '-' && (
           <div className="mt-1 pt-1 border-t border-dashed border-gray-100 flex items-center gap-1 text-[9px] text-gray-400">
             <span className="truncate">
-              {t.reportsTo}: <strong className="text-gray-600 font-semibold">{managerDisplay}</strong>
+              {t.reportsTo}: <strong className="text-gray-600 font-semibold">{reportingDisplay}</strong>
             </span>
           </div>
         )}
@@ -333,8 +483,10 @@ export default function OrganisationStructure() {
     subtitle: 'Hirarki jabatan, lini pelaporan, tanggung jawab, dan kualifikasi posisi',
     btnAdd: 'Tambah Posisi',
     btnExport: 'Export',
+    exportPdf: 'Export ke PDF (.pdf)',
     exportCsv: 'Export ke CSV (.csv)',
     exportExcel: 'Export ke Excel (.xls)',
+    pdfExportSuccess: 'Bagan struktur organisasi berhasil di-export ke PDF.',
     btnRefresh: 'Muat Ulang',
     btnLoading: 'Memuat...',
     allDepts: 'Semua Departemen',
@@ -388,8 +540,10 @@ export default function OrganisationStructure() {
     subtitle: 'Position hierarchy, reporting lines, responsibilities, and qualifications',
     btnAdd: 'Add Position',
     btnExport: 'Export',
+    exportPdf: 'Export to PDF (.pdf)',
     exportCsv: 'Export to CSV (.csv)',
     exportExcel: 'Export to Excel (.xls)',
+    pdfExportSuccess: 'Organisation structure chart exported to PDF.',
     btnRefresh: 'Refresh',
     btnLoading: 'Loading...',
     allDepts: 'All Departments',
@@ -399,7 +553,7 @@ export default function OrganisationStructure() {
     viewDept: 'By Department',
     noMatch: 'No organisation structure records matched.',
     grade: 'Grade',
-    reportsTo: 'Manager',
+    reportsTo: 'Reports to',
     showSubShort: 'Subordinates',
     hideSubShort: 'Collapse',
     top2Lines: 'Top 2 Lines',
@@ -659,7 +813,7 @@ export default function OrganisationStructure() {
     return sortJobLevelsHierarchy([...combined]);
   }, [structures]);
 
-  // Deteksi apakah kolom Direct Reporting Line / Line Manager di DB menyimpan structureID atau job_title
+  // Deteksi apakah kolom Direct Reporting Line di DB menyimpan structureID atau job_title
   const usesIdReference = useMemo(() => {
     const idSet = new Set(structures.map(s => s.structureID.toLowerCase()));
     const titleSet = new Set(structures.map(s => s.job_title.toLowerCase()));
@@ -668,14 +822,9 @@ export default function OrganisationStructure() {
 
     structures.forEach(s => {
       const drl = (s.direct_reporting_line || '').trim().toLowerCase();
-      const lm = (s.line_manager || '').trim().toLowerCase();
       if (drl && drl !== '-') {
         if (idSet.has(drl)) idMatches++;
         else if (titleSet.has(drl)) titleMatches++;
-      }
-      if (lm && lm !== '-') {
-        if (idSet.has(lm)) idMatches++;
-        else if (titleSet.has(lm)) titleMatches++;
       }
     });
 
@@ -720,60 +869,105 @@ export default function OrganisationStructure() {
       if (levelFilter && item.job_level !== levelFilter) return false;
       if (searchQuery) {
         const q = searchQuery.toLowerCase();
+        const reportingLabel = resolvePositionLabel(item.direct_reporting_line).toLowerCase();
         const managerLabel = resolvePositionLabel(item.line_manager).toLowerCase();
         const matchTitle = item.job_title.toLowerCase().includes(q);
         const matchId = item.structureID.toLowerCase().includes(q);
+        const matchReporting = item.direct_reporting_line.toLowerCase().includes(q) || reportingLabel.includes(q);
         const matchManager = item.line_manager.toLowerCase().includes(q) || managerLabel.includes(q);
         const matchDept = item.department.toLowerCase().includes(q);
-        if (!matchTitle && !matchId && !matchManager && !matchDept) return false;
+        if (!matchTitle && !matchId && !matchReporting && !matchManager && !matchDept) return false;
       }
       return true;
     });
   }, [structures, deptFilter, levelFilter, searchQuery, resolvePositionLabel]);
 
-  // Membangun struktur pohon (Tree Hierarchy)
+  // Membangun struktur pohon (Tree Hierarchy) MURNI dari kolom Direct Reporting Line (bukan Line Manager)
   const orgTreeRoots = useMemo(() => {
     if (filteredStructures.length === 0) return [];
 
+    const EMPTY_REFS = new Set(['', '-', 'none', 'n/a', 'na', 'null', 'nil', 'top', 'root']);
     const nodeMap = new Map();
     filteredStructures.forEach(item => {
       nodeMap.set(item.structureID.toLowerCase(), { ...item, children: [] });
     });
 
+    const allNodes = [...nodeMap.values()];
+    const parentIdTracker = new Map(); // childIdLower -> parentIdLower (mencegah circular loop)
+
+    const createsCycle = (childIdLower, candidateParentIdLower) => {
+      let cursor = candidateParentIdLower;
+      const visited = new Set();
+      while (cursor) {
+        if (cursor === childIdLower) return true;
+        if (visited.has(cursor)) break;
+        visited.add(cursor);
+        cursor = parentIdTracker.get(cursor);
+      }
+      return false;
+    };
+
     const roots = [];
 
     filteredStructures.forEach(item => {
-      const currentNode = nodeMap.get(item.structureID.toLowerCase());
-      const parentRef = (item.direct_reporting_line || '').trim().toLowerCase();
-      const managerRef = (item.line_manager || '').trim().toLowerCase();
+      const selfIdLower = item.structureID.toLowerCase();
+      const currentNode = nodeMap.get(selfIdLower);
+      const rawParentRef = (item.direct_reporting_line || '').trim();
+      const parentRef = rawParentRef.toLowerCase();
 
       let parentNode = null;
 
-      if (parentRef && parentRef !== '-' && nodeMap.has(parentRef) && parentRef !== item.structureID.toLowerCase()) {
-        parentNode = nodeMap.get(parentRef);
-      }
+      if (!EMPTY_REFS.has(parentRef) && parentRef !== selfIdLower) {
+        // 1. Cocokkan Direct Reporting Line langsung dengan structureID
+        if (nodeMap.has(parentRef)) {
+          parentNode = nodeMap.get(parentRef);
+        }
 
-      if (!parentNode) {
-        for (const candidate of nodeMap.values()) {
-          if (candidate.structureID === item.structureID) continue;
-          const candTitle = candidate.job_title.toLowerCase();
-          const candId = candidate.structureID.toLowerCase();
-          if (
-            (parentRef && parentRef !== '-' && candTitle === parentRef) ||
-            (managerRef && managerRef !== '-' && (candTitle === managerRef || candId === managerRef))
-          ) {
-            parentNode = candidate;
-            break;
+        // 2. Jika bukan structureID, cocokkan dengan job_title (prioritaskan departemen yang sama jika ada jabatan kembar)
+        if (!parentNode) {
+          const strippedRef = parentRef.replace(/\s*\([^)]*\)\s*$/, '').trim();
+          const titleMatches = allNodes.filter(cand => {
+            if (cand.structureID.toLowerCase() === selfIdLower) return false;
+            const candTitle = cand.job_title.trim().toLowerCase();
+            const candTitleWithDept = `${candTitle} (${cand.department.trim().toLowerCase()})`;
+            return (
+              candTitle === parentRef ||
+              candTitle === strippedRef ||
+              candTitleWithDept === parentRef
+            );
+          });
+
+          if (titleMatches.length > 0) {
+            const sameDeptMatch = titleMatches.find(
+              cand => cand.department.trim().toLowerCase() === item.department.trim().toLowerCase()
+            );
+            parentNode = sameDeptMatch || titleMatches[0];
           }
         }
       }
 
-      if (parentNode) {
+      if (parentNode && !createsCycle(selfIdLower, parentNode.structureID.toLowerCase())) {
         parentNode.children.push(currentNode);
+        parentIdTracker.set(selfIdLower, parentNode.structureID.toLowerCase());
       } else {
         roots.push(currentNode);
       }
     });
+
+    // Urutkan posisi sejajar berdasarkan hirarki Job Level lalu Job Title agar bagan rapi
+    const sortNodesRecursive = (nodes) => {
+      nodes.sort((a, b) => {
+        const rankDiff = getJobLevelRank(a.job_level) - getJobLevelRank(b.job_level);
+        if (rankDiff !== 0) return rankDiff;
+        return a.job_title.localeCompare(b.job_title);
+      });
+      nodes.forEach(n => {
+        if (n.children && n.children.length > 0) {
+          sortNodesRecursive(n.children);
+        }
+      });
+    };
+    sortNodesRecursive(roots);
 
     return roots;
   }, [filteredStructures]);
@@ -1131,6 +1325,480 @@ export default function OrganisationStructure() {
     URL.revokeObjectURL(url);
   };
 
+  
+  // Fungsi Export Bagan Struktur Organisasi ke PDF (.pdf)
+  const handleExportPDF = () => {
+    setShowExportMenu(false);
+    if (orgTreeRoots.length === 0) return;
+
+    const CARD_W = 196;
+    const H_GAP = 18;
+    const ROOT_GAP = 32;
+    const V_CONNECTOR = 32;
+    const PAD_X = 40;
+    const HEADER_H = 74;
+    const PAD_TOP = 28;
+    const PAD_BOTTOM = 36;
+
+    // Kanvas sementara untuk mengukur lebar teks secara presisi
+    const measureCanvas = document.createElement('canvas');
+    const mCtx = measureCanvas.getContext('2d');
+
+    const cloneAndMeasure = (node, depth = 0) => {
+      mCtx.font = 'bold 11.5px Inter, system-ui, -apple-system, Segoe UI, Arial, sans-serif';
+      const titleLines = wrapCanvasText(mCtx, node.job_title, CARD_W - 22, 2);
+
+      const hasBadges =
+        (node.job_grade && node.job_grade !== '-') ||
+        (node.contract_type && node.contract_type !== '-');
+      const managerLabel = resolvePositionLabel(node.direct_reporting_line);
+      const hasManager = Boolean(managerLabel && managerLabel !== '-');
+      const hasChildren = Boolean(node.children && node.children.length > 0);
+      const isOpen = hasChildren && expandedIds.has(node.structureID);
+      const totalSub = countAllSubordinates(node);
+
+      // Hitung tinggi kartu secara dinamis sesuai isi elemennya
+      let cardH = 12; // padding atas + accent bar
+      cardH += 18; // baris ID & badge job_level
+      cardH += titleLines.length * 14 + 3; // baris job_title
+      cardH += 14; // baris department
+      if (hasBadges) cardH += 23; // garis pemisah + badge grade/contract
+      if (hasManager) cardH += 19; // garis putus-putus + info atasan
+      if (hasChildren) cardH += 26; // tombol/indikator jumlah bawahan
+      cardH += 8; // padding bawah
+
+      const measuredChildren = isOpen
+        ? node.children.map(ch => cloneAndMeasure(ch, depth + 1))
+        : [];
+
+      let subtreeW = CARD_W;
+      let subtreeH = cardH;
+
+      if (measuredChildren.length > 0) {
+        const childrenTotalW =
+          measuredChildren.reduce((acc, c) => acc + c.subtreeW, 0) +
+          H_GAP * (measuredChildren.length - 1);
+        subtreeW = Math.max(CARD_W, childrenTotalW);
+        const maxChildH = Math.max(...measuredChildren.map(c => c.subtreeH));
+        subtreeH = cardH + V_CONNECTOR + maxChildH;
+      }
+
+      return {
+        ...node,
+        depth,
+        titleLines,
+        hasBadges,
+        managerLabel,
+        hasManager,
+        hasChildren,
+        isOpen,
+        totalSub,
+        cardH,
+        subtreeW,
+        subtreeH,
+        measuredChildren,
+        cardX: 0,
+        cardY: 0,
+        centerX: 0
+      };
+    };
+
+    const measuredRoots = orgTreeRoots.map(r => cloneAndMeasure(r, 0));
+    const totalTreesW =
+      measuredRoots.reduce((acc, r) => acc + r.subtreeW, 0) +
+      ROOT_GAP * Math.max(0, measuredRoots.length - 1);
+    const maxTreeH = Math.max(...measuredRoots.map(r => r.subtreeH));
+
+    const logicalW = Math.max(960, Math.ceil(totalTreesW + PAD_X * 2));
+    const logicalH = Math.max(540, Math.ceil(HEADER_H + PAD_TOP + maxTreeH + PAD_BOTTOM));
+
+    // Hitung koordinat X dan Y setiap kartu secara rekursif
+    const assignPositions = (item, leftX, topY) => {
+      item.cardX = leftX + (item.subtreeW - CARD_W) / 2;
+      item.cardY = topY;
+      item.centerX = item.cardX + CARD_W / 2;
+
+      if (item.measuredChildren.length > 0) {
+        const childrenTotalW =
+          item.measuredChildren.reduce((acc, c) => acc + c.subtreeW, 0) +
+          H_GAP * (item.measuredChildren.length - 1);
+        let curX = leftX + (item.subtreeW - childrenTotalW) / 2;
+        const childY = topY + item.cardH + V_CONNECTOR;
+
+        item.measuredChildren.forEach(ch => {
+          assignPositions(ch, curX, childY);
+          curX += ch.subtreeW + H_GAP;
+        });
+      }
+    };
+
+    let rootStartX = (logicalW - totalTreesW) / 2;
+    const rootStartY = HEADER_H + PAD_TOP;
+    measuredRoots.forEach(r => {
+      assignPositions(r, rootStartX, rootStartY);
+      rootStartX += r.subtreeW + ROOT_GAP;
+    });
+
+    // Buat Canvas beresolusi tinggi (aman terhadap batas maksimum browser)
+    const maxCanvasSide = 14000;
+    const dpr = Math.max(1, Math.min(2.5, maxCanvasSide / Math.max(logicalW, logicalH)));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(logicalW * dpr);
+    canvas.height = Math.round(logicalH * dpr);
+
+    const ctx = canvas.getContext('2d');
+    ctx.scale(dpr, dpr);
+
+    // 1. Background Halaman & Header Dokumen
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(0, 0, logicalW, logicalH);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, logicalW, HEADER_H);
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, HEADER_H);
+    ctx.lineTo(logicalW, HEADER_H);
+    ctx.stroke();
+
+    // Garis aksen atas header
+    ctx.fillStyle = '#1e3a8a';
+    ctx.fillRect(0, 0, logicalW, 4);
+
+    // Judul & Metadata Header Kiri
+    const companyLabel =
+      lockedCompanyValue ||
+      (filteredStructures[0]?.company && filteredStructures[0].company !== '-'
+        ? filteredStructures[0].company
+        : '');
+    const dateDisplay = new Date().toLocaleDateString(currentLang === 'id' ? 'id-ID' : 'en-GB', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric'
+    });
+
+    ctx.fillStyle = '#0f172a';
+    ctx.font = 'bold 18px Inter, system-ui, -apple-system, Segoe UI, Arial, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillText(
+      companyLabel ? `${t.title} — ${companyLabel}` : t.title,
+      PAD_X,
+      34
+    );
+
+    const filterSummaryParts = [`${filteredStructures.length} ${t.totalPositions}`];
+    if (deptFilter) filterSummaryParts.push(`${t.department}: ${deptFilter}`);
+    if (levelFilter) filterSummaryParts.push(`${t.jobLevel}: ${levelFilter}`);
+    filterSummaryParts.push(dateDisplay);
+
+    ctx.fillStyle = '#64748b';
+    ctx.font = '500 11px Inter, system-ui, -apple-system, Segoe UI, Arial, sans-serif';
+    ctx.fillText(filterSummaryParts.join('  •  '), PAD_X, 54);
+
+    // Legenda Warna Level di Kanan Header
+    const legendItems = [
+      { label: 'Executive', bg: '#f3e8ff', text: '#6b21a8', border: '#e9d5ff' },
+      { label: 'Manager', bg: '#dbeafe', text: '#1e40af', border: '#bfdbfe' },
+      { label: 'Asst. Manager', bg: '#e0f2fe', text: '#075985', border: '#bae6fd' },
+      { label: 'Supervisor', bg: '#ccfbf1', text: '#115e59', border: '#99f6e4' },
+      { label: 'Staff', bg: '#f1f5f9', text: '#334155', border: '#e2e8f0' }
+    ];
+    ctx.font = 'bold 9.5px Inter, system-ui, -apple-system, Segoe UI, Arial, sans-serif';
+    let legendRightX = logicalW - PAD_X;
+    for (let i = legendItems.length - 1; i >= 0; i--) {
+      const lg = legendItems[i];
+      const pillW = ctx.measureText(lg.label).width + 16;
+      const pillX = legendRightX - pillW;
+      const pillY = 28;
+      if (pillX > PAD_X + 360) {
+        drawRoundedRect(ctx, pillX, pillY, pillW, 18, 9);
+        ctx.fillStyle = lg.bg;
+        ctx.fill();
+        ctx.strokeStyle = lg.border;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        ctx.fillStyle = lg.text;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(lg.label, pillX + pillW / 2, pillY + 9.5);
+        legendRightX = pillX - 6;
+      }
+    }
+
+    // 2. Gambar Garis Konektor Hirarki terlebih dahulu
+    const drawConnectors = (item) => {
+      if (item.measuredChildren.length > 0) {
+        const startY = item.cardY + item.cardH;
+        const midY = startY + V_CONNECTOR / 2;
+        const endY = startY + V_CONNECTOR;
+
+        ctx.strokeStyle = '#94a3b8';
+        ctx.lineWidth = 1.4;
+
+        // Vertikal turun dari kartu induk
+        ctx.beginPath();
+        ctx.moveTo(item.centerX, startY);
+        ctx.lineTo(item.centerX, midY);
+        ctx.stroke();
+
+        // Horizontal penghubung antar anak
+        if (item.measuredChildren.length > 1) {
+          const firstX = item.measuredChildren[0].centerX;
+          const lastX = item.measuredChildren[item.measuredChildren.length - 1].centerX;
+          ctx.beginPath();
+          ctx.moveTo(firstX, midY);
+          ctx.lineTo(lastX, midY);
+          ctx.stroke();
+        }
+
+        // Vertikal turun ke masing-masing kartu anak
+        item.measuredChildren.forEach(ch => {
+          ctx.beginPath();
+          ctx.moveTo(ch.centerX, midY);
+          ctx.lineTo(ch.centerX, endY);
+          ctx.stroke();
+          drawConnectors(ch);
+        });
+      }
+    };
+    measuredRoots.forEach(drawConnectors);
+
+    // 3. Gambar Kartu Posisi Jabatan
+    const truncateSingleLine = (text, maxW) => {
+      const raw = String(text || '');
+      if (ctx.measureText(raw).width <= maxW) return raw;
+      let s = raw;
+      while (s.length > 0 && ctx.measureText(`${s}...`).width > maxW) {
+        s = s.slice(0, -1);
+      }
+      return `${s}...`;
+    };
+
+    const drawNodeCard = (item) => {
+      const x = item.cardX;
+      const y = item.cardY;
+      const w = CARD_W;
+      const h = item.cardH;
+
+      // Bayangan halus & kotak utama kartu
+      ctx.save();
+      ctx.shadowColor = 'rgba(15, 23, 42, 0.06)';
+      ctx.shadowBlur = 8;
+      ctx.shadowOffsetY = 2;
+      drawRoundedRect(ctx, x, y, w, h, 11);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+      ctx.restore();
+
+      // Clip untuk top accent bar agar mengikuti sudut membulat kartu
+      ctx.save();
+      drawRoundedRect(ctx, x, y, w, h, 11);
+      ctx.clip();
+      ctx.fillStyle =
+        item.depth === 0
+          ? '#4f46e5'
+          : item.depth === 1
+          ? '#3b82f6'
+          : item.hasChildren
+          ? '#14b8a6'
+          : '#cbd5e1';
+      ctx.fillRect(x, y, w, 4);
+      ctx.restore();
+
+      // Border kartu
+      drawRoundedRect(ctx, x, y, w, h, 11);
+      ctx.strokeStyle = '#e2e8f0';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      let curY = y + 12;
+
+      // Baris 1: Structure ID (kiri) & Job Level Pill (kanan)
+      ctx.font = '600 8.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.fillStyle = '#94a3b8';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(truncateSingleLine(item.structureID || '-', 68), x + 10, curY + 6);
+
+      if (item.job_level && item.job_level !== '-') {
+        const lvlColors = getCanvasLevelColors(item.job_level);
+        ctx.font = 'bold 8.5px Inter, system-ui, -apple-system, Segoe UI, Arial, sans-serif';
+        const lvlLabel = truncateSingleLine(item.job_level, 96);
+        const pillW = ctx.measureText(lvlLabel).width + 12;
+        const pillX = x + w - 10 - pillW;
+        drawRoundedRect(ctx, pillX, curY - 1, pillW, 14, 7);
+        ctx.fillStyle = lvlColors.bg;
+        ctx.fill();
+        ctx.strokeStyle = lvlColors.border;
+        ctx.lineWidth = 0.8;
+        ctx.stroke();
+
+        ctx.fillStyle = lvlColors.text;
+        ctx.textAlign = 'center';
+        ctx.fillText(lvlLabel, pillX + pillW / 2, curY + 6.5);
+      }
+
+      curY += 18;
+
+      // Baris 2: Job Title (1-2 baris)
+      ctx.font = 'bold 11.5px Inter, system-ui, -apple-system, Segoe UI, Arial, sans-serif';
+      ctx.fillStyle = '#0f172a';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      item.titleLines.forEach(line => {
+        ctx.fillText(line, x + 10, curY);
+        curY += 14;
+      });
+      curY += 2;
+
+      // Baris 3: Department
+      ctx.font = 'bold 9.5px Inter, system-ui, -apple-system, Segoe UI, Arial, sans-serif';
+      ctx.fillStyle = '#2563eb';
+      ctx.fillText(
+        truncateSingleLine(String(item.department || '').toUpperCase(), w - 20),
+        x + 10,
+        curY
+      );
+      curY += 15;
+
+      // Baris 4: Badges (Job Grade & Contract Type)
+      if (item.hasBadges) {
+        ctx.strokeStyle = '#f1f5f9';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(x + 10, curY);
+        ctx.lineTo(x + w - 10, curY);
+        ctx.stroke();
+        curY += 5;
+
+        let badgeX = x + 10;
+        ctx.font = 'bold 8.5px Inter, system-ui, -apple-system, Segoe UI, Arial, sans-serif';
+        ctx.textBaseline = 'middle';
+
+        if (item.job_grade && item.job_grade !== '-') {
+          const gText = truncateSingleLine(item.job_grade, 72);
+          const gW = ctx.measureText(gText).width + 10;
+          drawRoundedRect(ctx, badgeX, curY, gW, 14, 4);
+          ctx.fillStyle = '#fffbeb';
+          ctx.fill();
+          ctx.strokeStyle = '#fde68a';
+          ctx.lineWidth = 0.8;
+          ctx.stroke();
+
+          ctx.fillStyle = '#92400e';
+          ctx.textAlign = 'center';
+          ctx.fillText(gText, badgeX + gW / 2, curY + 7.5);
+          badgeX += gW + 5;
+        }
+
+        if (item.contract_type && item.contract_type !== '-') {
+          const maxContractW = Math.max(40, x + w - 10 - badgeX - 10);
+          const cText = truncateSingleLine(item.contract_type, maxContractW);
+          const cW = ctx.measureText(cText).width + 10;
+          drawRoundedRect(ctx, badgeX, curY, cW, 14, 4);
+          ctx.fillStyle = '#ecfdf5';
+          ctx.fill();
+          ctx.strokeStyle = '#a7f3d0';
+          ctx.lineWidth = 0.8;
+          ctx.stroke();
+
+          ctx.fillStyle = '#065f46';
+          ctx.textAlign = 'center';
+          ctx.fillText(cText, badgeX + cW / 2, curY + 7.5);
+        }
+
+        curY += 18;
+      }
+
+      // Baris 5: Line Manager Info
+      if (item.hasManager) {
+        ctx.save();
+        ctx.setLineDash([2, 2]);
+        ctx.strokeStyle = '#e2e8f0';
+        ctx.lineWidth = 0.8;
+        ctx.beginPath();
+        ctx.moveTo(x + 10, curY);
+        ctx.lineTo(x + w - 10, curY);
+        ctx.stroke();
+        ctx.restore();
+        curY += 5;
+
+        ctx.font = '500 8.5px Inter, system-ui, -apple-system, Segoe UI, Arial, sans-serif';
+        ctx.fillStyle = '#64748b';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        const mgrLine = truncateSingleLine(`${t.reportsTo}: ${item.managerLabel}`, w - 20);
+        ctx.fillText(mgrLine, x + 10, curY);
+        curY += 14;
+      }
+
+      // Baris 6: Footer Jumlah Bawahan
+      if (item.hasChildren) {
+        curY += 2;
+        const barH = 18;
+        drawRoundedRect(ctx, x + 10, curY, w - 20, barH, 6);
+        ctx.fillStyle = item.isOpen ? '#eff6ff' : '#f8fafc';
+        ctx.fill();
+        ctx.strokeStyle = item.isOpen ? '#bfdbfe' : '#e2e8f0';
+        ctx.lineWidth = 0.8;
+        ctx.stroke();
+
+        ctx.font = 'bold 8.5px Inter, system-ui, -apple-system, Segoe UI, Arial, sans-serif';
+        ctx.fillStyle = item.isOpen ? '#1d4ed8' : '#475569';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        const statusSymbol = item.isOpen ? '−' : '+';
+        ctx.fillText(`${statusSymbol} ${t.showSubShort}`, x + 16, curY + barH / 2 + 0.5);
+
+        const countText =
+          item.totalSub > item.children.length
+            ? `${item.children.length}/${item.totalSub}`
+            : `${item.children.length}`;
+        ctx.textAlign = 'right';
+        ctx.fillText(countText, x + w - 16, curY + barH / 2 + 0.5);
+      }
+
+      item.measuredChildren.forEach(drawNodeCard);
+    };
+
+    measuredRoots.forEach(drawNodeCard);
+
+    // 4. Konversi Canvas ke PDF proporsional (aman di bawah batas 14.400 pt PDF 1.4)
+    let pdfW = logicalW * 0.75;
+    let pdfH = logicalH * 0.75;
+    const maxPdfPt = 13800;
+    if (pdfW > maxPdfPt || pdfH > maxPdfPt) {
+      const ratio = maxPdfPt / Math.max(pdfW, pdfH);
+      pdfW *= ratio;
+      pdfH *= ratio;
+    }
+
+    const jpegDataUrl = canvas.toDataURL('image/jpeg', 0.95);
+    const pdfBlob = buildPdfBlobFromJpegDataUrl(
+      jpegDataUrl,
+      canvas.width,
+      canvas.height,
+      pdfW,
+      pdfH
+    );
+
+    const url = URL.createObjectURL(pdfBlob);
+    const link = document.createElement('a');
+    const dateStr = new Date().toISOString().slice(0, 10);
+    link.href = url;
+    link.download = `organisation_structure_chart_${dateStr}.pdf`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+
+    setToastMsg(t.pdfExportSuccess);
+    setTimeout(() => setToastMsg(''), 3000);
+  };
+
   // Helper untuk memformat teks multiline
   const renderMultilineText = (text) => {
     if (!text || text === '-') return <p className="text-xs text-gray-400 italic">-</p>;
@@ -1241,7 +1909,15 @@ export default function OrganisationStructure() {
             </button>
 
             {showExportMenu && (
-              <div className="absolute right-0 mt-1.5 w-48 bg-white rounded-xl shadow-lg border border-gray-200 py-1.5 z-30">
+              <div className="absolute right-0 mt-1.5 w-52 bg-white rounded-xl shadow-lg border border-gray-200 py-1.5 z-30">
+                <button
+                  type="button"
+                  onClick={handleExportPDF}
+                  className="w-full px-3.5 py-2 text-left text-xs font-semibold text-gray-700 hover:bg-rose-50 hover:text-rose-700 flex items-center gap-2 transition cursor-pointer"
+                >
+                  <span className="w-2 h-2 rounded-full bg-rose-500" />
+                  <span>{t.exportPdf}</span>
+                </button>
                 <button
                   type="button"
                   onClick={handleExportExcel}
@@ -1421,7 +2097,7 @@ export default function OrganisationStructure() {
 
                 <div className="p-3 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2.5">
                   {sortedDeptItems.map((item, idx) => {
-                    const managerDisplay = resolvePositionLabel(item.line_manager);
+                    const managerDisplay = resolvePositionLabel(item.direct_reporting_line);
                     return (
                       <div
                         key={item.structureID || idx}
