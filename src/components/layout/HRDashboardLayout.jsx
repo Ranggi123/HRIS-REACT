@@ -298,9 +298,17 @@ export default function HRDashboardLayout() {
         <div>
           <div className="flex items-center justify-between px-6 pt-7 pb-6">
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-white/20 backdrop-blur-xs flex items-center justify-center shadow-inner border border-white/25">
-                <LayoutDashboard className="w-5 h-5 text-white" />
-              </div>
+              <Link to="/" className="flex-shrink-0 group" title="HRIS Portal">
+                <img
+                  src="/geminilogo.jpg"
+                  alt="HRIS Logo"
+                  className="w-10 h-10 rounded-xl object-contain shadow-md group-hover:scale-105 transition-transform bg-white border-2 border-white"
+                  onError={(e) => {
+                    e.target.onerror = null;
+                    e.target.src = "https://cdn-icons-png.flaticon.com/128/1946/1946488.png";
+                  }}
+                />
+              </Link>
               <div>
                 <span className="text-lg font-extrabold tracking-wider block leading-none">HRIS</span>
                 <span className="text-[10px] text-indigo-200 font-medium tracking-widest uppercase">HR Portal</span>
