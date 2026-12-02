@@ -572,20 +572,28 @@ export default function SalaryStructure() {
   };
 
   const yearOptions = useMemo(() => {
-    return [...new Set(salaryRows.map((r) => r.year).filter(Boolean))].sort((a, b) => b - a);
-  }, [salaryRows]);
+    const compLower = (userCompany || '').trim().toLowerCase();
+    const companyScopedRows = compLower
+      ? salaryRows.filter((r) => (r.company || '').trim().toLowerCase() === compLower)
+      : salaryRows;
+    return [...new Set(companyScopedRows.map((r) => r.year).filter(Boolean))].sort((a, b) => b - a);
+  }, [salaryRows, userCompany]);
 
   const filteredSalaries = useMemo(() => {
+    const compLower = (userCompany || '').trim().toLowerCase();
     return salaryRows.filter((row) => {
+      if (compLower && (row.company || '').trim().toLowerCase() !== compLower) return false;
       if (yearFilter && String(row.year) !== String(yearFilter)) return false;
       return true;
     });
-  }, [salaryRows, yearFilter]);
+  }, [salaryRows, yearFilter, userCompany]);
 
   const gradeHeadcountData = useMemo(() => {
     const counts = {};
+    const compLower = (userCompany || '').trim().toLowerCase();
 
     employees.forEach((emp) => {
+      if (compLower && (emp.company || '').trim().toLowerCase() !== compLower) return;
       const s = (emp.status || '').toLowerCase();
       if (s.includes('inactive') || s.includes('resign') || s.includes('off')) return;
 
@@ -608,21 +616,25 @@ export default function SalaryStructure() {
   const clickedGradeEmployees = useMemo(() => {
     if (!clickedGrade) return [];
     const targetGrade = clickedGrade.toLowerCase();
+    const compLower = (userCompany || '').trim().toLowerCase();
     return employees
       .filter((emp) => {
+        if (compLower && (emp.company || '').trim().toLowerCase() !== compLower) return false;
         const s = (emp.status || '').toLowerCase();
         if (s.includes('inactive') || s.includes('resign') || s.includes('off')) return false;
         return (emp.grade || 'Unassigned').toLowerCase() === targetGrade;
       })
       .sort((a, b) => a.name.localeCompare(b.name));
-  }, [clickedGrade, employees]);
+  }, [clickedGrade, employees, userCompany]);
 
   const handleGradeBarClick = (gradeName) => {
     setClickedGrade((prev) => (prev.toLowerCase() === gradeName.toLowerCase() ? '' : gradeName));
   };
 
   const umkTrendData = useMemo(() => {
+    const compLower = (userCompany || '').trim().toLowerCase();
     const baseRows = salaryRows.filter((r) => {
+      if (compLower && (r.company || '').trim().toLowerCase() !== compLower) return false;
       if (yearFilter && String(r.year) !== String(yearFilter)) return false;
       return true;
     });
