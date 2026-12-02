@@ -198,9 +198,13 @@ export default function HumanResourcesDashboard() {
           workEmail: getCleanProp(emp, ['Employee work email', 'work_email', 'work email'], '').toLowerCase(),
           phone: getCleanProp(emp, ['phone number', 'phone_number', 'phone', 'telepon', 'no hp'], '-'),
           status: getCleanProp(emp, ['status', 'Status', 'STATUS'], 'Active'),
-          rawStatus: getCleanProp(emp, ['status', 'Status', 'STATUS'], ''),
+          rawStatus: getCleanProp(
+            emp,
+            ['status', 'Status', 'STATUS', 'employee status', 'employee_status', 'employment status', 'employment_status', 'emp_status', 'status karyawan', 'status_karyawan'],
+            ''
+          ),
           gender: getCleanProp(emp, ['gender', 'Gender', 'jenis kelamin', 'sex'], ''),
-          dob: getCleanProp(emp, ['date of birth', 'dob', 'birthday', 'tanggal lahir', 'birth_date'], ''),
+          dob: getCleanProp(emp, ['date of birth', 'dob', 'birthday', 'tanggal lahir', 'tgl lahir', 'birth_date'], ''),
           joinDate: getCleanProp(emp, [
             'join date', 'join_date', 'Join Date', 'date_of_joining', 'date of joining', 'tanggal masuk'
           ], ''),
@@ -654,26 +658,48 @@ export default function HumanResourcesDashboard() {
       .sort((a, b) => (b.parsedDate?.getTime() || 0) - (a.parsedDate?.getTime() || 0));
   }, [leaveRequests, calDate]);
 
-  // Birthdays (status Active / Off-Boarding, company sama, mengikuti bulan kalender)
+  // Birthdays (hanya status Active atau Off-Boarding di employee_directory, company sama, mengikuti bulan kalender)
   const birthdayEmployees = useMemo(() => {
     const targetMonth = calDate.getMonth() + 1;
+    const monthMap = {
+      jan: 1, feb: 2, mar: 3, apr: 4, may: 5, mei: 5, jun: 6,
+      jul: 7, aug: 8, agu: 8, agt: 8, sep: 9, oct: 10, okt: 10, nov: 11, dec: 12, des: 12
+    };
+
     return employees
       .map(emp => {
-        const statusRaw = emp.status.toLowerCase().replace(/[\s_-]/g, '');
-        if (statusRaw !== 'active' && statusRaw !== 'offboarding') return null;
-        if (!emp.dob) return null;
+        const statusClean = normalizeText(emp.rawStatus).replace(/[^a-z0-9]/g, '');
+        if (statusClean !== 'active' && statusClean !== 'offboarding') return null;
+
+        const dobStr = String(emp.dob || '').trim();
+        if (!dobStr || dobStr === '-') return null;
 
         let bMonth = null;
         let bDay = null;
-        const parsed = new Date(emp.dob);
-        if (!isNaN(parsed.getTime())) {
-          bMonth = parsed.getMonth() + 1;
-          bDay = parsed.getDate();
+
+        const mIso = dobStr.match(/^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})/);
+        const mMon = dobStr.match(/^(\d{1,2})[-\/\s]([A-Za-z]{3,})[-\/\s](\d{4})/);
+
+        if (mIso) {
+          bMonth = parseInt(mIso[2], 10);
+          bDay = parseInt(mIso[3], 10);
+        } else if (mMon) {
+          const mKey = mMon[2].slice(0, 3).toLowerCase();
+          if (Object.prototype.hasOwnProperty.call(monthMap, mKey)) {
+            bDay = parseInt(mMon[1], 10);
+            bMonth = monthMap[mKey];
+          }
         } else {
-          const mSlash = emp.dob.match(/^(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})/);
-          if (mSlash) {
-            bDay = parseInt(mSlash[1], 10);
-            bMonth = parseInt(mSlash[2], 10);
+          const parsed = new Date(dobStr);
+          if (!isNaN(parsed.getTime())) {
+            bMonth = parsed.getMonth() + 1;
+            bDay = parsed.getDate();
+          } else {
+            const mSlash = dobStr.match(/^(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})/);
+            if (mSlash) {
+              bDay = parseInt(mSlash[1], 10);
+              bMonth = parseInt(mSlash[2], 10);
+            }
           }
         }
 
