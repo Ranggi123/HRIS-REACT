@@ -737,7 +737,7 @@ export default function SalaryStructure() {
     const yTicks = [0, 0.5, 1].map((ratio) => ({
       ratio,
       y: padTop + plotH - ratio * plotH,
-      rightVal: `${Math.round(100 * ratio)}%`,
+      rightVal: '',
     }));
 
     return {
@@ -1024,7 +1024,7 @@ export default function SalaryStructure() {
             </div>
             <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-rose-700 shrink-0">
               <span className="w-2 h-2 rounded-2xs bg-rose-700 inline-block" />
-              Cumulative %
+              UMK Trend (Rp)
             </span>
           </div>
 
@@ -1061,22 +1061,7 @@ export default function SalaryStructure() {
                     </g>
                   ))}
 
-                  <line
-                    x1={umkParetoSvg.padLeft}
-                    y1={umkParetoSvg.cutoff80Y}
-                    x2={umkParetoSvg.width - umkParetoSvg.padRight}
-                    y2={umkParetoSvg.cutoff80Y}
-                    stroke="#84cc16"
-                    strokeWidth="1.4"
-                  />
-                  <text
-                    x={umkParetoSvg.width - umkParetoSvg.padRight - 4}
-                    y={umkParetoSvg.cutoff80Y - 3}
-                    textAnchor="end"
-                    className="fill-lime-600 text-[8.5px] font-bold"
-                  >
-                    80% Cut off
-                  </text>
+
 
                   {umkParetoSvg.points.map((pt) => (
                     <g key={pt.year}>
@@ -1092,9 +1077,9 @@ export default function SalaryStructure() {
                         x={pt.cx}
                         y={pt.barY - 4}
                         textAnchor="middle"
-                        className="fill-gray-800 text-[9.5px] font-bold"
+                        className="fill-gray-800 text-[8.5px] font-bold"
                       >
-                        {pt.growthPct > 0 ? `+${pt.growthPct}%` : `${pt.growthPct}%`}
+                        {formatRupiah(pt.diff > 0 ? pt.diff : pt.umkNow)}
                       </text>
                       <text
                         x={pt.cx}
@@ -1124,7 +1109,7 @@ export default function SalaryStructure() {
                         height="6"
                         fill="#b91c1c"
                       />
-                      <title>{`${pt.year}: ${formatRupiah(pt.umkLast)} -> ${formatRupiah(pt.umkNow)} (${pt.cumulativePct}% cumulative)`}</title>
+                      <title>{`${pt.year}: ${formatRupiah(pt.umkLast)} -> ${formatRupiah(pt.umkNow)} (${formatRupiah(pt.diff)})`}</title>
                     </g>
                   ))}
                 </svg>
