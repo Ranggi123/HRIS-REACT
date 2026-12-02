@@ -509,11 +509,12 @@ const buildMonthCells = (year, month) => {
 };
 
 // Panel Kalender Bulanan:
-// - Mobile (<640px): 1 kartu penuh pas sesuai bingkai putih belakangnya tanpa efek 3D/scale/blur
+// - Mobile (<640px): 1 kartu penuh pas sesuai bingkai putih belakangnya dengan transisi melingkar/geser halus (tanpa blur)
 // - Tablet & Desktop (>=640px): 3D Carousel dengan kalender kiri & kanan diperkecil + transparan
 const MonthCalendarPanel = memo(function MonthCalendarPanel({
   serial,
   diff,
+  navDir,
   isMobile,
   monthsLabel,
   daysInitial,
@@ -533,18 +534,34 @@ const MonthCalendarPanel = memo(function MonthCalendarPanel({
 
   const cells = useMemo(() => buildMonthCells(year, month), [year, month]);
 
-  // Di mobile, hanya render bulan aktif (diff === 0) agar tidak bertumpuk/berbayang & pas bingkai
-  if (isMobile && !isCenter) {
+  // Di mobile, render bulan aktif (diff === 0) dan bulan yang baru keluar/masuk agar efek putar/geser tetap terlihat
+  if (isMobile && Math.abs(diff) > 1) {
     return null;
   }
 
   const getCarouselStyle = () => {
     if (isMobile) {
+      if (diff === 0) {
+        return {
+          transform: 'translateX(0%) rotate(0deg)',
+          opacity: 1,
+          zIndex: 20,
+          pointerEvents: 'auto',
+        };
+      }
+      if (diff === -1) {
+        return {
+          transform: 'translateX(-106%) rotate(-8deg)',
+          opacity: 0,
+          zIndex: 10,
+          pointerEvents: 'none',
+        };
+      }
       return {
-        transform: 'none',
-        opacity: 1,
+        transform: 'translateX(106%) rotate(8deg)',
+        opacity: 0,
         zIndex: 10,
-        pointerEvents: 'auto',
+        pointerEvents: 'none',
       };
     }
     if (diff === 0) {
@@ -591,10 +608,8 @@ const MonthCalendarPanel = memo(function MonthCalendarPanel({
     <div
       style={{
         gridArea: '1 / 1',
-        transition: isMobile
-          ? 'none'
-          : 'transform 520ms cubic-bezier(0.22, 1, 0.36, 1), opacity 520ms cubic-bezier(0.22, 1, 0.36, 1)',
-        willChange: isMobile ? 'auto' : 'transform, opacity',
+        transition: 'transform 460ms cubic-bezier(0.22, 1, 0.36, 1), opacity 420ms ease',
+        willChange: 'transform, opacity',
         backfaceVisibility: 'hidden',
         WebkitFontSmoothing: 'antialiased',
         ...getCarouselStyle(),
@@ -1850,24 +1865,29 @@ export default function PublicHoliday() {
     printWin.document.close();
   }, [getExportRows, userCompanyDisplay, currentYear, t.title]);
 
-  // Navigasi 3D Carousel Kalender
+  const [navDir, setNavDir] = useState(0); // -1 prev, +1 next
+
+  // Navigasi 3D Carousel Kalender & Efek Putar Halus di Mobile
   const handlePrevMonth = useCallback(() => {
+    setNavDir(-1);
     setSelectedDateKey(null);
     setShowDateDetailModal(false);
     setActiveSerial((s) => s - 1);
   }, []);
 
   const handleNextMonth = useCallback(() => {
+    setNavDir(1);
     setSelectedDateKey(null);
     setShowDateDetailModal(false);
     setActiveSerial((s) => s + 1);
   }, []);
 
   const handleActivateSideMonth = useCallback((targetSerial) => {
+    setNavDir(targetSerial > activeSerial ? 1 : -1);
     setSelectedDateKey(null);
     setShowDateDetailModal(false);
     setActiveSerial(targetSerial);
-  }, []);
+  }, [activeSerial]);
 
   const handleGoToday = useCallback(() => {
     setSelectedDateKey(null);
@@ -2154,6 +2174,7 @@ export default function PublicHoliday() {
                 key={serial}
                 serial={serial}
                 diff={serial - activeSerial}
+                navDir={navDir}
                 isMobile={isMobile}
                 monthsLabel={t.months}
                 daysInitial={t.daysInitial}
