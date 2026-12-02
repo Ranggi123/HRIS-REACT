@@ -50,7 +50,6 @@ const getPropCaseInsensitive = (obj, candidateNames, fallback = '') => {
 
 export default function SalaryStructure() {
   const context = useOutletContext() || {};
-  const currentUser = context.currentUser;
   const currentLang = context.currentLang || 'id';
 
   const t = currentLang === 'en' ? {
@@ -59,18 +58,15 @@ export default function SalaryStructure() {
     refresh: 'Refresh',
     loading: 'Loading...',
     loadingRec: 'Loading salary structure records...',
-    allCompanies: 'All Companies',
     allYears: 'All Years',
-    allGrades: 'All Job Grades',
-    searchPh: 'Search Salary ID, Job Level, Grade, Company...',
     headcountChartTitle: 'Employees per Job Grade',
-    headcountChartSub: 'Click a grade bar to view the employee list for that grade',
+    headcountChartSub: 'Click a bar to see employee names',
     empUnit: 'employees',
     selectedGradeEmpTitle: 'Employees in Grade',
     closeGradeList: 'Close',
     noEmpInGrade: 'No active employees in this grade.',
     umkChartTitle: 'UMK Increase Trend',
-    umkChartSub: 'Pareto / cumulative UMK increase trend with UMK Last Year vs UMK Now',
+    umkChartSub: 'Pareto & cumulative UMK increase',
     umkLastYearLabel: 'UMK Last Year',
     umkNowLabel: 'UMK Now',
     listTitle: 'Salary Structure List',
@@ -98,18 +94,15 @@ export default function SalaryStructure() {
     refresh: 'Muat Ulang',
     loading: 'Memuat...',
     loadingRec: 'Memuat data salary structure...',
-    allCompanies: 'Semua Company',
     allYears: 'Semua Tahun',
-    allGrades: 'Semua Job Grade',
-    searchPh: 'Cari Salary ID, Job Level, Grade, Company...',
     headcountChartTitle: 'Jumlah Karyawan per Grade',
-    headcountChartSub: 'Klik batang grade untuk melihat daftar nama employee pada grade tersebut',
+    headcountChartSub: 'Klik batang untuk melihat nama employee',
     empUnit: 'karyawan',
     selectedGradeEmpTitle: 'Daftar Employee pada Grade',
     closeGradeList: 'Tutup',
     noEmpInGrade: 'Tidak ada data employee aktif pada grade ini.',
     umkChartTitle: 'Grafik Kenaikan UMK',
-    umkChartSub: 'Grafik kenaikan UMK dengan garis persentase kumulatif & perbandingan UMK',
+    umkChartSub: 'Kenaikan UMK & garis kumulatif',
     umkLastYearLabel: 'UMK Last Year',
     umkNowLabel: 'UMK Now',
     listTitle: 'Daftar Salary Structure',
@@ -137,20 +130,11 @@ export default function SalaryStructure() {
   const [employees, setEmployees] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
 
-  const [companyFilter, setCompanyFilter] = useState('');
   const [yearFilter, setYearFilter] = useState('');
-  const [gradeFilter, setGradeFilter] = useState('');
   const [clickedGrade, setClickedGrade] = useState('');
-  const [searchQuery, setSearchQuery] = useState('');
 
   const fetchData = useCallback(async () => {
     setIsLoading(true);
-    const userCompany = getPropCaseInsensitive(
-      currentUser,
-      ['company', 'Company Name', 'companyuid', 'company_uid'],
-      ''
-    ).trim().toLowerCase();
-
     try {
       for (const tbl of TABLE_SALARY_STRUCTURE) {
         const { data, error } = await supabase.from(tbl).select('*').limit(3000);
@@ -227,17 +211,6 @@ export default function SalaryStructure() {
           });
 
           setSalaryRows(normalized);
-          if (userCompany) {
-            const matchedCompany = normalized.find(
-              (r) =>
-                r.company.toLowerCase() === userCompany ||
-                r.company.toLowerCase().includes(userCompany) ||
-                userCompany.includes(r.company.toLowerCase())
-            );
-            if (matchedCompany && matchedCompany.company !== '-') {
-              setCompanyFilter((prev) => prev || matchedCompany.company);
-            }
-          }
           break;
         }
       }
@@ -263,47 +236,22 @@ export default function SalaryStructure() {
     } finally {
       setIsLoading(false);
     }
-  }, [currentUser]);
+  }, []);
 
   useEffect(() => {
     fetchData();
   }, [fetchData]);
 
-  const companyOptions = useMemo(() => {
-    return [...new Set(salaryRows.map((r) => r.company).filter((c) => c && c !== '-'))].sort();
-  }, [salaryRows]);
-
   const yearOptions = useMemo(() => {
     return [...new Set(salaryRows.map((r) => r.year).filter(Boolean))].sort((a, b) => b - a);
   }, [salaryRows]);
 
-  const gradeOptions = useMemo(() => {
-    const fromSalary = salaryRows.map((r) => r.jobGrade).filter(Boolean);
-    const fromEmp = employees.map((e) => e.grade).filter(Boolean);
-    return [...new Set([...fromSalary, ...fromEmp])].sort();
-  }, [salaryRows, employees]);
-
   const filteredSalaries = useMemo(() => {
     return salaryRows.filter((row) => {
-      if (companyFilter && row.company.toLowerCase() !== companyFilter.toLowerCase()) return false;
       if (yearFilter && String(row.year) !== String(yearFilter)) return false;
-      if (gradeFilter && row.jobGrade.toLowerCase() !== gradeFilter.toLowerCase()) return false;
-      if (searchQuery) {
-        const q = searchQuery.toLowerCase();
-        const haystack = [
-          row.salaryId,
-          row.company,
-          row.year,
-          row.jobLevel,
-          row.jobGrade,
-        ]
-          .join(' ')
-          .toLowerCase();
-        if (!haystack.includes(q)) return false;
-      }
       return true;
     });
-  }, [salaryRows, companyFilter, yearFilter, gradeFilter, searchQuery]);
+  }, [salaryRows, yearFilter]);
 
   // 1. Diagram Batang Jumlah Karyawan per Grade (0 di-hide)
   const gradeHeadcountData = useMemo(() => {
@@ -313,25 +261,17 @@ export default function SalaryStructure() {
       const s = (emp.status || '').toLowerCase();
       if (s.includes('inactive') || s.includes('resign') || s.includes('off')) return;
 
-      if (companyFilter) {
-        const empComp = (emp.company || '').toLowerCase();
-        const targetComp = companyFilter.toLowerCase();
-        if (empComp && empComp !== targetComp && !empComp.includes(targetComp) && !targetComp.includes(empComp)) {
-          return;
-        }
-      }
-
       const g = emp.grade || 'Unassigned';
       counts[g] = (counts[g] || 0) + 1;
     });
 
     const entries = Object.entries(counts)
-      .filter(([g, count]) => count > 0 && (!gradeFilter || g.toLowerCase() === gradeFilter.toLowerCase()))
+      .filter(([, count]) => count > 0)
       .map(([grade, count]) => ({ grade, count }));
 
     entries.sort((a, b) => a.grade.localeCompare(b.grade, undefined, { numeric: true, sensitivity: 'base' }));
     return entries;
-  }, [employees, companyFilter, gradeFilter]);
+  }, [employees]);
 
   const maxHeadcount = useMemo(() => {
     return Math.max(1, ...gradeHeadcountData.map((d) => d.count));
@@ -344,29 +284,18 @@ export default function SalaryStructure() {
       .filter((emp) => {
         const s = (emp.status || '').toLowerCase();
         if (s.includes('inactive') || s.includes('resign') || s.includes('off')) return false;
-
-        if ((emp.grade || 'Unassigned').toLowerCase() !== targetGrade) return false;
-
-        if (companyFilter) {
-          const empComp = (emp.company || '').toLowerCase();
-          const targetComp = companyFilter.toLowerCase();
-          if (empComp && empComp !== targetComp && !empComp.includes(targetComp) && !targetComp.includes(empComp)) {
-            return false;
-          }
-        }
-        return true;
+        return (emp.grade || 'Unassigned').toLowerCase() === targetGrade;
       })
       .sort((a, b) => a.name.localeCompare(b.name));
-  }, [clickedGrade, employees, companyFilter]);
+  }, [clickedGrade, employees]);
 
   const handleGradeBarClick = (gradeName) => {
     setClickedGrade((prev) => (prev.toLowerCase() === gradeName.toLowerCase() ? '' : gradeName));
   };
 
-  // Grafik Kenaikan UMK (Gaya Pareto / Bar + Cumulative Line + 80% Cut off)
+  // 2. Grafik Kenaikan UMK (Gaya Pareto / Bar + Cumulative Line + 80% Cut off)
   const umkTrendData = useMemo(() => {
     const baseRows = salaryRows.filter((r) => {
-      if (companyFilter && r.company.toLowerCase() !== companyFilter.toLowerCase()) return false;
       if (yearFilter && String(r.year) !== String(yearFilter)) return false;
       return true;
     });
@@ -427,7 +356,7 @@ export default function SalaryStructure() {
         cumulativePct,
       };
     });
-  }, [salaryRows, companyFilter, yearFilter]);
+  }, [salaryRows, yearFilter]);
 
   const maxUmkMagnitude = useMemo(() => {
     return Math.max(1, ...umkTrendData.map((d) => d.increaseMagnitude));
@@ -437,16 +366,16 @@ export default function SalaryStructure() {
     const count = umkTrendData.length;
     if (count === 0) return null;
 
-    const width = Math.max(460, count * 105);
-    const height = 235;
-    const padLeft = 44;
-    const padRight = 48;
-    const padTop = 28;
-    const padBottom = 34;
+    const width = Math.max(360, count * 78);
+    const height = 165;
+    const padLeft = 20;
+    const padRight = 38;
+    const padTop = 22;
+    const padBottom = 24;
     const plotW = width - padLeft - padRight;
     const plotH = height - padTop - padBottom;
     const slotW = plotW / count;
-    const barW = Math.min(44, Math.max(20, slotW * 0.44));
+    const barW = Math.min(28, Math.max(14, slotW * 0.42));
 
     const points = umkTrendData.map((d, idx) => {
       const cx = padLeft + idx * slotW + slotW / 2;
@@ -466,7 +395,7 @@ export default function SalaryStructure() {
     const polylineStr = points.map((p) => `${p.cx},${p.lineY}`).join(' ');
     const cutoff80Y = padTop + plotH - 0.8 * plotH;
 
-    const yTicks = [0, 0.25, 0.5, 0.75, 1].map((ratio) => ({
+    const yTicks = [0, 0.5, 1].map((ratio) => ({
       ratio,
       y: padTop + plotH - ratio * plotH,
       rightVal: `${Math.round(100 * ratio)}%`,
@@ -490,10 +419,10 @@ export default function SalaryStructure() {
   }, [umkTrendData, maxUmkMagnitude]);
 
   return (
-    <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-3.5 sm:p-6 relative space-y-5">
+    <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-3.5 sm:p-5 relative space-y-4">
       {isLoading && (
         <div className="absolute inset-0 bg-white/75 z-20 flex flex-col items-center justify-center rounded-2xl backdrop-blur-xs">
-          <svg className="animate-spin h-8 w-8 text-blue-600 mb-2" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+          <svg className="animate-spin h-7 w-7 text-blue-600 mb-1.5" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
             <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
             <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
           </svg>
@@ -501,310 +430,280 @@ export default function SalaryStructure() {
         </div>
       )}
 
-      {/* Header */}
-      <div className="flex flex-wrap justify-between items-start gap-3 pb-4 border-b border-gray-100">
+      {/* Header + Filter Tahun ringkas */}
+      <div className="flex flex-wrap justify-between items-center gap-3 pb-3 border-b border-gray-100">
         <div>
           <h3 className="text-base sm:text-lg font-bold text-gray-900 leading-tight">{t.title}</h3>
           <p className="text-xs text-gray-500 mt-0.5">{t.subtitle}</p>
         </div>
-        <button
-          type="button"
-          onClick={fetchData}
-          disabled={isLoading}
-          className="px-3.5 py-2 border border-gray-200 hover:bg-gray-50 text-gray-700 rounded-xl text-xs font-semibold transition flex items-center gap-2 shadow-xs cursor-pointer active:scale-95 disabled:opacity-50"
-        >
-          <svg className={`w-4 h-4 ${isLoading ? 'animate-spin text-blue-600' : 'text-gray-500'}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-          </svg>
-          <span>{isLoading ? t.loading : t.refresh}</span>
-        </button>
-      </div>
+        <div className="flex items-center gap-2">
+          <select
+            value={yearFilter}
+            onChange={(e) => setYearFilter(e.target.value)}
+            className="px-3 py-1.5 bg-white border border-gray-300 rounded-xl text-xs font-semibold text-gray-700 focus:ring-2 focus:ring-blue-500 outline-none cursor-pointer"
+          >
+            <option value="">{t.allYears}</option>
+            {yearOptions.map((y) => (
+              <option key={y} value={String(y)}>{y}</option>
+            ))}
+          </select>
 
-      {/* Filter Bar */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-        <select
-          value={companyFilter}
-          onChange={(e) => setCompanyFilter(e.target.value)}
-          className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs sm:text-sm text-gray-700 focus:ring-2 focus:ring-blue-500 outline-none cursor-pointer"
-        >
-          <option value="">{t.allCompanies}</option>
-          {companyOptions.map((c) => (
-            <option key={c} value={c}>{c}</option>
-          ))}
-        </select>
-
-        <select
-          value={yearFilter}
-          onChange={(e) => setYearFilter(e.target.value)}
-          className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs sm:text-sm text-gray-700 focus:ring-2 focus:ring-blue-500 outline-none cursor-pointer"
-        >
-          <option value="">{t.allYears}</option>
-          {yearOptions.map((y) => (
-            <option key={y} value={String(y)}>{y}</option>
-          ))}
-        </select>
-
-        <select
-          value={gradeFilter}
-          onChange={(e) => setGradeFilter(e.target.value)}
-          className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs sm:text-sm text-gray-700 focus:ring-2 focus:ring-blue-500 outline-none cursor-pointer"
-        >
-          <option value="">{t.allGrades}</option>
-          {gradeOptions.map((g) => (
-            <option key={g} value={g}>{g}</option>
-          ))}
-        </select>
-
-        <input
-          type="text"
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          placeholder={t.searchPh}
-          className="w-full px-3.5 py-2 border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none"
-        />
-      </div>
-
-      {/* 1. Diagram Batang Jumlah Karyawan Setiap Grade (0 di-hide, klik batang untuk daftar nama employee) */}
-      <div className="border border-gray-200 rounded-2xl p-4 sm:p-5 bg-slate-50/40 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h4 className="text-sm sm:text-base font-bold text-gray-900">{t.headcountChartTitle}</h4>
-            <p className="text-xs text-gray-500">{t.headcountChartSub}</p>
-          </div>
-          {(gradeFilter || clickedGrade) && (
-            <button
-              type="button"
-              onClick={() => {
-                setGradeFilter('');
-                setClickedGrade('');
-              }}
-              className="text-xs font-semibold text-blue-600 hover:underline cursor-pointer"
-            >
-              Reset Grade ({clickedGrade || gradeFilter})
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={fetchData}
+            disabled={isLoading}
+            className="px-3 py-1.5 border border-gray-200 hover:bg-gray-50 text-gray-700 rounded-xl text-xs font-semibold transition flex items-center gap-1.5 shadow-2xs cursor-pointer active:scale-95 disabled:opacity-50"
+          >
+            <svg className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin text-blue-600' : 'text-gray-500'}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+            </svg>
+            <span>{isLoading ? t.loading : t.refresh}</span>
+          </button>
         </div>
+      </div>
 
-        {gradeHeadcountData.length === 0 ? (
-          <div className="py-8 text-center text-xs text-gray-400 italic">{t.noData}</div>
-        ) : (
-          <div className="overflow-x-auto pb-2">
-            <div className="min-w-[420px] h-56 flex items-end justify-around gap-3 pt-6 px-3 border-b border-gray-200">
-              {gradeHeadcountData.map((item) => {
-                const heightPct = Math.max(8, Math.round((item.count / maxHeadcount) * 100));
-                const isSelected = clickedGrade && clickedGrade.toLowerCase() === item.grade.toLowerCase();
-                return (
-                  <button
-                    key={item.grade}
-                    type="button"
-                    onClick={() => handleGradeBarClick(item.grade)}
-                    className="flex-1 max-w-[90px] h-full flex flex-col items-center justify-end group cursor-pointer focus:outline-none"
-                    title={`${item.grade}: ${item.count} ${t.empUnit}`}
-                  >
-                    <span className="text-xs font-bold text-gray-800 mb-1.5">{item.count}</span>
-                    <div className="w-full flex-1 flex items-end justify-center">
-                      <div
-                        style={{ height: `${heightPct}%` }}
-                        className={`w-9 sm:w-11 rounded-t-xl transition-all duration-300 ${
-                          isSelected
-                            ? 'bg-indigo-600 shadow-md ring-2 ring-indigo-300'
-                            : 'bg-blue-500 group-hover:bg-blue-600'
-                        }`}
-                      />
-                    </div>
-                    <span
-                      className={`mt-2 text-[11px] font-bold truncate max-w-full ${
-                        isSelected ? 'text-indigo-700 underline' : 'text-gray-700'
-                      }`}
-                    >
-                      {item.grade}
-                    </span>
-                  </button>
-                );
-              })}
+      {/* 2 Grafik Bersebelahan & Compact: Kiri = Karyawan per Grade (0 di-hide), Kanan = Kenaikan UMK */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+        {/* Kiri: Diagram Batang Jumlah Karyawan per Grade */}
+        <div className="border border-gray-200 rounded-xl p-3.5 bg-slate-50/40 flex flex-col justify-between">
+          <div className="flex items-center justify-between gap-2 mb-2">
+            <div>
+              <h4 className="text-xs sm:text-sm font-bold text-gray-900">{t.headcountChartTitle}</h4>
+              <p className="text-[11px] text-gray-500">{t.headcountChartSub}</p>
             </div>
-          </div>
-        )}
-
-        {clickedGrade && (
-          <div className="border border-indigo-200 bg-white rounded-xl p-3.5 sm:p-4 shadow-2xs">
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 mb-3 border-b border-gray-100">
-              <div className="flex items-center gap-2">
-                <span className="text-xs sm:text-sm font-bold text-gray-900">
-                  {t.selectedGradeEmpTitle} <span className="text-indigo-600">{clickedGrade}</span>
-                </span>
-                <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 text-[11px] font-bold border border-indigo-100">
-                  {clickedGradeEmployees.length} {t.empUnit}
-                </span>
-              </div>
+            {clickedGrade && (
               <button
                 type="button"
                 onClick={() => setClickedGrade('')}
-                className="text-xs font-semibold text-gray-500 hover:text-gray-800 cursor-pointer"
+                className="text-[11px] font-semibold text-blue-600 hover:underline cursor-pointer shrink-0"
               >
-                {t.closeGradeList}
+                Reset ({clickedGrade})
               </button>
-            </div>
-
-            {clickedGradeEmployees.length === 0 ? (
-              <p className="text-xs text-gray-400 italic py-2">{t.noEmpInGrade}</p>
-            ) : (
-              <ul className="divide-y divide-gray-100 text-xs">
-                {clickedGradeEmployees.map((emp, idx) => (
-                  <li key={`${emp._id}-${idx}`} className="py-2 flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2.5">
-                      <span className="text-[11px] font-mono text-gray-400 w-6">{idx + 1}.</span>
-                      <span className="font-bold text-gray-900">{emp.name}</span>
-                    </div>
-                    <div className="flex items-center gap-2 text-[11px] text-gray-500">
-                      {emp.jobTitle && emp.jobTitle !== '-' && <span>{emp.jobTitle}</span>}
-                      {emp.department && emp.department !== '-' && (
-                        <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-medium">
-                          {emp.department}
-                        </span>
-                      )}
-                    </div>
-                  </li>
-                ))}
-              </ul>
             )}
           </div>
-        )}
-      </div>
 
-      {/* 2. Grafik Kenaikan UMK (Gaya Gambar 2: Bar + Garis Kumulatif + 80% Cut off) */}
-      <div className="border border-gray-200 rounded-2xl p-4 sm:p-5 bg-white flex flex-col justify-between">
-        <div>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h4 className="text-sm sm:text-base font-bold text-gray-900">{t.umkChartTitle}</h4>
-            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-rose-700">
-              <span className="w-2.5 h-2.5 rounded-xs bg-rose-700 inline-block" />
+          {gradeHeadcountData.length === 0 ? (
+            <div className="py-8 text-center text-xs text-gray-400 italic">{t.noData}</div>
+          ) : (
+            <div className="overflow-x-auto pb-1">
+              <div className="min-w-[320px] h-40 flex items-end justify-around gap-2 pt-5 px-2 border-b border-gray-200">
+                {gradeHeadcountData.map((item) => {
+                  const heightPct = Math.max(10, Math.round((item.count / maxHeadcount) * 100));
+                  const isSelected = clickedGrade && clickedGrade.toLowerCase() === item.grade.toLowerCase();
+                  return (
+                    <button
+                      key={item.grade}
+                      type="button"
+                      onClick={() => handleGradeBarClick(item.grade)}
+                      className="flex-1 max-w-[46px] h-full flex flex-col items-center justify-end group cursor-pointer focus:outline-none"
+                      title={`${item.grade}: ${item.count} ${t.empUnit}`}
+                    >
+                      <span className="text-[10px] font-bold text-gray-800 mb-1">{item.count}</span>
+                      <div className="w-full flex-1 flex items-end justify-center">
+                        <div
+                          style={{ height: `${heightPct}%` }}
+                          className={`w-5 sm:w-6 rounded-t-md transition-all duration-200 ${
+                            isSelected
+                              ? 'bg-indigo-600 ring-2 ring-indigo-300'
+                              : 'bg-blue-500 group-hover:bg-blue-600'
+                          }`}
+                        />
+                      </div>
+                      <span
+                        className={`mt-1.5 text-[10px] font-bold truncate max-w-full ${
+                          isSelected ? 'text-indigo-700 underline' : 'text-gray-700'
+                        }`}
+                      >
+                        {item.grade}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Kanan: Grafik Kenaikan UMK (Gaya Gambar 2: Bar + Garis Kumulatif + 80% Cut off) */}
+        <div className="border border-gray-200 rounded-xl p-3.5 bg-white flex flex-col justify-between">
+          <div className="flex items-start justify-between gap-2 mb-1.5">
+            <div>
+              <h4 className="text-xs sm:text-sm font-bold text-gray-900">{t.umkChartTitle}</h4>
+              <p className="text-[11px] text-gray-500">{t.umkChartSub}</p>
+            </div>
+            <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-rose-700 shrink-0">
+              <span className="w-2 h-2 rounded-2xs bg-rose-700 inline-block" />
               Cumulative %
             </span>
           </div>
-          <p className="text-xs text-gray-500 mt-0.5">{t.umkChartSub}</p>
-        </div>
 
-        {!umkParetoSvg || umkParetoSvg.points.length === 0 ? (
-          <div className="py-10 text-center text-xs text-gray-400 italic">{t.noData}</div>
-        ) : (
-          <div className="mt-3 space-y-2.5">
-            <div className="overflow-x-auto">
-              <svg
-                viewBox={`0 0 ${umkParetoSvg.width} ${umkParetoSvg.height}`}
-                className="w-full min-w-[440px] h-56 select-none"
-                role="img"
-                aria-label={t.umkChartTitle}
-              >
-                {umkParetoSvg.yTicks.map((tick) => (
-                  <g key={tick.ratio}>
-                    <line
-                      x1={umkParetoSvg.padLeft}
-                      y1={tick.y}
-                      x2={umkParetoSvg.width - umkParetoSvg.padRight}
-                      y2={tick.y}
-                      stroke="#e5e7eb"
-                      strokeDasharray={tick.ratio === 0 ? undefined : '3 3'}
-                      strokeWidth="1"
-                    />
-                    <text
-                      x={umkParetoSvg.width - umkParetoSvg.padRight + 6}
-                      y={tick.y + 4}
-                      textAnchor="start"
-                      className="fill-gray-600 text-[10px] font-semibold"
-                    >
-                      {tick.rightVal}
-                    </text>
-                  </g>
-                ))}
-
-                <line
-                  x1={umkParetoSvg.padLeft}
-                  y1={umkParetoSvg.cutoff80Y}
-                  x2={umkParetoSvg.width - umkParetoSvg.padRight}
-                  y2={umkParetoSvg.cutoff80Y}
-                  stroke="#84cc16"
-                  strokeWidth="1.6"
-                />
-                <text
-                  x={umkParetoSvg.width - umkParetoSvg.padRight - 4}
-                  y={umkParetoSvg.cutoff80Y - 4}
-                  textAnchor="end"
-                  className="fill-lime-600 text-[9px] font-bold"
+          {!umkParetoSvg || umkParetoSvg.points.length === 0 ? (
+            <div className="py-8 text-center text-xs text-gray-400 italic">{t.noData}</div>
+          ) : (
+            <div className="space-y-1.5">
+              <div className="overflow-x-auto">
+                <svg
+                  viewBox={`0 0 ${umkParetoSvg.width} ${umkParetoSvg.height}`}
+                  className="w-full min-w-[320px] h-40 select-none"
+                  role="img"
+                  aria-label={t.umkChartTitle}
                 >
-                  80% Cut off
-                </text>
+                  {umkParetoSvg.yTicks.map((tick) => (
+                    <g key={tick.ratio}>
+                      <line
+                        x1={umkParetoSvg.padLeft}
+                        y1={tick.y}
+                        x2={umkParetoSvg.width - umkParetoSvg.padRight}
+                        y2={tick.y}
+                        stroke="#e5e7eb"
+                        strokeDasharray={tick.ratio === 0 ? undefined : '3 3'}
+                        strokeWidth="1"
+                      />
+                      <text
+                        x={umkParetoSvg.width - umkParetoSvg.padRight + 5}
+                        y={tick.y + 3}
+                        textAnchor="start"
+                        className="fill-gray-600 text-[9px] font-semibold"
+                      >
+                        {tick.rightVal}
+                      </text>
+                    </g>
+                  ))}
 
-                {umkParetoSvg.points.map((pt) => (
-                  <g key={pt.year}>
-                    <rect
-                      x={pt.barX}
-                      y={pt.barY}
-                      width={umkParetoSvg.barW}
-                      height={pt.barH}
-                      rx="2"
-                      fill="#3b82f6"
-                    />
-                    <text
-                      x={pt.cx}
-                      y={pt.barY - 5}
-                      textAnchor="middle"
-                      className="fill-gray-800 text-[10px] font-bold"
-                    >
-                      {pt.growthPct > 0 ? `+${pt.growthPct}%` : `${pt.growthPct}%`}
-                    </text>
-                    <text
-                      x={pt.cx}
-                      y={umkParetoSvg.padTop + umkParetoSvg.plotH + 15}
-                      textAnchor="middle"
-                      className="fill-gray-700 text-[10px] font-bold"
-                    >
-                      {pt.year}
-                    </text>
-                  </g>
-                ))}
-
-                {umkParetoSvg.points.length > 1 && (
-                  <polyline
-                    fill="none"
-                    stroke="#b91c1c"
-                    strokeWidth="2"
-                    points={umkParetoSvg.polylineStr}
+                  <line
+                    x1={umkParetoSvg.padLeft}
+                    y1={umkParetoSvg.cutoff80Y}
+                    x2={umkParetoSvg.width - umkParetoSvg.padRight}
+                    y2={umkParetoSvg.cutoff80Y}
+                    stroke="#84cc16"
+                    strokeWidth="1.4"
                   />
-                )}
-                {umkParetoSvg.points.map((pt) => (
-                  <g key={`${pt.year}-cum`}>
-                    <rect
-                      x={pt.cx - 3.5}
-                      y={pt.lineY - 3.5}
-                      width="7"
-                      height="7"
-                      fill="#b91c1c"
-                    />
-                    <title>{`${pt.year}: ${formatRupiah(pt.umkLast)} -> ${formatRupiah(pt.umkNow)} (${pt.cumulativePct}% cumulative)`}</title>
-                  </g>
-                ))}
-              </svg>
-            </div>
+                  <text
+                    x={umkParetoSvg.width - umkParetoSvg.padRight - 4}
+                    y={umkParetoSvg.cutoff80Y - 3}
+                    textAnchor="end"
+                    className="fill-lime-600 text-[8.5px] font-bold"
+                  >
+                    80% Cut off
+                  </text>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {umkTrendData.slice(-4).map((item) => (
-                <div key={item.year} className="bg-indigo-50/50 border border-indigo-100 rounded-xl px-2.5 py-1.5 text-[11px] flex items-center justify-between gap-2">
-                  <span className="font-bold text-gray-800">{item.year}</span>
-                  <span className="text-gray-700 truncate">
-                    {formatRupiah(item.umkLast)} → <strong className="text-indigo-700">{formatRupiah(item.umkNow)}</strong>
-                  </span>
-                </div>
-              ))}
+                  {umkParetoSvg.points.map((pt) => (
+                    <g key={pt.year}>
+                      <rect
+                        x={pt.barX}
+                        y={pt.barY}
+                        width={umkParetoSvg.barW}
+                        height={pt.barH}
+                        rx="2"
+                        fill="#3b82f6"
+                      />
+                      <text
+                        x={pt.cx}
+                        y={pt.barY - 4}
+                        textAnchor="middle"
+                        className="fill-gray-800 text-[9.5px] font-bold"
+                      >
+                        {pt.growthPct > 0 ? `+${pt.growthPct}%` : `${pt.growthPct}%`}
+                      </text>
+                      <text
+                        x={pt.cx}
+                        y={umkParetoSvg.padTop + umkParetoSvg.plotH + 13}
+                        textAnchor="middle"
+                        className="fill-gray-700 text-[9.5px] font-bold"
+                      >
+                        {pt.year}
+                      </text>
+                    </g>
+                  ))}
+
+                  {umkParetoSvg.points.length > 1 && (
+                    <polyline
+                      fill="none"
+                      stroke="#b91c1c"
+                      strokeWidth="1.8"
+                      points={umkParetoSvg.polylineStr}
+                    />
+                  )}
+                  {umkParetoSvg.points.map((pt) => (
+                    <g key={`${pt.year}-cum`}>
+                      <rect
+                        x={pt.cx - 3}
+                        y={pt.lineY - 3}
+                        width="6"
+                        height="6"
+                        fill="#b91c1c"
+                      />
+                      <title>{`${pt.year}: ${formatRupiah(pt.umkLast)} -> ${formatRupiah(pt.umkNow)} (${pt.cumulativePct}% cumulative)`}</title>
+                    </g>
+                  ))}
+                </svg>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {umkTrendData.slice(-2).map((item) => (
+                  <div key={item.year} className="bg-indigo-50/60 border border-indigo-100 rounded-lg px-2 py-1 text-[10px] flex items-center gap-1.5">
+                    <span className="font-bold text-gray-800">{item.year}:</span>
+                    <span className="text-gray-700">
+                      {formatRupiah(item.umkLast)} → <strong className="text-indigo-700">{formatRupiah(item.umkNow)}</strong>
+                    </span>
+                  </div>
+                ))}
+              </div>
             </div>
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
-      {/* 3. List Semua Structure Salary dari Database salary_structure */}
-      <div className="border border-gray-200 rounded-2xl overflow-hidden bg-white">
-        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 bg-slate-50 border-b border-gray-200">
-          <h4 className="text-sm font-bold text-gray-900">{t.listTitle}</h4>
+      {/* Daftar Nama Employee Saat Batang Grade Diklik */}
+      {clickedGrade && (
+        <div className="border border-indigo-200 bg-white rounded-xl p-3.5 shadow-2xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 mb-2.5 border-b border-gray-100">
+            <div className="flex items-center gap-2">
+              <span className="text-xs sm:text-sm font-bold text-gray-900">
+                {t.selectedGradeEmpTitle} <span className="text-indigo-600">{clickedGrade}</span>
+              </span>
+              <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 text-[11px] font-bold border border-indigo-100">
+                {clickedGradeEmployees.length} {t.empUnit}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setClickedGrade('')}
+              className="text-xs font-semibold text-gray-500 hover:text-gray-800 cursor-pointer"
+            >
+              {t.closeGradeList}
+            </button>
+          </div>
+
+          {clickedGradeEmployees.length === 0 ? (
+            <p className="text-xs text-gray-400 italic py-1.5">{t.noEmpInGrade}</p>
+          ) : (
+            <ul className="divide-y divide-gray-100 text-xs max-h-48 overflow-y-auto">
+              {clickedGradeEmployees.map((emp, idx) => (
+                <li key={`${emp._id}-${idx}`} className="py-1.5 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] font-mono text-gray-400 w-5">{idx + 1}.</span>
+                    <span className="font-bold text-gray-900">{emp.name}</span>
+                  </div>
+                  <div className="flex items-center gap-2 text-[11px] text-gray-500">
+                    {emp.jobTitle && emp.jobTitle !== '-' && <span>{emp.jobTitle}</span>}
+                    {emp.department && emp.department !== '-' && (
+                      <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-medium">
+                        {emp.department}
+                      </span>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+
+      {/* List Semua Structure Salary dari Database salary_structure */}
+      <div className="border border-gray-200 rounded-xl overflow-hidden bg-white">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-slate-50 border-b border-gray-200">
+          <h4 className="text-xs sm:text-sm font-bold text-gray-900">{t.listTitle}</h4>
           <span className="text-xs text-gray-600 font-medium">
             {t.totalRows} <strong className="text-gray-900">{filteredSalaries.length}</strong>
           </span>
@@ -817,46 +716,46 @@ export default function SalaryStructure() {
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="bg-slate-100/80 border-b border-gray-200 text-[11px] font-bold text-gray-700 uppercase tracking-wider">
-                  <th className="py-3 px-3 whitespace-nowrap">{t.colSalaryId}</th>
-                  <th className="py-3 px-3 whitespace-nowrap">{t.colCompany}</th>
-                  <th className="py-3 px-3 whitespace-nowrap">{t.colYear}</th>
-                  <th className="py-3 px-3 whitespace-nowrap">{t.colJobLevel}</th>
-                  <th className="py-3 px-3 whitespace-nowrap">{t.colJobGrade}</th>
-                  <th className="py-3 px-3 whitespace-nowrap text-right">{t.colMin}</th>
-                  <th className="py-3 px-3 whitespace-nowrap text-right">{t.colMedium}</th>
-                  <th className="py-3 px-3 whitespace-nowrap text-right">{t.colMax}</th>
-                  <th className="py-3 px-3 whitespace-nowrap text-right">{t.colTravelComm}</th>
-                  <th className="py-3 px-3 whitespace-nowrap text-right">{t.colMeal}</th>
-                  <th className="py-3 px-3 whitespace-nowrap text-right">{t.colUmkLast}</th>
-                  <th className="py-3 px-3 whitespace-nowrap text-right">{t.colUmkNow}</th>
-                  <th className="py-3 px-3 whitespace-nowrap text-right">{t.colPctUp}</th>
-                  <th className="py-3 px-3 whitespace-nowrap text-right">{t.colLastMin}</th>
-                  <th className="py-3 px-3 whitespace-nowrap text-right">{t.colLastMedium}</th>
-                  <th className="py-3 px-3 whitespace-nowrap text-right">{t.colLastMax}</th>
+                  <th className="py-2.5 px-3 whitespace-nowrap">{t.colSalaryId}</th>
+                  <th className="py-2.5 px-3 whitespace-nowrap">{t.colCompany}</th>
+                  <th className="py-2.5 px-3 whitespace-nowrap">{t.colYear}</th>
+                  <th className="py-2.5 px-3 whitespace-nowrap">{t.colJobLevel}</th>
+                  <th className="py-2.5 px-3 whitespace-nowrap">{t.colJobGrade}</th>
+                  <th className="py-2.5 px-3 whitespace-nowrap text-right">{t.colMin}</th>
+                  <th className="py-2.5 px-3 whitespace-nowrap text-right">{t.colMedium}</th>
+                  <th className="py-2.5 px-3 whitespace-nowrap text-right">{t.colMax}</th>
+                  <th className="py-2.5 px-3 whitespace-nowrap text-right">{t.colTravelComm}</th>
+                  <th className="py-2.5 px-3 whitespace-nowrap text-right">{t.colMeal}</th>
+                  <th className="py-2.5 px-3 whitespace-nowrap text-right">{t.colUmkLast}</th>
+                  <th className="py-2.5 px-3 whitespace-nowrap text-right">{t.colUmkNow}</th>
+                  <th className="py-2.5 px-3 whitespace-nowrap text-right">{t.colPctUp}</th>
+                  <th className="py-2.5 px-3 whitespace-nowrap text-right">{t.colLastMin}</th>
+                  <th className="py-2.5 px-3 whitespace-nowrap text-right">{t.colLastMedium}</th>
+                  <th className="py-2.5 px-3 whitespace-nowrap text-right">{t.colLastMax}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100 text-xs">
                 {filteredSalaries.map((row) => (
                   <tr key={row._key} className="hover:bg-blue-50/40 transition-colors">
-                    <td className="py-2.5 px-3 font-mono text-[11px] font-semibold text-gray-800 whitespace-nowrap">{row.salaryId}</td>
-                    <td className="py-2.5 px-3 text-gray-700 whitespace-nowrap">{row.company}</td>
-                    <td className="py-2.5 px-3 font-semibold text-gray-800 whitespace-nowrap">{row.year}</td>
-                    <td className="py-2.5 px-3 text-gray-700 whitespace-nowrap">{row.jobLevel}</td>
-                    <td className="py-2.5 px-3 whitespace-nowrap">
+                    <td className="py-2 px-3 font-mono text-[11px] font-semibold text-gray-800 whitespace-nowrap">{row.salaryId}</td>
+                    <td className="py-2 px-3 text-gray-700 whitespace-nowrap">{row.company}</td>
+                    <td className="py-2 px-3 font-semibold text-gray-800 whitespace-nowrap">{row.year}</td>
+                    <td className="py-2 px-3 text-gray-700 whitespace-nowrap">{row.jobLevel}</td>
+                    <td className="py-2 px-3 whitespace-nowrap">
                       <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-700 font-semibold border border-blue-100 text-[11px]">
                         {row.jobGrade}
                       </span>
                     </td>
-                    <td className="py-2.5 px-3 text-right font-medium text-gray-800 whitespace-nowrap">{formatRupiah(row.min)}</td>
-                    <td className="py-2.5 px-3 text-right font-bold text-gray-900 whitespace-nowrap">{formatRupiah(row.medium)}</td>
-                    <td className="py-2.5 px-3 text-right font-medium text-gray-800 whitespace-nowrap">{formatRupiah(row.max)}</td>
-                    <td className="py-2.5 px-3 text-right text-gray-700 whitespace-nowrap">{formatRupiah(row.travelComm)}</td>
-                    <td className="py-2.5 px-3 text-right text-gray-700 whitespace-nowrap">{formatRupiah(row.mealAllowance)}</td>
-                    <td className="py-2.5 px-3 text-right text-gray-600 whitespace-nowrap">{formatRupiah(row.umkLastYear)}</td>
-                    <td className="py-2.5 px-3 text-right font-semibold text-indigo-700 whitespace-nowrap">{formatRupiah(row.umkNow)}</td>
-                    <td className="py-2.5 px-3 text-right font-bold text-emerald-600 whitespace-nowrap">{formatPercent(row.prosentaseUp)}</td>
-                    <td className="py-2.5 px-3 text-right text-gray-600 whitespace-nowrap">{formatRupiah(row.lastMin)}</td>
-                    <td className="py-2.5 px-3 text-right text-gray-600 whitespace-nowrap">{formatRupiah(row.lastMedium)}</td>
+                    <td className="py-2 px-3 text-right font-medium text-gray-800 whitespace-nowrap">{formatRupiah(row.min)}</td>
+                    <td className="py-2 px-3 text-right font-bold text-gray-900 whitespace-nowrap">{formatRupiah(row.medium)}</td>
+                    <td className="py-2 px-3 text-right font-medium text-gray-800 whitespace-nowrap">{formatRupiah(row.max)}</td>
+                    <td className="py-2 px-3 text-right text-gray-700 whitespace-nowrap">{formatRupiah(row.travelComm)}</td>
+                    <td className="py-2 px-3 text-right text-gray-700 whitespace-nowrap">{formatRupiah(row.mealAllowance)}</td>
+                    <td className="py-2 px-3 text-right text-gray-600 whitespace-nowrap">{formatRupiah(row.umkLastYear)}</td>
+                    <td className="py-2 px-3 text-right font-semibold text-indigo-700 whitespace-nowrap">{formatRupiah(row.umkNow)}</td>
+                    <td className="py-2 px-3 text-right font-bold text-emerald-600 whitespace-nowrap">{formatPercent(row.prosentaseUp)}</td>
+                    <td className="py-2 px-3 text-right text-gray-600 whitespace-nowrap">{formatRupiah(row.lastMin)}</td>
+                    <td className="py-2 px-3 text-right text-gray-600 whitespace-nowrap">{formatRupiah(row.lastMedium)}</td>
                     <td className="py-2.5 px-3 text-right text-gray-600 whitespace-nowrap">{formatRupiah(row.lastMax)}</td>
                   </tr>
                 ))}
