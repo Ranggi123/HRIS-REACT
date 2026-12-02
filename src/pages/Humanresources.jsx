@@ -191,11 +191,14 @@ export default function HumanResourcesDashboard() {
           name: getCleanProp(emp, ['name', 'nama', 'fullname', 'full_name'], 'Employee'),
           dept: getCleanProp(emp, ['department', 'Department', 'dept'], 'General'),
           jobTitle: getCleanProp(emp, ['job title', 'job_title', 'position'], '-'),
-          empId: getCleanProp(emp, ['employee id', 'employee_id', 'barcode', 'id'], '-'),
+          empId: getCleanProp(emp, ['employee id', 'employee_id', 'emp_id', 'barcode', 'id'], '-'),
+          barcode: getCleanProp(emp, ['barcode', 'Barcode'], ''),
+          recordId: getCleanProp(emp, ['id', 'uid', 'employee_uid', 'user_uid'], ''),
           email: getCleanProp(emp, ['email', 'Email', 'user_uid'], '').toLowerCase(),
           workEmail: getCleanProp(emp, ['Employee work email', 'work_email', 'work email'], '').toLowerCase(),
           phone: getCleanProp(emp, ['phone number', 'phone_number', 'phone', 'telepon', 'no hp'], '-'),
           status: getCleanProp(emp, ['status', 'Status', 'STATUS'], 'Active'),
+          rawStatus: getCleanProp(emp, ['status', 'Status', 'STATUS'], ''),
           gender: getCleanProp(emp, ['gender', 'Gender', 'jenis kelamin', 'sex'], ''),
           dob: getCleanProp(emp, ['date of birth', 'dob', 'birthday', 'tanggal lahir', 'birth_date'], ''),
           joinDate: getCleanProp(emp, [
@@ -313,7 +316,7 @@ export default function HumanResourcesDashboard() {
         const cComp = normalizeText(
           getCleanProp(item, ['company', 'Company', 'Company Name', 'company_name', 'companyuid', 'company_uid', 'company_id'])
         );
-        return userCompany !== '' && cComp === userCompany;
+        return userCompany !== '' && (!cComp || cComp === userCompany);
       });
       setContractsList(filteredContracts);
     } catch (err) {
@@ -347,9 +350,9 @@ export default function HumanResourcesDashboard() {
     });
   }, [employees]);
 
-  // Daftar Kontrak yang [End Date] < 3 bulan dari sekarang (company sama dengan user login)
+  // Daftar Kontrak yang status di employee_directory = active & [End Date] < 3 bulan lagi (company sama dengan user login)
   const expiringContracts = useMemo(() => {
-    if (!contractsList || contractsList.length === 0) return [];
+    if (!contractsList || contractsList.length === 0 || !employees || employees.length === 0) return [];
 
     const parseContractDate = (val) => {
       if (!val || val === '-') return null;
@@ -363,10 +366,13 @@ export default function HumanResourcesDashboard() {
 
       const mMon = str.match(/^(\d{1,2})[-\/\s]([A-Za-z]{3,})[-\/\s](\d{4})/);
       if (mMon) {
-        const monthNames = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
-        const mIdx = monthNames.indexOf(mMon[2].slice(0, 3).toLowerCase());
-        if (mIdx !== -1) {
-          return new Date(parseInt(mMon[3], 10), mIdx, parseInt(mMon[1], 10));
+        const monthMap = {
+          jan: 0, feb: 1, mar: 2, apr: 3, may: 4, mei: 4, jun: 5,
+          jul: 6, aug: 7, agu: 7, agt: 7, sep: 8, oct: 9, okt: 9, nov: 10, dec: 11, des: 11
+        };
+        const mKey = mMon[2].slice(0, 3).toLowerCase();
+        if (Object.prototype.hasOwnProperty.call(monthMap, mKey)) {
+          return new Date(parseInt(mMon[3], 10), monthMap[mKey], parseInt(mMon[1], 10));
         }
       }
 
@@ -406,29 +412,51 @@ export default function HumanResourcesDashboard() {
     );
     if (!userCompany) return [];
 
+    // Hanya ambil karyawan di employee_directory yang berstatus Active
+    const activeEmployees = employees.filter(emp => {
+      const empStatusClean = normalizeText(emp.rawStatus).replace(/[\s_-]/g, '');
+      return empStatusClean === 'active';
+    });
+    if (activeEmployees.length === 0) return [];
+
     const now = new Date();
     const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const threeMonthsFromNow = new Date(now.getFullYear(), now.getMonth() + 3, now.getDate());
+    const targetMonth = todayStart.getMonth() + 3;
+    const targetYear = todayStart.getFullYear() + Math.floor(targetMonth / 12);
+    const normMonth = ((targetMonth % 12) + 12) % 12;
+    const maxDayInTargetMonth = new Date(targetYear, normMonth + 1, 0).getDate();
+    const threeMonthsFromNow = new Date(
+      targetYear,
+      normMonth,
+      Math.min(todayStart.getDate(), maxDayInTargetMonth)
+    );
+
     const defaultAvatar = 'https://cdn-icons-png.flaticon.com/128/1077/1077063.png';
+    const ignoredStatuses = ['cancelled', 'canceled', 'batal', 'dibatalkan', 'terminated', 'inactive', 'tidak aktif'];
     const closedStatuses = ['expired', 'end contract', 'inactive', 'renewed', 'completed', 'terminated', 'cancelled', 'canceled', 'tidak aktif', 'selesai'];
+    const permanentTypes = ['permanent', 'pkwtt', 'tetap', 'karyawan tetap'];
 
     const latestByEmpKey = new Map();
 
-    contractsList.forEach((contract, idx) => {
+    contractsList.forEach((contract) => {
       const cComp = normalizeText(
         getCleanProp(contract, ['company', 'Company', 'Company Name', 'company_name', 'companyuid', 'company_uid', 'company_id'])
       );
-      if (cComp !== userCompany) return;
+      if (cComp && cComp !== userCompany) return;
 
-      const cStatus = getCleanProp(contract, ['Status', 'status', 'Contract Status', 'contract_status'], '').toLowerCase();
-      if (cStatus && closedStatuses.includes(cStatus)) return;
+      const cStatus = normalizeText(
+        getCleanProp(contract, ['Status', 'status', 'Contract Status', 'contract_status'], '')
+      );
+      if (cStatus && ignoredStatuses.includes(cStatus)) return;
 
-      const cEmpId = getCleanProp(contract, ['Employee ID', 'employee_id', 'employeeid', 'emp_id', 'employee_uid', 'Employee', 'employee', 'user_uid'], '');
+      const cEmpId = getCleanProp(contract, ['Employee ID', 'employee_id', 'employeeid', 'emp_id', 'employee_uid', 'Barcode', 'barcode', 'Employee', 'employee', 'user_uid'], '');
       const cEmail = getCleanProp(contract, ['Email', 'email', 'Personal Email', 'personal_email', 'Employee work email', 'work_email', 'work email', 'employee_email'], '');
       const cName = getCleanProp(contract, ['Employee Name', 'employee_name', 'Full Name', 'fullname', 'full_name', 'Name', 'name', 'nama'], '');
 
-      const matchedEmp = employees.find(emp => {
+      const matchedEmp = activeEmployees.find(emp => {
         const eId = normalizeText(emp.empId);
+        const eBarcode = normalizeText(emp.barcode);
+        const eRecordId = normalizeText(emp.recordId);
         const eMail = normalizeText(emp.email);
         const eWorkMail = normalizeText(emp.workEmail);
         const eName = normalizeText(emp.name);
@@ -437,7 +465,11 @@ export default function HumanResourcesDashboard() {
         const tEmail = normalizeText(cEmail);
         const tName = normalizeText(cName);
 
-        if (tId && tId !== '-' && (eId === tId || eMail === tId || eWorkMail === tId || eName === tId)) {
+        if (
+          tId &&
+          tId !== '-' &&
+          (eId === tId || eBarcode === tId || eRecordId === tId || eMail === tId || eWorkMail === tId || eName === tId)
+        ) {
           return true;
         }
         if (tEmail && (eMail === tEmail || eWorkMail === tEmail)) {
@@ -449,12 +481,8 @@ export default function HumanResourcesDashboard() {
         return false;
       });
 
-      if (matchedEmp) {
-        const empStatusClean = matchedEmp.status.toLowerCase().replace(/[\s_-]/g, '');
-        if (empStatusClean === 'inactive' || empStatusClean === 'offboarding') {
-          return;
-        }
-      }
+      // Wajib terdaftar dan berstatus active di employee_directory
+      if (!matchedEmp) return;
 
       const endDateRaw = getCleanProp(
         contract,
@@ -466,44 +494,56 @@ export default function HumanResourcesDashboard() {
         ['Start Date', 'start_date', 'startdate', 'Contract Start Date', 'contract_start_date', 'start date'],
         ''
       );
+      const contractType = normalizeText(
+        getCleanProp(contract, ['Contract Type', 'contract_type', 'type', 'Type', 'employment_status', 'jenis_kontrak'], '')
+      );
+      const isPermanent = permanentTypes.includes(contractType);
+
       const parsedEnd = parseContractDate(endDateRaw);
       const parsedStart = parseContractDate(startDateRaw);
 
-      const groupKey = matchedEmp
-        ? `emp_${matchedEmp.empId !== '-' ? matchedEmp.empId : matchedEmp.name}`
-        : `raw_${normalizeText(cEmpId || cEmail || cName || String(idx))}`;
+      const groupKey = `emp_${matchedEmp.recordId || (matchedEmp.empId !== '-' ? matchedEmp.empId : matchedEmp.email || matchedEmp.name)}`;
+
+      const getSortWeight = (pEnd, pStart, perm) => {
+        if (perm && !pEnd) return Number.MAX_SAFE_INTEGER;
+        if (pEnd && !isNaN(pEnd.getTime())) return pEnd.getTime();
+        if (pStart && !isNaN(pStart.getTime())) return pStart.getTime() + 315360000000;
+        return 0;
+      };
 
       const candidate = {
         contract,
         matchedEmp,
+        cStatus,
+        isPermanent,
         endDateFormatted: formatContractDate(endDateRaw),
         parsedEnd,
         parsedStart,
-        cName
+        sortWeight: getSortWeight(parsedEnd, parsedStart, isPermanent)
       };
 
       const existing = latestByEmpKey.get(groupKey);
-      if (!existing) {
+      if (!existing || candidate.sortWeight >= existing.sortWeight) {
         latestByEmpKey.set(groupKey, candidate);
-      } else {
-        const candEndTime = parsedEnd ? parsedEnd.getTime() : (parsedStart ? parsedStart.getTime() + 315360000000 : 0);
-        const existEndTime = existing.parsedEnd ? existing.parsedEnd.getTime() : (existing.parsedStart ? existing.parsedStart.getTime() + 315360000000 : 0);
-        if (candEndTime >= existEndTime) {
-          latestByEmpKey.set(groupKey, candidate);
-        }
       }
     });
 
     const results = [];
-    latestByEmpKey.forEach(({ contract, matchedEmp, endDateFormatted, parsedEnd, cName }) => {
+    latestByEmpKey.forEach(({ contract, matchedEmp, cStatus, isPermanent, endDateFormatted, parsedEnd }) => {
+      if (isPermanent) return;
+      if (cStatus && closedStatuses.includes(cStatus)) return;
       if (!parsedEnd || isNaN(parsedEnd.getTime())) return;
-      if (parsedEnd < threeMonthsFromNow) {
-        const name = matchedEmp?.name || cName || getCleanProp(contract, ['Employee ID', 'employee_id'], 'Employee');
-        const jobTitle = matchedEmp?.jobTitle && matchedEmp.jobTitle !== '-'
+
+      // End Date harus mulai hari ini s/d kurang dari 3 bulan ke depan
+      if (parsedEnd >= todayStart && parsedEnd < threeMonthsFromNow) {
+        const name = matchedEmp.name;
+        const jobTitle = matchedEmp.jobTitle && matchedEmp.jobTitle !== '-'
           ? matchedEmp.jobTitle
           : getCleanProp(contract, ['Job Title', 'job_title', 'position', 'jabatan'], '-');
-        const photo = matchedEmp?.photo || getCleanProp(contract, ['link', 'Link', 'photo', 'avatar'], defaultAvatar);
-        const phone = matchedEmp?.phone || getCleanProp(contract, ['Phone Number', 'phone_number', 'phone', 'telepon', 'no hp'], '-');
+        const photo = matchedEmp.photo || getCleanProp(contract, ['link', 'Link', 'photo', 'avatar'], defaultAvatar);
+        const phone = matchedEmp.phone && matchedEmp.phone !== '-'
+          ? matchedEmp.phone
+          : getCleanProp(contract, ['Phone Number', 'phone_number', 'phone', 'telepon', 'no hp'], '-');
 
         results.push({
           name,
