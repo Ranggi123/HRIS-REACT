@@ -1312,7 +1312,6 @@ export default function SalaryStructure() {
               <thead>
                 <tr className="bg-slate-100/80 border-b border-gray-200 text-[11px] font-bold text-gray-700 uppercase tracking-wider">
                   <th className="py-2.5 px-3 whitespace-nowrap">{t.colSalaryId}</th>
-                  <th className="py-2.5 px-3 whitespace-nowrap">{t.colCompany}</th>
                   <th className="py-2.5 px-3 whitespace-nowrap">{t.colYear}</th>
                   <th className="py-2.5 px-3 whitespace-nowrap">{t.colJobLevel}</th>
                   <th className="py-2.5 px-3 whitespace-nowrap">{t.colJobGrade}</th>
@@ -1339,7 +1338,6 @@ export default function SalaryStructure() {
                         }`}
                       >
                         <td className="py-2 px-3 font-mono text-[11px] font-semibold text-gray-800 whitespace-nowrap">{row.salaryId}</td>
-                        <td className="py-2 px-3 text-gray-700 whitespace-nowrap">{row.company}</td>
                         <td className="py-2 px-3 font-semibold text-gray-800 whitespace-nowrap">{row.year}</td>
                         <td className="py-2 px-3 text-gray-700 whitespace-nowrap">{row.jobLevel}</td>
                         <td className="py-2 px-3 whitespace-nowrap">
@@ -1357,7 +1355,7 @@ export default function SalaryStructure() {
 
                       {isRowSelected && (
                         <tr className="bg-slate-50/80">
-                          <td colSpan={11} className="p-3.5 border-t border-b border-indigo-200">
+                          <td colSpan={10} className="p-3.5 border-t border-b border-indigo-200">
                             <div className="border border-indigo-200 rounded-2xl bg-white p-4 space-y-4 shadow-2xs">
                               <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-indigo-100">
                                 <div>
