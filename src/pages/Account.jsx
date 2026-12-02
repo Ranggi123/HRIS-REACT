@@ -5,6 +5,7 @@ import { useOutletContext } from 'react-router-dom';
 const SUPABASE_URL = 'https://lfexpyqmjfkymvbacweo.supabase.co';
 const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImxmZXhweXFtamZreW12YmFjd2VvIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTA2MzA3OTEsImV4cCI6MjEwNjIwNjc5MX0._e53PLDxsbN0aYM1mqSxLkVGnS0X85D9FYBvb1sQIWY';
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+const TABLE_CONTRACTS = ['contracts', 'Contracts', 'contract', 'Contract', 'employee_contracts', 'employee_contract'];
 
 // ============================================================================
 // HELPER: GENERATOR PDF TERKUNCI (READ-ONLY / ANTI-EDIT)
@@ -285,6 +286,12 @@ export default function Account() {
   const [selectedPayslip, setSelectedPayslip] = useState(null);
   const [generatingPdf, setGeneratingPdf] = useState(false);
 
+  // State Contract List (Read-Only)
+  const [contracts, setContracts] = useState([]);
+  const [contractLoading, setContractLoading] = useState(false);
+  const [contractError, setContractError] = useState(null);
+  const [selectedContractDetail, setSelectedContractDetail] = useState(null);
+
   const t = currentLang === 'id' ? {
     title: 'Detail Karyawan',
     subtitle: 'Informasi detail akun Anda',
@@ -294,6 +301,7 @@ export default function Account() {
     tabEmployee: 'Detail Pekerjaan',
     tabBank: 'Bank & Manfaat',
     tabPayslip: 'Slip Gaji',
+    tabContract: 'Kontrak',
     employeeName: 'Nama Karyawan',
     knownAs: 'Nama Panggilan',
     personalEmail: 'Email Pribadi',
@@ -369,7 +377,13 @@ export default function Account() {
     generatingPdfLabel: 'Mengunci PDF...',
     viewFile: 'Buka Dokumen',
     noPayslipTitle: 'Data Slip Gaji Tidak Ditemukan',
-    noPayslipDesc: 'Belum ada data di tabel payroll dengan "Employee Email" untuk akun'
+    noPayslipDesc: 'Belum ada data di tabel payroll dengan "Employee Email" untuk akun',
+    // Contract List (Read-Only)
+    secContractList: 'Daftar Kontrak Karyawan',
+    readOnlyBadge: 'Hanya Baca (Read-Only)',
+    noContract: 'Belum ada data kontrak untuk akun Anda.',
+    contractDetailTitle: 'Detail Kontrak',
+    openDocLink: 'Buka Dokumen / Link'
   } : {
     title: 'Employee Details',
     subtitle: 'Detail information of your account',
@@ -379,6 +393,7 @@ export default function Account() {
     tabEmployee: 'Employee Details',
     tabBank: 'Bank & Benefit',
     tabPayslip: 'Payslip',
+    tabContract: 'Contract',
     employeeName: 'Employee Name',
     knownAs: 'Known As',
     personalEmail: 'Personal Email',
@@ -454,7 +469,13 @@ export default function Account() {
     generatingPdfLabel: 'Locking PDF...',
     viewFile: 'Open Document',
     noPayslipTitle: 'No Payslip Records Found',
-    noPayslipDesc: 'No payroll record matched "Employee Email" for'
+    noPayslipDesc: 'No payroll record matched "Employee Email" for',
+    // Contract List (Read-Only)
+    secContractList: 'Employee Contract List',
+    readOnlyBadge: 'Read-Only',
+    noContract: 'No contract records found for your account.',
+    contractDetailTitle: 'Contract Detail',
+    openDocLink: 'Open Document / Link'
   };
 
   const formatIndoDateOnly = (dateVal) => {
@@ -476,6 +497,52 @@ export default function Account() {
     const month = String(d.getMonth() + 1).padStart(2, '0');
     const year = d.getFullYear();
     return `${day}-${month}-${year}`;
+  };
+
+  const parseFlexibleDate = (dateVal) => {
+    if (!dateVal) return null;
+    const str = String(dateVal).trim();
+    if (!str || str === '-') return null;
+
+    const mIso = str.match(/^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})/);
+    if (mIso) {
+      return new Date(parseInt(mIso[1], 10), parseInt(mIso[2], 10) - 1, parseInt(mIso[3], 10));
+    }
+
+    const mSlash = str.match(/^(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})/);
+    if (mSlash) {
+      const n1 = parseInt(mSlash[1], 10);
+      const n2 = parseInt(mSlash[2], 10);
+      const y = parseInt(mSlash[3], 10);
+      if (n2 > 12 && n1 <= 12) {
+        return new Date(y, n1 - 1, n2);
+      }
+      return new Date(y, n2 - 1, n1);
+    }
+
+    const parsed = new Date(str);
+    if (!isNaN(parsed.getTime())) return parsed;
+    return null;
+  };
+
+  const formatDisplayDate = (dateVal) => {
+    if (!dateVal || dateVal === '-') return '-';
+    const str = String(dateVal).trim();
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const dObj = parseFlexibleDate(str);
+    if (dObj && !isNaN(dObj.getTime())) {
+      const day = String(dObj.getDate()).padStart(2, '0');
+      const month = months[dObj.getMonth()];
+      const year = dObj.getFullYear();
+      return `${day}/${month}/${year}`;
+    }
+    return str;
+  };
+
+  const formatColumnLabel = (colName) => {
+    return String(colName || '')
+      .replace(/[_-]/g, ' ')
+      .replace(/\b\w/g, char => char.toUpperCase());
   };
 
   const getValFromObj = (obj, keys, fallback = '-') => {
@@ -679,6 +746,121 @@ export default function Account() {
     return { companyMap: map, matchedUserRow };
   };
 
+  const fetchEmployeeContracts = useCallback(async (userEmail, dirRow, sessionUser, outletCtx) => {
+    setContractLoading(true);
+    setContractError(null);
+    setSelectedContractDetail(null);
+
+    try {
+      const ctxUser = outletCtx?.currentUser || null;
+      const sources = [dirRow, sessionUser, ctxUser].filter(Boolean);
+
+      const candidateIds = new Set();
+      const candidateEmails = new Set();
+      const candidateNames = new Set();
+      let userComp = '';
+
+      if (userEmail && userEmail !== '-') {
+        candidateEmails.add(String(userEmail).trim().toLowerCase());
+      }
+
+      sources.forEach((src) => {
+        const empId = getValFromObj(src, ['Employee ID', 'employee_id', 'employeeid', 'emp_id', 'id'], '');
+        if (empId && empId !== '-') candidateIds.add(empId.trim().toLowerCase());
+
+        if (src.id !== undefined && src.id !== null && String(src.id).trim() !== '') {
+          candidateIds.add(String(src.id).trim().toLowerCase());
+        }
+
+        [
+          getValFromObj(src, ['Personal Email', 'personal_email', 'email pribadi'], ''),
+          getValFromObj(src, ['Employee Work Email', 'Employee work email', 'work_email', 'work email'], ''),
+          getValFromObj(src, ['Employee Email', 'employee_email'], ''),
+          getValFromObj(src, ['Email', 'email', 'user_uid'], '')
+        ].forEach((em) => {
+          if (em && em !== '-') candidateEmails.add(em.trim().toLowerCase());
+        });
+
+        const nm = getValFromObj(src, ['Name', 'name', 'nama', 'Full Name', 'fullname', 'full_name', 'Employee Name'], '');
+        if (nm && nm !== '-') candidateNames.add(nm.trim().toLowerCase());
+
+        if (!userComp) {
+          const c = getValFromObj(src, ['company', 'Company', 'Company Name', 'company_name', 'companyuid', 'company_uid'], '');
+          if (c && c !== '-') userComp = c.trim().toLowerCase();
+        }
+      });
+
+      if (candidateIds.size === 0 && candidateEmails.size === 0 && candidateNames.size === 0) {
+        setContracts([]);
+        return;
+      }
+
+      for (const tbl of TABLE_CONTRACTS) {
+        const { data: resData, error } = await supabase.from(tbl).select('*').limit(3000);
+        if (!error && Array.isArray(resData)) {
+          let filteredAll = resData;
+          if (userComp) {
+            filteredAll = resData.filter((item) => {
+              const c = getValFromObj(item, ['company', 'Company', 'Company Name', 'company_name', 'companyuid', 'company_uid'], '').trim().toLowerCase();
+              return !c || c === userComp || c.includes(userComp) || userComp.includes(c);
+            });
+          }
+
+          const matched = filteredAll.filter((row) => {
+            const rId = getValFromObj(
+              row,
+              ['Employee ID', 'employee_id', 'employeeid', 'emp_id', 'employee_uid', 'Employee', 'employee', 'user_uid'],
+              ''
+            ).trim().toLowerCase();
+            const rEmail = getValFromObj(
+              row,
+              ['Email', 'email', 'Personal Email', 'personal_email', 'Employee work email', 'work_email', 'work email', 'employee_email'],
+              ''
+            ).trim().toLowerCase();
+            const rName = getValFromObj(
+              row,
+              ['Employee Name', 'employee_name', 'Full Name', 'fullname', 'full_name', 'Name', 'name', 'nama'],
+              ''
+            ).trim().toLowerCase();
+
+            if (rId && rId !== '-') {
+              if (candidateIds.has(rId) || candidateEmails.has(rId) || candidateNames.has(rId)) {
+                return true;
+              }
+            }
+            if (rEmail && rEmail !== '-' && candidateEmails.has(rEmail)) {
+              return true;
+            }
+            if (rName && rName !== '-' && candidateNames.has(rName)) {
+              return true;
+            }
+            return false;
+          });
+
+          matched.sort((a, b) => {
+            const dA = parseFlexibleDate(
+              getValFromObj(a, ['Start Date', 'start_date', 'startdate', 'Contract Start Date', 'End Date', 'end_date'], '')
+            );
+            const dB = parseFlexibleDate(
+              getValFromObj(b, ['Start Date', 'start_date', 'startdate', 'Contract Start Date', 'End Date', 'end_date'], '')
+            );
+            const tA = dA ? dA.getTime() : 0;
+            const tB = dB ? dB.getTime() : 0;
+            return tB - tA;
+          });
+
+          setContracts(matched);
+          break;
+        }
+      }
+    } catch (err) {
+      console.error('Error fetching employee contracts:', err);
+      setContractError(err.message || 'Gagal memuat data kontrak');
+    } finally {
+      setContractLoading(false);
+    }
+  }, []);
+
   const fetchPayslips = useCallback(async (sessionUser, outletCtx) => {
     setPayslipLoading(true);
     setPayslipError(null);
@@ -687,7 +869,7 @@ export default function Account() {
       const userEmail = await getLoggedInUserEmail(sessionUser, outletCtx);
       setLoginEmail(userEmail);
 
-      // Tetap ambil data employee_directory (untuk Barcode URL & Company) meskipun belum ada payslip
+      // Tetap ambil data employee_directory (untuk Barcode URL, Company, & Contract Matching) meskipun belum ada payslip
       const { companyMap: initialCompanies, matchedUserRow } = await fetchDirectoryInfo(
         userEmail ? [userEmail] : [],
         sessionUser
@@ -697,6 +879,9 @@ export default function Account() {
         setBarcodeImgError(false);
       }
       setCompanyByEmail(initialCompanies);
+
+      // Ambil daftar kontrak karyawan secara Read-Only
+      await fetchEmployeeContracts(userEmail, matchedUserRow, sessionUser, outletCtx);
 
       if (!userEmail) {
         setPayslips([]);
@@ -753,7 +938,7 @@ export default function Account() {
     } finally {
       setPayslipLoading(false);
     }
-  }, []);
+  }, [fetchEmployeeContracts]);
 
   useEffect(() => {
     const saved = localStorage.getItem('hris_session_data');
@@ -1266,14 +1451,14 @@ export default function Account() {
           </div>
           <button 
             onClick={refreshData} 
-            disabled={loading || payslipLoading}
+            disabled={loading || payslipLoading || contractLoading}
             className="px-3.5 py-2 border border-gray-200 hover:bg-gray-50 text-gray-700 rounded-xl text-xs font-semibold transition flex items-center gap-2 shadow-sm cursor-pointer active:scale-95 disabled:opacity-50 shrink-0 ml-3"
             title={t.refresh}
           >
-            <svg className={`w-4 h-4 ${loading || payslipLoading ? 'animate-spin text-blue-600' : 'text-gray-500'}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <svg className={`w-4 h-4 ${loading || payslipLoading || contractLoading ? 'animate-spin text-blue-600' : 'text-gray-500'}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
             </svg>
-            <span>{loading || payslipLoading ? t.loading : t.refresh}</span>
+            <span>{loading || payslipLoading || contractLoading ? t.loading : t.refresh}</span>
           </button>
         </div>
 
@@ -1294,6 +1479,7 @@ export default function Account() {
             <option value="employee">{t.tabEmployee}</option>
             <option value="bank">{t.tabBank}</option>
             <option value="payslip">{t.tabPayslip}</option>
+            <option value="contract">{t.tabContract}</option>
           </select>
         </div>
 
@@ -1330,6 +1516,14 @@ export default function Account() {
                 className={`py-3 px-4 inline-block cursor-pointer ${activeTab === 'payslip' ? 'text-blue-600 border-b-2 border-blue-600' : 'text-gray-500 hover:text-gray-700'}`}
               >
                 {t.tabPayslip}
+              </button>
+            </li>
+            <li className="mr-2">
+              <button 
+                onClick={() => setActiveTab('contract')}
+                className={`py-3 px-4 inline-block cursor-pointer ${activeTab === 'contract' ? 'text-blue-600 border-b-2 border-blue-600' : 'text-gray-500 hover:text-gray-700'}`}
+              >
+                {t.tabContract}
               </button>
             </li>
           </ul>
@@ -1573,6 +1767,215 @@ export default function Account() {
                               {t.viewDetail}
                             </button>
                           </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {activeTab === 'contract' && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <h4 className="text-sm font-bold text-gray-900">
+                    {t.secContractList}
+                  </h4>
+                  {contracts.length > 0 && (
+                    <span className="bg-blue-100 text-blue-700 text-[11px] font-bold px-2 py-0.5 rounded-full">
+                      {contracts.length}
+                    </span>
+                  )}
+                </div>
+
+                {/* Indikator Read-Only (Tanpa tombol Add / Edit) */}
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-600 border border-slate-200 text-[11px] font-semibold select-none">
+                  <svg className="w-3.5 h-3.5 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+                  </svg>
+                  {t.readOnlyBadge}
+                </span>
+              </div>
+
+              {contractLoading ? (
+                <div className="py-12 flex flex-col items-center justify-center text-gray-500">
+                  <svg className="w-7 h-7 animate-spin text-blue-600 mb-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                  </svg>
+                  <span className="text-xs font-medium">{t.loading}</span>
+                </div>
+              ) : contractError ? (
+                <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs">
+                  {contractError}
+                </div>
+              ) : contracts.length === 0 ? (
+                <div className="py-10 text-center text-xs text-gray-400 border border-dashed border-gray-200 rounded-xl italic">
+                  {t.noContract}
+                </div>
+              ) : (
+                <div className="border border-gray-200 rounded-xl overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="bg-slate-50 border-b border-gray-200 text-[11px] font-bold text-gray-600 uppercase tracking-wider">
+                        <th className="py-3 px-4">NO</th>
+                        <th className="py-3 px-4">CONTRACT NO / ID</th>
+                        <th className="py-3 px-4">TYPE</th>
+                        <th className="py-3 px-4">JOB TITLE</th>
+                        <th className="py-3 px-4">START DATE</th>
+                        <th className="py-3 px-4">END DATE</th>
+                        <th className="py-3 px-4">STATUS</th>
+                        <th className="py-3 px-4 text-center">{t.actionCol}</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-100 text-xs">
+                      {contracts.map((ctr, idx) => {
+                        const ctrNo = getValFromObj(
+                          ctr,
+                          ['Contract Number', 'contract_number', 'contract_no', 'No Kontrak', 'no_kontrak', 'Contract ID', 'contract_id', 'contract_uid', 'uid', 'id'],
+                          '-'
+                        );
+                        const ctrType = getValFromObj(
+                          ctr,
+                          ['Contract Type', 'contract_type', 'Employee Type', 'employee_type', 'employment_type', 'Type', 'type'],
+                          '-'
+                        );
+                        const ctrJob = getValFromObj(
+                          ctr,
+                          ['Job Title', 'job_title', 'Position', 'position', 'Jabatan', 'jabatan'],
+                          getVal(['job title', 'job_title', 'position'], '-')
+                        );
+                        const startRaw = getValFromObj(
+                          ctr,
+                          ['Start Date', 'start_date', 'startdate', 'Contract Start Date', 'contract_start_date', 'tanggal_mulai', 'tgl_mulai'],
+                          '-'
+                        );
+                        const endRaw = getValFromObj(
+                          ctr,
+                          ['End Date', 'end_date', 'enddate', 'Contract End Date', 'contract_end_date', 'tanggal_berakhir', 'tgl_berakhir'],
+                          '-'
+                        );
+                        const rawStatus = getValFromObj(
+                          ctr,
+                          ['Status', 'status', 'Contract Status', 'contract_status'],
+                          ''
+                        );
+
+                        const parsedEnd = parseFlexibleDate(endRaw);
+                        const now = new Date();
+                        const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+                        const threeMonths = new Date(now.getFullYear(), now.getMonth() + 3, now.getDate());
+
+                        let displayStatus = rawStatus || 'Active';
+                        let badgeStyle = 'bg-emerald-50 text-emerald-700 border-emerald-200';
+
+                        const stLower = displayStatus.toLowerCase();
+                        if (stLower.includes('expired') || stLower.includes('inactive') || stLower.includes('terminated') || stLower.includes('berakhir')) {
+                          badgeStyle = 'bg-rose-50 text-rose-700 border-rose-200';
+                        } else if (parsedEnd && parsedEnd < todayStart && (!rawStatus || stLower === 'active')) {
+                          displayStatus = 'Expired';
+                          badgeStyle = 'bg-rose-50 text-rose-700 border-rose-200';
+                        } else if (parsedEnd && parsedEnd >= todayStart && parsedEnd < threeMonths) {
+                          badgeStyle = 'bg-amber-50 text-amber-700 border-amber-200';
+                        } else if (stLower.includes('renew')) {
+                          badgeStyle = 'bg-blue-50 text-blue-700 border-blue-200';
+                        }
+
+                        return (
+                          <tr
+                            key={ctr.id || idx}
+                            onClick={() => setSelectedContractDetail(ctr)}
+                            className="hover:bg-slate-50/70 transition-colors cursor-pointer"
+                          >
+                            <td className="py-3 px-4 text-gray-600">{idx + 1}</td>
+                            <td className="py-3 px-4 font-mono font-semibold text-gray-900 whitespace-nowrap">{ctrNo}</td>
+                            <td className="py-3 px-4 whitespace-nowrap">
+                              {ctrType !== '-' ? (
+                                <span className="text-[11px] font-medium text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-100">
+                                  {ctrType}
+                                </span>
+                              ) : '-'}
+                            </td>
+                            <td className="py-3 px-4 text-gray-800 whitespace-nowrap">{ctrJob}</td>
+                            <td className="py-3 px-4 text-gray-700 whitespace-nowrap">{formatDisplayDate(startRaw)}</td>
+                            <td className="py-3 px-4 font-semibold text-gray-900 whitespace-nowrap">{formatDisplayDate(endRaw)}</td>
+                            <td className="py-3 px-4 whitespace-nowrap">
+                              <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${badgeStyle}`}>
+                                {displayStatus}
+                              </span>
+                            </td>
+                            <td className="py-3 px-4 text-center whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setSelectedContractDetail(ctr);
+                                }}
+                                className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-[11px] font-semibold transition cursor-pointer shadow-2xs"
+                              >
+                                {t.viewDetail}
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {/* Sub-card Rincian Kontrak Read-Only saat View Detail diklik */}
+              {selectedContractDetail && (
+                <div className="mt-4 p-4 rounded-xl bg-slate-50 border border-blue-200 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-blue-700">
+                      {t.contractDetailTitle} — {getValFromObj(
+                        selectedContractDetail,
+                        ['Contract Number', 'contract_number', 'Contract ID', 'contract_id', 'Contract Type', 'contract_type'],
+                        getVal(['name', 'nama', 'fullname'], '')
+                      )}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedContractDetail(null)}
+                      className="text-xs font-semibold text-gray-500 hover:text-gray-800 cursor-pointer"
+                    >
+                      {t.closeModal}
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                    {Object.entries(selectedContractDetail).map(([k, v]) => {
+                      const strVal = v !== null && v !== undefined && String(v).trim() !== '' ? String(v).trim() : '-';
+                      const isUrl = /^https?:\/\//i.test(strVal);
+                      const normK = k.toLowerCase().replace(/[^a-z0-9]/g, '');
+                      const isDateCol = normK.includes('startdate') || normK.includes('enddate') || normK.includes('signeddate');
+                      const isMoneyCol = normK.includes('salary') || normK.includes('allowance') || normK.includes('wage');
+
+                      let renderedVal = strVal;
+                      if (strVal !== '-' && isDateCol) {
+                        renderedVal = formatDisplayDate(strVal);
+                      } else if (strVal !== '-' && isMoneyCol) {
+                        renderedVal = formatCurrency(strVal);
+                      }
+
+                      return (
+                        <div key={k} className="bg-white p-2.5 rounded-lg border border-gray-100">
+                          <p className="text-[10px] font-semibold text-gray-400">{formatColumnLabel(k)}</p>
+                          {isUrl ? (
+                            <a
+                              href={strVal}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="text-xs font-bold text-blue-600 hover:underline mt-0.5 inline-block break-all"
+                            >
+                              {t.openDocLink}
+                            </a>
+                          ) : (
+                            <p className="text-xs font-bold text-gray-800 mt-0.5 break-words">
+                              {renderedVal}
+                            </p>
+                          )}
                         </div>
                       );
                     })}
