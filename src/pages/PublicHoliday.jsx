@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo, memo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef, memo } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 
@@ -13,12 +13,29 @@ const FALLBACK_TABLES = [
 const TABLE_CACHE_KEY = 'supabase_resolved_holiday_table_v1';
 const LIST_PAGE_SIZE = 20;
 
+const RELIGION_SUGGESTIONS = [
+  'National',
+  'Islam',
+  'Christian',
+  'Catholic',
+  'Hindu',
+  'Buddhist',
+  'Confucian',
+  'Christian , Buddhist',
+  'All',
+];
+
 const TRANSLATIONS = {
   id: {
     loadingRec: 'Memuat data hari libur...',
     title: 'Kalender Hari Libur',
     subtitle: 'Daftar hari libur nasional & perusahaan',
-    btnRefresh: 'Muat Ulang',
+    btnAdd: 'Tambah Libur',
+    btnExport: 'Export',
+    exportPdf: 'Export to PDF (.pdf)',
+    exportXls: 'Export to Excel (.xls)',
+    exportCsv: 'Export to CSV (.csv)',
+    btnRefresh: 'Refresh',
     btnLoading: 'Memuat...',
     todayBtn: 'Hari Ini',
     listTitle: 'Daftar Hari Libur',
@@ -37,6 +54,18 @@ const TRANSLATIONS = {
     prev: 'Sebelumnya',
     next: 'Selanjutnya',
     more: 'lainnya',
+    modalAddTitle: 'Tambah Hari Libur Baru',
+    modalAddSub: 'Data otomatis tersimpan untuk perusahaan Anda',
+    lblHolidayId: 'Public Holiday ID',
+    lblDate: 'Tanggal',
+    lblReligion: 'Agama / Kategori',
+    lblRemarks: 'Keterangan Hari Libur (Remarks)',
+    phRemarks: 'Contoh: Hari Raya Idul Fitri / Tahun Baru...',
+    lblAutoMonthDay: 'Bulan & Hari (Otomatis)',
+    btnCancel: 'Batal',
+    btnSave: 'Simpan Hari Libur',
+    btnSaving: 'Menyimpan...',
+    errRequired: 'Tanggal dan Keterangan wajib diisi.',
     months: [
       'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
       'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
@@ -49,6 +78,11 @@ const TRANSLATIONS = {
     loadingRec: 'Loading public holidays...',
     title: 'Public Holiday Calendar',
     subtitle: 'View company & national public holidays',
+    btnAdd: 'Add Holiday',
+    btnExport: 'Export',
+    exportPdf: 'Export to PDF (.pdf)',
+    exportXls: 'Export to Excel (.xls)',
+    exportCsv: 'Export to CSV (.csv)',
     btnRefresh: 'Refresh',
     btnLoading: 'Loading...',
     todayBtn: 'Today',
@@ -68,6 +102,18 @@ const TRANSLATIONS = {
     prev: 'Previous',
     next: 'Next',
     more: 'more',
+    modalAddTitle: 'Add Public Holiday',
+    modalAddSub: 'Record will be saved under your company',
+    lblHolidayId: 'Public Holiday ID',
+    lblDate: 'Date',
+    lblReligion: 'Religions / Category',
+    lblRemarks: 'Remarks',
+    phRemarks: 'e.g. New Year Holiday / Independence Day...',
+    lblAutoMonthDay: 'Month & Day (Auto)',
+    btnCancel: 'Cancel',
+    btnSave: 'Save Holiday',
+    btnSaving: 'Saving...',
+    errRequired: 'Date and Remarks are required.',
     months: [
       'January', 'February', 'March', 'April', 'May', 'June',
       'July', 'August', 'September', 'October', 'November', 'December'
@@ -77,6 +123,15 @@ const TRANSLATIONS = {
     daysFull: ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'],
   }
 };
+
+const EN_MONTHS = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December'
+];
+
+const EN_DAYS = [
+  'Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'
+];
 
 const MONTH_NAME_TO_INDEX = {
   january: 0, januari: 0, jan: 0,
@@ -116,6 +171,16 @@ const getPropCaseInsensitive = (obj, candidateNames, fallback = '') => {
     }
   }
   return fallback;
+};
+
+const matchExistingColKey = (existingKeys, candidates, defaultName) => {
+  if (!existingKeys || existingKeys.length === 0) return defaultName;
+  for (const cand of candidates) {
+    const norm = cand.toLowerCase().replace(/[\s_-]/g, '');
+    const found = existingKeys.find((k) => k.toLowerCase().replace(/[\s_-]/g, '') === norm);
+    if (found) return found;
+  }
+  return null;
 };
 
 // Auto-deteksi nama tabel asli dari skema OpenAPI Supabase agar tidak memicu error 404 di Console
@@ -243,7 +308,6 @@ const parseHolidayDate = (dateRaw, monthRaw, dayRaw, createdOnRaw, fallbackYear)
     return makeDateKey(yearToUse, parsedMonthIdx, dayNum);
   }
 
-  // Jika Date kosong tapi kolom Day berisi angka tanggal (1-31) dan Month ada
   if ((!str || str === '-') && /^\d{1,2}$/.test(String(dayRaw || '').trim()) && parsedMonthIdx !== null) {
     const dayNum = parseInt(String(dayRaw).trim(), 10);
     let yearToUse = fallbackYear;
@@ -281,6 +345,13 @@ const resolveDayName = (h, daysFull) => {
   }
   return '-';
 };
+
+const escapeHtml = (val) =>
+  String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
 
 // Komponen Tab Switcher (Selected Month / All in Year) yang dipakai seragam di atas & bawah
 const ScopeTabs = memo(function ScopeTabs({
@@ -509,6 +580,11 @@ export default function PublicHoliday() {
     [currentUser]
   );
   const userCompanyLower = userCompanyDisplay.trim().toLowerCase();
+
+  const userDisplayName = useMemo(
+    () => getPropCaseInsensitive(currentUser, ['name', 'nama', 'fullname', 'full_name', 'email', 'username'], 'User'),
+    [currentUser]
+  );
   const hasUser = Boolean(currentUser);
 
   const todayInfo = useMemo(() => {
@@ -527,6 +603,37 @@ export default function PublicHoliday() {
   const [listPage, setListPage] = useState(1);
   const [expandedId, setExpandedId] = useState(null);
 
+  // Ref nama tabel & struktur kolom asli dari database untuk operasi Insert
+  const resolvedTableRef = useRef('public_holiday');
+  const sampleColumnsRef = useRef([]);
+
+  // State Dropdown Export
+  const [showExportMenu, setShowExportMenu] = useState(false);
+  const exportMenuRef = useRef(null);
+
+  // State Modal Add Holiday
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [formError, setFormError] = useState('');
+  const [formData, setFormData] = useState({
+    holidayId: '',
+    date: todayInfo.dateKey,
+    religions: 'National',
+    remarks: '',
+  });
+
+  // Tutup dropdown Export saat klik di luar
+  useEffect(() => {
+    if (!showExportMenu) return;
+    const handleClickOutside = (e) => {
+      if (exportMenuRef.current && !exportMenuRef.current.contains(e.target)) {
+        setShowExportMenu(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [showExportMenu]);
+
   const fetchHolidays = useCallback(async () => {
     if (!hasUser) return;
     setIsLoading(true);
@@ -537,6 +644,7 @@ export default function PublicHoliday() {
       const discovery = await discoverHolidayTable();
 
       if (discovery.tableName) {
+        resolvedTableRef.current = discovery.tableName;
         const { data, error } = await supabase.from(discovery.tableName).select('*').limit(3000);
         if (!error && data) {
           rawData = data;
@@ -550,6 +658,7 @@ export default function PublicHoliday() {
           const { data, error } = await supabase.from(tbl).select('*').limit(3000);
           if (!error && data) {
             rawData = data;
+            resolvedTableRef.current = tbl;
             sessionStorage.setItem(TABLE_CACHE_KEY, tbl);
             break;
           }
@@ -563,6 +672,7 @@ export default function PublicHoliday() {
       }
 
       if (rawData.length > 0) {
+        sampleColumnsRef.current = Object.keys(rawData[0]);
         const defaultYear = new Date().getFullYear();
         const mapped = [];
 
@@ -675,6 +785,361 @@ export default function PublicHoliday() {
     return fullDisplayedList.slice(start, start + LIST_PAGE_SIZE);
   }, [fullDisplayedList, listPage]);
 
+  // Generator ID otomatis saat klik tombol + Add Holiday
+  const generateNextHolidayId = useCallback(() => {
+    const prefix = `PH-${currentYear}-`;
+    let maxNum = 0;
+    holidays.forEach((h) => {
+      const m = String(h.holidayId).match(/(\d+)$/);
+      if (m) {
+        const n = parseInt(m[1], 10);
+        if (n > maxNum && n < 999999) maxNum = n;
+      }
+    });
+    return `${prefix}${String(maxNum + 1).padStart(3, '0')}`;
+  }, [holidays, currentYear]);
+
+  const handleOpenAddModal = useCallback(() => {
+    const defaultDate =
+      selectedDateKey ||
+      `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}-01`;
+    setFormError('');
+    setFormData({
+      holidayId: generateNextHolidayId(),
+      date: defaultDate,
+      religions: 'National',
+      remarks: '',
+    });
+    setShowAddModal(true);
+  }, [selectedDateKey, currentYear, currentMonth, generateNextHolidayId]);
+
+  // Simpan data hari libur baru ke Supabase dengan pemetaan kolom dinamis
+  const handleSaveHoliday = async (e) => {
+    e.preventDefault();
+    if (!formData.date || !formData.remarks.trim()) {
+      setFormError(t.errRequired);
+      return;
+    }
+
+    setIsSaving(true);
+    setFormError('');
+
+    try {
+      const [yStr, mStr, dStr] = formData.date.split('-');
+      const dateInfo = makeDateKey(parseInt(yStr, 10), parseInt(mStr, 10) - 1, parseInt(dStr, 10));
+      const monthNameEn = EN_MONTHS[dateInfo.month];
+      const dayNameEn = EN_DAYS[dateInfo.dayOfWeek];
+      const nowIso = new Date().toISOString().slice(0, 19).replace('T', ' ');
+
+      const cols = sampleColumnsRef.current;
+
+      const buildPayload = (useSnakeFallback = false) => {
+        if (!useSnakeFallback && cols.length > 0) {
+          const payload = {};
+          const setIfFound = (candidates, val) => {
+            const key = matchExistingColKey(cols, candidates, null);
+            if (key) payload[key] = val;
+          };
+
+          setIfFound(['Public Holiday ID', 'public_holiday_id', 'publicholidayid'], formData.holidayId.trim() || generateNextHolidayId());
+          setIfFound(['company', 'Company', 'Company Name', 'company_uid'], userCompanyDisplay);
+          setIfFound(['Religions', 'religions', 'Religion', 'religion'], formData.religions.trim() || 'National');
+          setIfFound(['Date', 'date', 'holiday_date'], formData.date);
+          setIfFound(['Month', 'month'], monthNameEn);
+          setIfFound(['Day', 'day'], dayNameEn);
+          setIfFound(['Remarks', 'remarks', 'Remark', 'description', 'holiday_name'], formData.remarks.trim());
+          setIfFound(['Created On', 'created_on', 'createdon'], nowIso);
+          setIfFound(['Created By', 'created_by', 'createdby'], userDisplayName);
+          setIfFound(['Lasted Edit On', 'lasted_edit_on', 'Last Edit On', 'last_edit_on'], nowIso);
+          setIfFound(['Last Edit By', 'last_edit_by', 'lasteditby'], userDisplayName);
+          return payload;
+        }
+
+        if (useSnakeFallback) {
+          return {
+            public_holiday_id: formData.holidayId.trim() || generateNextHolidayId(),
+            company: userCompanyDisplay,
+            religions: formData.religions.trim() || 'National',
+            date: formData.date,
+            month: monthNameEn,
+            day: dayNameEn,
+            remarks: formData.remarks.trim(),
+            created_on: nowIso,
+            created_by: userDisplayName,
+            lasted_edit_on: nowIso,
+            last_edit_by: userDisplayName,
+          };
+        }
+
+        // Default sesuai nama kolom spesifikasi tabel
+        return {
+          'Public Holiday ID': formData.holidayId.trim() || generateNextHolidayId(),
+          company: userCompanyDisplay,
+          Religions: formData.religions.trim() || 'National',
+          Date: formData.date,
+          Month: monthNameEn,
+          Day: dayNameEn,
+          Remarks: formData.remarks.trim(),
+          'Created On': nowIso,
+          'Created By': userDisplayName,
+          'Lasted Edit On': nowIso,
+          'Last Edit By': userDisplayName,
+        };
+      };
+
+      const targetTable = resolvedTableRef.current || 'public_holiday';
+      let { error } = await supabase.from(targetTable).insert([buildPayload(false)]);
+
+      // Jika kolom pakai format snake_case di DB saat tabel masih kosong
+      if (error && cols.length === 0) {
+        const retry = await supabase.from(targetTable).insert([buildPayload(true)]);
+        error = retry.error;
+      }
+
+      if (error) {
+        setFormError(error.message || 'Failed to save public holiday.');
+        return;
+      }
+
+      setShowAddModal(false);
+      setCurrentYear(dateInfo.year);
+      setCurrentMonth(dateInfo.month);
+      await fetchHolidays();
+    } catch (err) {
+      setFormError(err?.message || 'Unexpected error occurred.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  // Data yang diekspor (mengikuti tab aktif atau tahun berjalan jika bulan terpilih kosong)
+  const getExportRows = useCallback(() => {
+    const source = fullDisplayedList.length > 0 ? fullDisplayedList : yearList.length > 0 ? yearList : holidays;
+    return source.map((h) => {
+      const formattedDate = h.parsed ? h.parsed.dateKey : h.dateRaw || '-';
+      const formattedMonth = h.parsed ? t.months[h.parsed.month] : h.monthRaw || '-';
+      const formattedDay = resolveDayName(h, t.daysFull);
+      return {
+        holidayId: h.holidayId,
+        company: h.company || userCompanyDisplay || '-',
+        religions: h.religions || '-',
+        date: formattedDate,
+        month: formattedMonth,
+        day: formattedDay,
+        remarks: h.remarks || '-',
+        createdOn: h.createdOn || '-',
+        createdBy: h.createdBy || '-',
+        lastedEditOn: h.lastedEditOn || '-',
+        lastEditBy: h.lastEditBy || '-',
+      };
+    });
+  }, [fullDisplayedList, yearList, holidays, t.months, t.daysFull, userCompanyDisplay]);
+
+  // 1. Export ke CSV (.csv)
+  const handleExportCsv = useCallback(() => {
+    setShowExportMenu(false);
+    const rows = getExportRows();
+    const headers = [
+      'Public Holiday ID',
+      'company',
+      'Religions',
+      'Date',
+      'Month',
+      'Day',
+      'Remarks',
+      'Created On',
+      'Created By',
+      'Lasted Edit On',
+      'Last Edit By',
+    ];
+
+    const escapeCsv = (val) => {
+      const s = String(val ?? '');
+      if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
+      return s;
+    };
+
+    const csvLines = [
+      headers.map(escapeCsv).join(','),
+      ...rows.map((r) =>
+        [
+          r.holidayId,
+          r.company,
+          r.religions,
+          r.date,
+          r.month,
+          r.day,
+          r.remarks,
+          r.createdOn,
+          r.createdBy,
+          r.lastedEditOn,
+          r.lastEditBy,
+        ]
+          .map(escapeCsv)
+          .join(',')
+      ),
+    ];
+
+    const blob = new Blob(['\uFEFF' + csvLines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `Public_Holiday_${userCompanyDisplay || 'Company'}_${currentYear}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  }, [getExportRows, userCompanyDisplay, currentYear]);
+
+  // 2. Export ke Excel (.xls)
+  const handleExportExcel = useCallback(() => {
+    setShowExportMenu(false);
+    const rows = getExportRows();
+    const tableHtml = `
+      <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
+      <head>
+        <meta charset="UTF-8" />
+        <style>
+          table { border-collapse: collapse; font-family: Arial, sans-serif; font-size: 12px; }
+          th { background-color: #1e3a8a; color: #ffffff; font-weight: bold; padding: 8px 12px; border: 1px solid #cbd5e1; text-align: left; }
+          td { padding: 7px 12px; border: 1px solid #cbd5e1; color: #1e293b; }
+          tr:nth-child(even) td { background-color: #f8fafc; }
+        </style>
+      </head>
+      <body>
+        <table>
+          <thead>
+            <tr>
+              <th>Public Holiday ID</th>
+              <th>Company</th>
+              <th>Religions</th>
+              <th>Date</th>
+              <th>Month</th>
+              <th>Day</th>
+              <th>Remarks</th>
+              <th>Created On</th>
+              <th>Created By</th>
+              <th>Lasted Edit On</th>
+              <th>Last Edit By</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rows
+              .map(
+                (r) => `
+              <tr>
+                <td>${escapeHtml(r.holidayId)}</td>
+                <td>${escapeHtml(r.company)}</td>
+                <td>${escapeHtml(r.religions)}</td>
+                <td>${escapeHtml(r.date)}</td>
+                <td>${escapeHtml(r.month)}</td>
+                <td>${escapeHtml(r.day)}</td>
+                <td>${escapeHtml(r.remarks)}</td>
+                <td>${escapeHtml(r.createdOn)}</td>
+                <td>${escapeHtml(r.createdBy)}</td>
+                <td>${escapeHtml(r.lastedEditOn)}</td>
+                <td>${escapeHtml(r.lastEditBy)}</td>
+              </tr>`
+              )
+              .join('')}
+          </tbody>
+        </table>
+      </body>
+      </html>
+    `;
+
+    const blob = new Blob(['\uFEFF' + tableHtml], { type: 'application/vnd.ms-excel;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `Public_Holiday_${userCompanyDisplay || 'Company'}_${currentYear}.xls`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  }, [getExportRows, userCompanyDisplay, currentYear]);
+
+  // 3. Export ke PDF (.pdf)
+  const handleExportPdf = useCallback(() => {
+    setShowExportMenu(false);
+    const rows = getExportRows();
+    const printWin = window.open('', '_blank', 'width=1024,height=768');
+    if (!printWin) return;
+
+    const htmlContent = `
+      <!DOCTYPE html>
+      <html>
+      <head>
+        <meta charset="UTF-8" />
+        <title>Public Holiday - ${escapeHtml(userCompanyDisplay || '')} (${currentYear})</title>
+        <style>
+          @page { size: landscape; margin: 14mm; }
+          body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif; color: #0f172a; margin: 0; padding: 0; }
+          .header { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid #e2e8f0; padding-bottom: 12px; margin-bottom: 16px; }
+          .title { font-size: 20px; font-weight: 800; margin: 0; color: #0f172a; }
+          .subtitle { font-size: 12px; color: #64748b; margin-top: 4px; }
+          .meta { font-size: 11px; color: #475569; text-align: right; }
+          table { width: 100%; border-collapse: collapse; font-size: 11px; }
+          th { background-color: #f1f5f9; color: #334155; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; padding: 9px 10px; border: 1px solid #cbd5e1; text-align: left; }
+          td { padding: 8px 10px; border: 1px solid #cbd5e1; vertical-align: top; }
+          tr:nth-child(even) td { background-color: #f8fafc; }
+          .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; background: #fee2e2; color: #991b1b; font-weight: 600; font-size: 10px; }
+        </style>
+      </head>
+      <body>
+        <div class="header">
+          <div>
+            <h1 class="title">${escapeHtml(t.title)} - ${currentYear}</h1>
+            <div class="subtitle">${escapeHtml(userCompanyDisplay || '-')}</div>
+          </div>
+          <div class="meta">Total: <strong>${rows.length}</strong></div>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>Date</th>
+              <th>Month</th>
+              <th>Day</th>
+              <th>Remarks</th>
+              <th>Religions</th>
+              <th>Company</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rows
+              .map(
+                (r) => `
+              <tr>
+                <td>${escapeHtml(r.holidayId)}</td>
+                <td>${escapeHtml(r.date)}</td>
+                <td>${escapeHtml(r.month)}</td>
+                <td><strong>${escapeHtml(r.day)}</strong></td>
+                <td><strong>${escapeHtml(r.remarks)}</strong></td>
+                <td><span class="badge">${escapeHtml(r.religions)}</span></td>
+                <td>${escapeHtml(r.company)}</td>
+              </tr>`
+              )
+              .join('')}
+          </tbody>
+        </table>
+        <script>
+          window.onload = function() {
+            setTimeout(function() {
+              window.focus();
+              window.print();
+            }, 250);
+          };
+        </script>
+      </body>
+      </html>
+    `;
+
+    printWin.document.open();
+    printWin.document.write(htmlContent);
+    printWin.document.close();
+  }, [getExportRows, userCompanyDisplay, currentYear, t.title]);
+
   const handleSelectScope = useCallback((scope) => {
     setSelectedDateKey(null);
     setListScope(scope);
@@ -725,6 +1190,15 @@ export default function PublicHoliday() {
   const handleToggleExpand = useCallback((rowKey) => {
     setExpandedId((prev) => (prev === rowKey ? null : rowKey));
   }, []);
+
+  // Preview Bulan & Nama Hari otomatis di dalam Modal Add
+  const modalPreviewMonthDay = useMemo(() => {
+    if (!formData.date) return '-';
+    const parts = formData.date.split('-');
+    if (parts.length !== 3) return '-';
+    const info = makeDateKey(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10));
+    return `${t.daysFull[info.dayOfWeek]}, ${t.months[info.month]} ${info.year}`;
+  }, [formData.date, t.daysFull, t.months]);
 
   const calendarCells = useMemo(() => {
     const firstDayOfMonth = new Date(currentYear, currentMonth, 1).getDay();
@@ -796,8 +1270,8 @@ export default function PublicHoliday() {
           </div>
         )}
 
-        {/* Header */}
-        <div className="flex flex-wrap justify-between items-start gap-3 pb-4 border-b border-gray-100 mb-4 sm:mb-5">
+        {/* Header dengan Tombol + Add, Export Dropdown, dan Refresh */}
+        <div className="flex flex-wrap justify-between items-center gap-3 pb-4 border-b border-gray-100 mb-4 sm:mb-5">
           <div>
             <div className="flex items-center gap-2 flex-wrap">
               <h3 className="text-base sm:text-lg font-bold text-gray-900 leading-tight">
@@ -812,22 +1286,80 @@ export default function PublicHoliday() {
             <p className="text-xs text-gray-500 mt-0.5">{t.subtitle}</p>
           </div>
 
-          <div className="flex items-center gap-2">
+          {/* Action Buttons: + Add Holiday | Export v | Refresh */}
+          <div className="flex items-center gap-2 flex-wrap">
+            {/* Tombol Biru: + Add Holiday */}
             <button
               type="button"
-              onClick={handleGoToday}
-              className="px-3 py-2 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-xl text-xs font-semibold cursor-pointer active:scale-95"
+              onClick={handleOpenAddModal}
+              className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-full text-xs sm:text-sm font-semibold flex items-center gap-1.5 shadow-xs transition cursor-pointer active:scale-95"
             >
-              {t.todayBtn}
+              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M12 4v16m8-8H4" />
+              </svg>
+              <span>{t.btnAdd}</span>
             </button>
+
+            {/* Tombol Hijau: Export Dropdown */}
+            <div className="relative" ref={exportMenuRef}>
+              <button
+                type="button"
+                onClick={() => setShowExportMenu((prev) => !prev)}
+                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-full text-xs sm:text-sm font-semibold flex items-center gap-1.5 shadow-xs transition cursor-pointer active:scale-95"
+              >
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.2" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5m0 0l5-5m-5 5V4" />
+                </svg>
+                <span>{t.btnExport}</span>
+                <svg
+                  className={`w-3.5 h-3.5 ml-0.5 transition-transform duration-150 ${showExportMenu ? 'rotate-180' : ''}`}
+                  fill="none"
+                  stroke="currentColor"
+                  viewBox="0 0 24 24"
+                >
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M19 9l-7 7-7-7" />
+                </svg>
+              </button>
+
+              {showExportMenu && (
+                <div className="absolute right-0 mt-2 w-56 bg-white rounded-2xl shadow-lg border border-gray-200 py-2 z-30">
+                  <button
+                    type="button"
+                    onClick={handleExportPdf}
+                    className="w-full px-4 py-2.5 text-left text-xs sm:text-sm font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-3 transition cursor-pointer"
+                  >
+                    <span className="w-2.5 h-2.5 rounded-full bg-rose-500 shrink-0" />
+                    <span>{t.exportPdf}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleExportExcel}
+                    className="w-full px-4 py-2.5 text-left text-xs sm:text-sm font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-3 transition cursor-pointer"
+                  >
+                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0" />
+                    <span>{t.exportXls}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleExportCsv}
+                    className="w-full px-4 py-2.5 text-left text-xs sm:text-sm font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-3 transition cursor-pointer"
+                  >
+                    <span className="w-2.5 h-2.5 rounded-full bg-blue-500 shrink-0" />
+                    <span>{t.exportCsv}</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Tombol Putih: Refresh */}
             <button
               type="button"
               onClick={fetchHolidays}
               disabled={isLoading}
-              className="px-3.5 py-2 border border-gray-200 hover:bg-gray-50 text-gray-700 rounded-xl text-xs font-semibold flex items-center gap-2 cursor-pointer active:scale-95 disabled:opacity-50"
+              className="px-4 py-2 bg-white border border-gray-200 hover:bg-gray-50 text-gray-700 rounded-full text-xs sm:text-sm font-semibold flex items-center gap-1.5 shadow-2xs transition cursor-pointer active:scale-95 disabled:opacity-50"
             >
               <svg className={`w-4 h-4 ${isLoading ? 'animate-spin text-blue-600' : 'text-gray-500'}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path>
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
               </svg>
               <span>{isLoading ? t.btnLoading : t.btnRefresh}</span>
             </button>
@@ -846,19 +1378,19 @@ export default function PublicHoliday() {
 
         {/* Navigasi Bulan & Tahun + Tab Selected Month / All in Year */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4 bg-slate-50 p-3 rounded-xl border border-slate-200/70">
-          <div className="flex items-center justify-between sm:justify-start gap-2">
-            <button
-              type="button"
-              onClick={handlePrevMonth}
-              className="p-2 rounded-lg bg-white border border-gray-200 hover:bg-gray-100 text-gray-700 cursor-pointer"
-              title="Previous Month"
-            >
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M15 19l-7-7 7-7" />
-              </svg>
-            </button>
-
+          <div className="flex items-center justify-between sm:justify-start gap-2 flex-wrap">
             <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handlePrevMonth}
+                className="p-2 rounded-lg bg-white border border-gray-200 hover:bg-gray-100 text-gray-700 cursor-pointer"
+                title="Previous Month"
+              >
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M15 19l-7-7 7-7" />
+                </svg>
+              </button>
+
               <select
                 value={currentMonth}
                 onChange={(e) => {
@@ -886,21 +1418,28 @@ export default function PublicHoliday() {
                   <option key={yr} value={yr}>{yr}</option>
                 ))}
               </select>
+
+              <button
+                type="button"
+                onClick={handleNextMonth}
+                className="p-2 rounded-lg bg-white border border-gray-200 hover:bg-gray-100 text-gray-700 cursor-pointer"
+                title="Next Month"
+              >
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M9 5l7 7-7 7" />
+                </svg>
+              </button>
             </div>
 
             <button
               type="button"
-              onClick={handleNextMonth}
-              className="p-2 rounded-lg bg-white border border-gray-200 hover:bg-gray-100 text-gray-700 cursor-pointer"
-              title="Next Month"
+              onClick={handleGoToday}
+              className="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200/70 rounded-lg text-xs font-semibold cursor-pointer active:scale-95"
             >
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M9 5l7 7-7 7" />
-              </svg>
+              {t.todayBtn}
             </button>
           </div>
 
-          {/* Disamakan persis dengan tab Selected Month & All in Year di bawah */}
           <ScopeTabs
             listScope={listScope}
             selectedDateKey={selectedDateKey}
@@ -1033,6 +1572,127 @@ export default function PublicHoliday() {
           </div>
         )}
       </div>
+
+      {/* MODAL TAMBAH HARI LIBUR BARU */}
+      {showAddModal && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => !isSaving && setShowAddModal(false)}
+        >
+          <div
+            className="bg-white rounded-2xl shadow-xl border border-gray-200 w-full max-w-md overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between px-5 py-4 border-b border-gray-100">
+              <div>
+                <h4 className="text-base font-bold text-gray-900">{t.modalAddTitle}</h4>
+                <p className="text-xs text-gray-500 mt-0.5">
+                  {t.modalAddSub} {userCompanyDisplay ? `(${userCompanyDisplay})` : ''}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => !isSaving && setShowAddModal(false)}
+                className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 cursor-pointer"
+              >
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.2" d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveHoliday} className="p-5 space-y-4">
+              {formError && (
+                <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-medium">
+                  {formError}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 mb-1">
+                    {t.lblHolidayId}
+                  </label>
+                  <input
+                    type="text"
+                    value={formData.holidayId}
+                    onChange={(e) => setFormData((p) => ({ ...p, holidayId: e.target.value }))}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs sm:text-sm font-mono focus:ring-2 focus:ring-blue-500 outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 mb-1">
+                    {t.lblDate} <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={formData.date}
+                    onChange={(e) => setFormData((p) => ({ ...p, date: e.target.value }))}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none cursor-pointer"
+                  />
+                </div>
+              </div>
+
+              <div className="bg-slate-50 border border-slate-200/80 rounded-xl px-3.5 py-2.5 flex items-center justify-between text-xs">
+                <span className="text-gray-500 font-medium">{t.lblAutoMonthDay}:</span>
+                <span className="font-bold text-slate-800">{modalPreviewMonthDay}</span>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 mb-1">
+                  {t.lblReligion}
+                </label>
+                <input
+                  type="text"
+                  list="holiday-religion-suggestions"
+                  value={formData.religions}
+                  onChange={(e) => setFormData((p) => ({ ...p, religions: e.target.value }))}
+                  className="w-full px-3.5 py-2 border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                />
+                <datalist id="holiday-religion-suggestions">
+                  {RELIGION_SUGGESTIONS.map((item) => (
+                    <option key={item} value={item} />
+                  ))}
+                </datalist>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 mb-1">
+                  {t.lblRemarks} <span className="text-red-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder={t.phRemarks}
+                  value={formData.remarks}
+                  onChange={(e) => setFormData((p) => ({ ...p, remarks: e.target.value }))}
+                  className="w-full px-3.5 py-2 border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-gray-100">
+                <button
+                  type="button"
+                  disabled={isSaving}
+                  onClick={() => setShowAddModal(false)}
+                  className="px-4 py-2 rounded-full border border-gray-200 hover:bg-gray-50 text-gray-700 text-xs sm:text-sm font-semibold cursor-pointer"
+                >
+                  {t.btnCancel}
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSaving}
+                  className="px-5 py-2 rounded-full bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-semibold shadow-xs cursor-pointer disabled:opacity-50"
+                >
+                  {isSaving ? t.btnSaving : t.btnSave}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
