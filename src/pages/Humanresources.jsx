@@ -75,8 +75,10 @@ export default function HumanResourcesDashboard() {
     offBoardingTitle: 'Resign / Off-Boarding',
     lastWorkingDay: 'Hari Kerja Terakhir',
     expContractTitle: 'Kontrak Berakhir (< 3 Bulan)',
+    contractBadge: 'Kontrak < 3 Bln',
     contractEndDate: 'Tanggal Berakhir',
     noExpContract: 'Tidak ada kontrak yang berakhir dalam kurang dari 3 bulan.',
+    closeListStr: 'Tutup',
     chatWa: 'Chat via WhatsApp',
     genderTitle: 'Komposisi Gender (Karyawan Aktif)',
     maleLabel: 'Laki-laki (Male)',
@@ -100,8 +102,10 @@ export default function HumanResourcesDashboard() {
     offBoardingTitle: 'Resign / Off-Boarding',
     lastWorkingDay: 'Last Working Day',
     expContractTitle: 'Expiring Contracts (< 3 Months)',
+    contractBadge: 'Contract < 3 Mo',
     contractEndDate: 'End Date',
     noExpContract: 'No contracts expiring in less than 3 months.',
+    closeListStr: 'Close',
     chatWa: 'Chat via WhatsApp',
     genderTitle: 'Gender Composition (Active)',
     maleLabel: 'Male',
@@ -120,6 +124,7 @@ export default function HumanResourcesDashboard() {
 
   const [isLoading, setIsLoading] = useState(false);
   const [showOffBoardingList, setShowOffBoardingList] = useState(false);
+  const [showExpContractList, setShowExpContractList] = useState(false);
   const [showNewEmpList, setShowNewEmpList] = useState(false);
   const [showLeaveModal, setShowLeaveModal] = useState(false);
   const [showBirthdayModal, setShowBirthdayModal] = useState(false);
@@ -966,30 +971,73 @@ export default function HumanResourcesDashboard() {
               </div>
             </div>
 
-            {/* List Contract Expired / Ending < 3 Months (Tampilan seperti Off-Boarding) */}
-            <div className="bg-white rounded-3xl p-5 border border-gray-100 shadow-xs flex flex-col justify-between min-w-0">
-              <div className="flex items-center justify-between mb-3">
-                <h3 className="text-xs font-bold text-gray-800 flex items-center gap-1.5 min-w-0">
-                  <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0" />
-                  <span className="truncate">{t.expContractTitle}</span>
-                </h3>
-                <span className="bg-amber-100 text-amber-800 text-[10px] font-black px-2 py-0.5 rounded-full shrink-0 ml-2">
-                  {expiringContracts.length}
-                </span>
+            {/* Card Contract Expired / Ending < 3 Months (Default tertutup, terbuka saat diklik) */}
+            <div
+              onClick={() => setShowExpContractList(!showExpContractList)}
+              className={`bg-white rounded-3xl p-5 border transition-all duration-200 flex flex-col justify-between cursor-pointer select-none min-w-0 ${
+                showExpContractList
+                  ? 'border-amber-300 ring-2 ring-amber-100 shadow-md'
+                  : 'border-gray-100 shadow-xs hover:border-amber-200 hover:shadow-sm'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-gray-500 truncate">{t.expContractTitle}</span>
+                <div className="w-10 h-10 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+              </div>
+
+              <div className="mt-4">
+                <div className="flex items-baseline justify-between">
+                  <p className="text-3xl font-extrabold text-gray-900">{expiringContracts.length}</p>
+                  <ChevronDown
+                    className={`w-4 h-4 text-amber-500 transition-transform duration-200 ${
+                      showExpContractList ? 'rotate-180' : ''
+                    }`}
+                  />
+                </div>
+                <div className="mt-1.5 flex items-center justify-between gap-2">
+                  <span className="inline-block text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 truncate">
+                    {t.contractBadge}
+                  </span>
+                  <span className="text-[10px] text-gray-400 font-medium shrink-0">{t.clickToView}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* PANEL EXPAND: Daftar Contract Expired / Ending < 3 Months (Muncul saat card diklik) */}
+          {showExpContractList && (
+            <div className="border-l-4 border-amber-500 bg-amber-50/50 rounded-r-2xl rounded-l-md p-4 sm:p-5 shadow-xs transition-all">
+              <div className="flex items-center justify-between mb-3.5">
+                <div className="flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 text-amber-600" />
+                  <h4 className="font-bold text-amber-950 text-sm">{t.expContractTitle}</h4>
+                  <span className="bg-amber-200 text-amber-900 text-[10px] font-black px-2 py-0.5 rounded-full">
+                    {expiringContracts.length}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowExpContractList(false)}
+                  className="text-xs font-semibold text-amber-800 hover:underline cursor-pointer"
+                >
+                  {t.closeListStr}
+                </button>
               </div>
 
               {expiringContracts.length > 0 ? (
-                <div className="space-y-2.5 max-h-[210px] overflow-y-auto pr-0.5">
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
                   {expiringContracts.map((item, idx) => (
                     <div
                       key={idx}
-                      className="bg-[#F8F9FC] border border-amber-100/90 rounded-2xl p-2.5 flex items-center justify-between gap-2.5"
+                      className="bg-white border border-amber-100 rounded-xl p-3 flex items-center justify-between shadow-xs"
                     >
-                      <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="flex items-center gap-3 min-w-0">
                         <img
                           src={item.photo}
                           alt={item.name}
-                          className="w-10 h-10 rounded-full object-cover border border-gray-200 bg-white shrink-0"
+                          className="w-10 h-10 rounded-full object-cover border border-gray-200 bg-gray-50 shrink-0"
                           onError={(e) => {
                             e.target.src = 'https://cdn-icons-png.flaticon.com/128/1077/1077063.png';
                           }}
@@ -997,7 +1045,7 @@ export default function HumanResourcesDashboard() {
                         <div className="min-w-0">
                           <p className="text-xs font-bold text-gray-900 truncate">{item.name}</p>
                           <p className="text-[11px] text-gray-500 truncate">{item.jobTitle}</p>
-                          <div className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200/70 text-[10px] font-semibold">
+                          <div className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 text-amber-700 text-[10px] font-semibold">
                             <Clock className="w-3 h-3 shrink-0" />
                             <span>
                               {t.contractEndDate}: <strong>{item.endDate}</strong>
@@ -1010,7 +1058,8 @@ export default function HumanResourcesDashboard() {
                         href={formatWhatsappUrl(item.phone)}
                         target="_blank"
                         rel="noreferrer"
-                        className="w-8 h-8 rounded-full bg-green-50 flex items-center justify-center text-green-600 hover:bg-green-100 transition shrink-0"
+                        onClick={(e) => e.stopPropagation()}
+                        className="w-8 h-8 rounded-full bg-green-50 flex items-center justify-center text-green-600 hover:bg-green-100 transition shrink-0 ml-2"
                         title={t.chatWa}
                       >
                         <Phone className="w-4 h-4" />
@@ -1019,12 +1068,12 @@ export default function HumanResourcesDashboard() {
                   ))}
                 </div>
               ) : (
-                <div className="flex-1 flex items-center justify-center p-4 rounded-2xl bg-[#F8F9FC] border border-dashed border-gray-200 text-center">
-                  <p className="text-[11px] text-gray-400 italic">{t.noExpContract}</p>
-                </div>
+                <p className="text-xs text-amber-900/70 italic py-2">
+                  {t.noExpContract}
+                </p>
               )}
             </div>
-          </div>
+          )}
 
           {/* ROW 3: Bar Chart Total Employee Active per Department */}
           <div className="bg-white rounded-3xl p-5 sm:p-6 border border-gray-100 shadow-xs">
