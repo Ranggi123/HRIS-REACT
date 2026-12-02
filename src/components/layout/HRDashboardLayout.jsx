@@ -235,12 +235,6 @@ export default function HRDashboardLayout() {
       icon: Users
     },
     {
-      label: 'Payroll',
-      subLabel: 'Payroll.jsx',
-      to: '/payroll',
-      icon: DollarSign
-    },
-    {
       label: 'Organisation Structure',
       subLabel: 'Organisation.jsx',
       to: '/organisation',
@@ -251,6 +245,12 @@ export default function HRDashboardLayout() {
       subLabel: 'salarystructure.jsx',
       to: '/salarystructure',
       icon: Wallet
+    },
+    {
+      label: 'Payroll',
+      subLabel: 'Payroll.jsx',
+      to: '/payroll',
+      icon: DollarSign
     },
     {
       label: 'Public Holiday',
