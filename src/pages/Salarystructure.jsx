@@ -55,7 +55,7 @@ export default function SalaryStructure() {
 
   const t = currentLang === 'en' ? {
     title: 'Salary Structure',
-    subtitle: 'View salary structure, headcount per grade, annual increase & UMK trends',
+    subtitle: 'View salary structure, headcount per grade, and UMK increase trend',
     refresh: 'Refresh',
     loading: 'Loading...',
     loadingRec: 'Loading salary structure records...',
@@ -69,8 +69,6 @@ export default function SalaryStructure() {
     selectedGradeEmpTitle: 'Employees in Grade',
     closeGradeList: 'Close',
     noEmpInGrade: 'No active employees in this grade.',
-    yearlyIncreaseTitle: 'Annual Salary Increase (Last 5 Years)',
-    yearlyIncreaseSub: 'Average percentage & nominal increase over the last 5 years',
     umkChartTitle: 'UMK Increase Trend',
     umkChartSub: 'Pareto / cumulative UMK increase trend with UMK Last Year vs UMK Now',
     umkLastYearLabel: 'UMK Last Year',
@@ -96,7 +94,7 @@ export default function SalaryStructure() {
     colLastMax: 'LAST MAX',
   } : {
     title: 'Salary Structure',
-    subtitle: 'Daftar struktur gaji, jumlah karyawan per grade, serta grafik kenaikan tahunan & UMK',
+    subtitle: 'Daftar struktur gaji, jumlah karyawan per grade, serta grafik kenaikan UMK',
     refresh: 'Muat Ulang',
     loading: 'Memuat...',
     loadingRec: 'Memuat data salary structure...',
@@ -110,8 +108,6 @@ export default function SalaryStructure() {
     selectedGradeEmpTitle: 'Daftar Employee pada Grade',
     closeGradeList: 'Tutup',
     noEmpInGrade: 'Tidak ada data employee aktif pada grade ini.',
-    yearlyIncreaseTitle: 'Grafik Kenaikan Setiap Tahun (Maks. 5 Tahun Terakhir)',
-    yearlyIncreaseSub: 'Rata-rata persentase kenaikan & selisih gaji pada 5 tahun terakhir',
     umkChartTitle: 'Grafik Kenaikan UMK',
     umkChartSub: 'Grafik kenaikan UMK dengan garis persentase kumulatif & perbandingan UMK',
     umkLastYearLabel: 'UMK Last Year',
@@ -367,62 +363,7 @@ export default function SalaryStructure() {
     setClickedGrade((prev) => (prev.toLowerCase() === gradeName.toLowerCase() ? '' : gradeName));
   };
 
-  // 2. Grafik Kenaikan Setiap Tahun (Maksimal 5 Tahun Terakhir)
-  const yearlyIncreaseData = useMemo(() => {
-    const baseRows = salaryRows.filter((r) => {
-      if (companyFilter && r.company.toLowerCase() !== companyFilter.toLowerCase()) return false;
-      if (gradeFilter && r.jobGrade.toLowerCase() !== gradeFilter.toLowerCase()) return false;
-      return true;
-    });
-
-    const groupedByYear = {};
-    baseRows.forEach((r) => {
-      const y = r.year;
-      if (!groupedByYear[y]) {
-        groupedByYear[y] = {
-          year: y,
-          pctSum: 0,
-          pctCount: 0,
-          nominalDiffSum: 0,
-          nominalCount: 0,
-        };
-      }
-
-      const explicitPct = parseNumeric(r.prosentaseUp);
-      const curMed = parseNumeric(r.medium) || ((parseNumeric(r.min) + parseNumeric(r.max)) / 2);
-      const lastMed = parseNumeric(r.lastMedium) || ((parseNumeric(r.lastMin) + parseNumeric(r.lastMax)) / 2);
-
-      if (String(r.prosentaseUp).trim() !== '' && !isNaN(Number(String(r.prosentaseUp).replace(/[^0-9.-]/g, '')))) {
-        groupedByYear[y].pctSum += explicitPct;
-        groupedByYear[y].pctCount += 1;
-      } else if (curMed > 0 && lastMed > 0) {
-        groupedByYear[y].pctSum += ((curMed - lastMed) / lastMed) * 100;
-        groupedByYear[y].pctCount += 1;
-      }
-
-      if (curMed > 0 && lastMed > 0) {
-        groupedByYear[y].nominalDiffSum += curMed - lastMed;
-        groupedByYear[y].nominalCount += 1;
-      }
-    });
-
-    const latestFiveYears = Object.values(groupedByYear)
-      .sort((a, b) => b.year - a.year)
-      .slice(0, 5)
-      .sort((a, b) => a.year - b.year);
-
-    return latestFiveYears.map((item) => ({
-      year: item.year,
-      avgPct: item.pctCount > 0 ? Number((item.pctSum / item.pctCount).toFixed(2)) : 0,
-      avgNominalIncrease: item.nominalCount > 0 ? Math.round(item.nominalDiffSum / item.nominalCount) : 0,
-    }));
-  }, [salaryRows, companyFilter, gradeFilter]);
-
-  const maxYearlyPct = useMemo(() => {
-    return Math.max(5, ...yearlyIncreaseData.map((d) => Math.abs(d.avgPct)));
-  }, [yearlyIncreaseData]);
-
-  // 3. Grafik Kenaikan UMK (Gaya Pareto / Bar + Cumulative Line + 80% Cut off)
+  // Grafik Kenaikan UMK (Gaya Pareto / Bar + Cumulative Line + 80% Cut off)
   const umkTrendData = useMemo(() => {
     const baseRows = salaryRows.filter((r) => {
       if (companyFilter && r.company.toLowerCase() !== companyFilter.toLowerCase()) return false;
@@ -731,187 +672,136 @@ export default function SalaryStructure() {
         )}
       </div>
 
-      {/* 2 & 3. Grafik Kenaikan Setiap Tahun (Maks. 5 Tahun Terakhir) & Grafik Kenaikan UMK (Gaya Gambar 2) */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {/* Grafik Kenaikan Setiap Tahun (Maksimal 5 Tahun Terakhir) */}
-        <div className="border border-gray-200 rounded-2xl p-4 sm:p-5 bg-white flex flex-col justify-between">
-          <div>
-            <h4 className="text-sm sm:text-base font-bold text-gray-900">{t.yearlyIncreaseTitle}</h4>
-            <p className="text-xs text-gray-500 mt-0.5">{t.yearlyIncreaseSub}</p>
+      {/* 2. Grafik Kenaikan UMK (Gaya Gambar 2: Bar + Garis Kumulatif + 80% Cut off) */}
+      <div className="border border-gray-200 rounded-2xl p-4 sm:p-5 bg-white flex flex-col justify-between">
+        <div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h4 className="text-sm sm:text-base font-bold text-gray-900">{t.umkChartTitle}</h4>
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-rose-700">
+              <span className="w-2.5 h-2.5 rounded-xs bg-rose-700 inline-block" />
+              Cumulative %
+            </span>
           </div>
-
-          {yearlyIncreaseData.length === 0 ? (
-            <div className="py-10 text-center text-xs text-gray-400 italic">{t.noData}</div>
-          ) : (
-            <div className="mt-4 space-y-3">
-              <div className="h-48 flex items-end justify-around gap-2.5 pt-6 px-2 border-b border-gray-200">
-                {yearlyIncreaseData.map((d) => {
-                  const pctHeight = Math.max(8, Math.round((Math.abs(d.avgPct) / maxYearlyPct) * 100));
-                  const isPositive = d.avgPct >= 0;
-                  return (
-                    <div key={d.year} className="flex-1 flex flex-col items-center justify-end h-full">
-                      <span className={`text-[11px] font-bold mb-1 ${isPositive ? 'text-emerald-600' : 'text-rose-600'}`}>
-                        {isPositive ? `+${d.avgPct}%` : `${d.avgPct}%`}
-                      </span>
-                      <div className="w-full flex-1 flex items-end justify-center">
-                        <div
-                          style={{ height: `${pctHeight}%` }}
-                          className={`w-8 sm:w-10 rounded-t-lg transition-all duration-300 ${
-                            isPositive ? 'bg-emerald-500 hover:bg-emerald-600' : 'bg-rose-500 hover:bg-rose-600'
-                          }`}
-                        />
-                      </div>
-                      <span className="mt-2 text-xs font-bold text-gray-700">{d.year}</span>
-                    </div>
-                  );
-                })}
-              </div>
-
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1">
-                {yearlyIncreaseData.map((d) => (
-                  <div key={d.year} className="bg-slate-50 border border-slate-100 rounded-xl px-2.5 py-1.5 text-[11px]">
-                    <span className="font-bold text-gray-800">{d.year}: </span>
-                    <span className="text-gray-600">
-                      {d.avgNominalIncrease !== 0 ? formatRupiah(d.avgNominalIncrease) : `${d.avgPct}%`}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
+          <p className="text-xs text-gray-500 mt-0.5">{t.umkChartSub}</p>
         </div>
 
-        {/* Grafik Kenaikan UMK (Gaya Gambar 2: Bar + Garis Kumulatif + 80% Cut off) */}
-        <div className="border border-gray-200 rounded-2xl p-4 sm:p-5 bg-white flex flex-col justify-between">
-          <div>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h4 className="text-sm sm:text-base font-bold text-gray-900">{t.umkChartTitle}</h4>
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-rose-700">
-                <span className="w-2.5 h-2.5 rounded-xs bg-rose-700 inline-block" />
-                Cumulative %
-              </span>
-            </div>
-            <p className="text-xs text-gray-500 mt-0.5">{t.umkChartSub}</p>
-          </div>
-
-          {!umkParetoSvg || umkParetoSvg.points.length === 0 ? (
-            <div className="py-10 text-center text-xs text-gray-400 italic">{t.noData}</div>
-          ) : (
-            <div className="mt-3 space-y-2.5">
-              <div className="overflow-x-auto">
-                <svg
-                  viewBox={`0 0 ${umkParetoSvg.width} ${umkParetoSvg.height}`}
-                  className="w-full min-w-[440px] h-56 select-none"
-                  role="img"
-                  aria-label={t.umkChartTitle}
-                >
-                  {umkParetoSvg.yTicks.map((tick) => (
-                    <g key={tick.ratio}>
-                      <line
-                        x1={umkParetoSvg.padLeft}
-                        y1={tick.y}
-                        x2={umkParetoSvg.width - umkParetoSvg.padRight}
-                        y2={tick.y}
-                        stroke="#e5e7eb"
-                        strokeDasharray={tick.ratio === 0 ? undefined : '3 3'}
-                        strokeWidth="1"
-                      />
-                      <text
-                        x={umkParetoSvg.width - umkParetoSvg.padRight + 6}
-                        y={tick.y + 4}
-                        textAnchor="start"
-                        className="fill-gray-600 text-[10px] font-semibold"
-                      >
-                        {tick.rightVal}
-                      </text>
-                    </g>
-                  ))}
-
-                  <line
-                    x1={umkParetoSvg.padLeft}
-                    y1={umkParetoSvg.cutoff80Y}
-                    x2={umkParetoSvg.width - umkParetoSvg.padRight}
-                    y2={umkParetoSvg.cutoff80Y}
-                    stroke="#84cc16"
-                    strokeWidth="1.6"
-                  />
-                  <text
-                    x={umkParetoSvg.width - umkParetoSvg.padRight - 4}
-                    y={umkParetoSvg.cutoff80Y - 4}
-                    textAnchor="end"
-                    className="fill-lime-600 text-[9px] font-bold"
-                  >
-                    80% Cut off
-                  </text>
-
-                  {umkParetoSvg.points.map((pt) => (
-                    <g key={pt.year}>
-                      <rect
-                        x={pt.barX}
-                        y={pt.barY}
-                        width={umkParetoSvg.barW}
-                        height={pt.barH}
-                        rx="2"
-                        fill="#3b82f6"
-                      />
-                      <text
-                        x={pt.cx}
-                        y={pt.barY - 5}
-                        textAnchor="middle"
-                        className="fill-gray-800 text-[10px] font-bold"
-                      >
-                        {pt.growthPct > 0 ? `+${pt.growthPct}%` : `${pt.growthPct}%`}
-                      </text>
-                      <text
-                        x={pt.cx}
-                        y={umkParetoSvg.padTop + umkParetoSvg.plotH + 15}
-                        textAnchor="middle"
-                        className="fill-gray-700 text-[10px] font-bold"
-                      >
-                        {pt.year}
-                      </text>
-                    </g>
-                  ))}
-
-                  {umkParetoSvg.points.length > 1 && (
-                    <polyline
-                      fill="none"
-                      stroke="#b91c1c"
-                      strokeWidth="2"
-                      points={umkParetoSvg.polylineStr}
+        {!umkParetoSvg || umkParetoSvg.points.length === 0 ? (
+          <div className="py-10 text-center text-xs text-gray-400 italic">{t.noData}</div>
+        ) : (
+          <div className="mt-3 space-y-2.5">
+            <div className="overflow-x-auto">
+              <svg
+                viewBox={`0 0 ${umkParetoSvg.width} ${umkParetoSvg.height}`}
+                className="w-full min-w-[440px] h-56 select-none"
+                role="img"
+                aria-label={t.umkChartTitle}
+              >
+                {umkParetoSvg.yTicks.map((tick) => (
+                  <g key={tick.ratio}>
+                    <line
+                      x1={umkParetoSvg.padLeft}
+                      y1={tick.y}
+                      x2={umkParetoSvg.width - umkParetoSvg.padRight}
+                      y2={tick.y}
+                      stroke="#e5e7eb"
+                      strokeDasharray={tick.ratio === 0 ? undefined : '3 3'}
+                      strokeWidth="1"
                     />
-                  )}
-                  {umkParetoSvg.points.map((pt) => (
-                    <g key={`${pt.year}-cum`}>
-                      <rect
-                        x={pt.cx - 3.5}
-                        y={pt.lineY - 3.5}
-                        width="7"
-                        height="7"
-                        fill="#b91c1c"
-                      />
-                      <title>{`${pt.year}: ${formatRupiah(pt.umkLast)} -> ${formatRupiah(pt.umkNow)} (${pt.cumulativePct}% cumulative)`}</title>
-                    </g>
-                  ))}
-                </svg>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {umkTrendData.slice(-4).map((item) => (
-                  <div key={item.year} className="bg-indigo-50/50 border border-indigo-100 rounded-xl px-2.5 py-1.5 text-[11px] flex items-center justify-between gap-2">
-                    <span className="font-bold text-gray-800">{item.year}</span>
-                    <span className="text-gray-700 truncate">
-                      {formatRupiah(item.umkLast)} → <strong className="text-indigo-700">{formatRupiah(item.umkNow)}</strong>
-                    </span>
-                  </div>
+                    <text
+                      x={umkParetoSvg.width - umkParetoSvg.padRight + 6}
+                      y={tick.y + 4}
+                      textAnchor="start"
+                      className="fill-gray-600 text-[10px] font-semibold"
+                    >
+                      {tick.rightVal}
+                    </text>
+                  </g>
                 ))}
-              </div>
+
+                <line
+                  x1={umkParetoSvg.padLeft}
+                  y1={umkParetoSvg.cutoff80Y}
+                  x2={umkParetoSvg.width - umkParetoSvg.padRight}
+                  y2={umkParetoSvg.cutoff80Y}
+                  stroke="#84cc16"
+                  strokeWidth="1.6"
+                />
+                <text
+                  x={umkParetoSvg.width - umkParetoSvg.padRight - 4}
+                  y={umkParetoSvg.cutoff80Y - 4}
+                  textAnchor="end"
+                  className="fill-lime-600 text-[9px] font-bold"
+                >
+                  80% Cut off
+                </text>
+
+                {umkParetoSvg.points.map((pt) => (
+                  <g key={pt.year}>
+                    <rect
+                      x={pt.barX}
+                      y={pt.barY}
+                      width={umkParetoSvg.barW}
+                      height={pt.barH}
+                      rx="2"
+                      fill="#3b82f6"
+                    />
+                    <text
+                      x={pt.cx}
+                      y={pt.barY - 5}
+                      textAnchor="middle"
+                      className="fill-gray-800 text-[10px] font-bold"
+                    >
+                      {pt.growthPct > 0 ? `+${pt.growthPct}%` : `${pt.growthPct}%`}
+                    </text>
+                    <text
+                      x={pt.cx}
+                      y={umkParetoSvg.padTop + umkParetoSvg.plotH + 15}
+                      textAnchor="middle"
+                      className="fill-gray-700 text-[10px] font-bold"
+                    >
+                      {pt.year}
+                    </text>
+                  </g>
+                ))}
+
+                {umkParetoSvg.points.length > 1 && (
+                  <polyline
+                    fill="none"
+                    stroke="#b91c1c"
+                    strokeWidth="2"
+                    points={umkParetoSvg.polylineStr}
+                  />
+                )}
+                {umkParetoSvg.points.map((pt) => (
+                  <g key={`${pt.year}-cum`}>
+                    <rect
+                      x={pt.cx - 3.5}
+                      y={pt.lineY - 3.5}
+                      width="7"
+                      height="7"
+                      fill="#b91c1c"
+                    />
+                    <title>{`${pt.year}: ${formatRupiah(pt.umkLast)} -> ${formatRupiah(pt.umkNow)} (${pt.cumulativePct}% cumulative)`}</title>
+                  </g>
+                ))}
+              </svg>
             </div>
-          )}
-        </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {umkTrendData.slice(-4).map((item) => (
+                <div key={item.year} className="bg-indigo-50/50 border border-indigo-100 rounded-xl px-2.5 py-1.5 text-[11px] flex items-center justify-between gap-2">
+                  <span className="font-bold text-gray-800">{item.year}</span>
+                  <span className="text-gray-700 truncate">
+                    {formatRupiah(item.umkLast)} → <strong className="text-indigo-700">{formatRupiah(item.umkNow)}</strong>
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
-      {/* 4. List Semua Structure Salary dari Database salary_structure */}
+      {/* 3. List Semua Structure Salary dari Database salary_structure */}
       <div className="border border-gray-200 rounded-2xl overflow-hidden bg-white">
         <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 bg-slate-50 border-b border-gray-200">
           <h4 className="text-sm font-bold text-gray-900">{t.listTitle}</h4>
