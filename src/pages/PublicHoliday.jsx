@@ -535,7 +535,7 @@ const MonthCalendarPanel = memo(function MonthCalendarPanel({
   const getCarouselStyle = () => {
     if (diff === 0) {
       return {
-        transform: 'translate3d(0%, 0px, 0px) scale(1) rotateY(0deg)',
+        transform: 'translate3d(0%, 0px, 20px) scale(1) rotateY(0deg)',
         opacity: 1,
         zIndex: 30,
         pointerEvents: 'auto',
@@ -543,30 +543,30 @@ const MonthCalendarPanel = memo(function MonthCalendarPanel({
     }
     if (diff === -1) {
       return {
-        transform: 'translate3d(-104%, 4px, -70px) scale(0.86) rotateY(22deg)',
-        opacity: 0.56,
+        transform: 'translate3d(-84%, 6px, -120px) scale(0.64) rotateY(24deg)',
+        opacity: 0.42,
         zIndex: 20,
         pointerEvents: 'auto',
       };
     }
     if (diff === 1) {
       return {
-        transform: 'translate3d(104%, 4px, -70px) scale(0.86) rotateY(-22deg)',
-        opacity: 0.56,
+        transform: 'translate3d(84%, 6px, -120px) scale(0.64) rotateY(-24deg)',
+        opacity: 0.42,
         zIndex: 20,
         pointerEvents: 'auto',
       };
     }
     if (diff < -1) {
       return {
-        transform: 'translate3d(-195%, 12px, -180px) scale(0.68) rotateY(38deg)',
+        transform: 'translate3d(-160%, 14px, -220px) scale(0.45) rotateY(38deg)',
         opacity: 0,
         zIndex: 5,
         pointerEvents: 'none',
       };
     }
     return {
-      transform: 'translate3d(195%, 12px, -180px) scale(0.68) rotateY(-38deg)',
+      transform: 'translate3d(160%, 14px, -220px) scale(0.45) rotateY(-38deg)',
       opacity: 0,
       zIndex: 5,
       pointerEvents: 'none',
@@ -585,7 +585,7 @@ const MonthCalendarPanel = memo(function MonthCalendarPanel({
       }}
       onClick={!isCenter && isSide ? () => onActivateSideMonth(serial) : undefined}
       title={!isCenter && isSide ? `${monthsLabel[month]} ${year}` : undefined}
-      className={`w-[88%] sm:w-[62%] lg:w-[38%] max-w-[500px] mx-auto rounded-3xl px-4 sm:px-6 py-5 select-none ${
+      className={`w-[98%] sm:w-[74%] lg:w-[46%] max-w-[560px] mx-auto rounded-3xl px-3.5 sm:px-6 py-5 select-none ${
         isCenter
           ? 'bg-white shadow-[0_14px_40px_-12px_rgba(15,23,42,0.14)] border border-slate-200/85'
           : 'bg-slate-50/90 border border-slate-200/75 shadow-sm cursor-pointer hover:opacity-80'
@@ -691,7 +691,7 @@ const MonthCalendarPanel = memo(function MonthCalendarPanel({
           const tooltip = isCenter && hasHoliday ? dayHolidays.map((h) => h.remarks).join(', ') : undefined;
 
           return (
-            <div key={cell.key} className="h-9 sm:h-10 flex items-center justify-center">
+            <div key={cell.key} className="h-10 sm:h-11 flex items-center justify-center">
               <button
                 type="button"
                 tabIndex={isCenter ? 0 : -1}
@@ -704,7 +704,7 @@ const MonthCalendarPanel = memo(function MonthCalendarPanel({
                     : undefined
                 }
                 title={tooltip}
-                className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center text-xs sm:text-sm transition ${circleClass} ${selectedRing} ${
+                className={`w-9 h-9 sm:w-10 sm:h-10 rounded-full flex items-center justify-center text-sm sm:text-[15px] transition ${circleClass} ${selectedRing} ${
                   isCenter ? 'cursor-pointer' : 'pointer-events-none'
                 }`}
               >
@@ -2086,7 +2086,7 @@ export default function PublicHoliday() {
 
         {/* STAGE 3D CAROUSEL FULL-WIDTH: Kiri, Tengah, dan Kanan mengisi penuh lebar halaman */}
         <div
-          className="relative w-full py-2"
+          className="relative w-full py-2 overflow-hidden"
           style={{ perspective: '1600px' }}
         >
           {/* Tombol Panah Navigasi Samping Ekstra di Kiri & Kanan Layar Lebar */}
