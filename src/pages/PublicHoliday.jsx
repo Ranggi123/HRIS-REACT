@@ -508,10 +508,13 @@ const buildMonthCells = (year, month) => {
   return cells;
 };
 
-// Panel Kalender Bulanan Full-Width (3D Rotating Carousel mengisi penuh ruang kiri, tengah, dan kanan)
+// Panel Kalender Bulanan:
+// - Mobile (<640px): 1 kartu penuh pas sesuai bingkai putih belakangnya tanpa efek 3D/scale/blur
+// - Tablet & Desktop (>=640px): 3D Carousel dengan kalender kiri & kanan diperkecil + transparan
 const MonthCalendarPanel = memo(function MonthCalendarPanel({
   serial,
   diff,
+  isMobile,
   monthsLabel,
   daysInitial,
   holidaysByDate,
@@ -530,12 +533,23 @@ const MonthCalendarPanel = memo(function MonthCalendarPanel({
 
   const cells = useMemo(() => buildMonthCells(year, month), [year, month]);
 
-  // Rentang sebaran horizontal diperlebar penuh (-104% / +104% dari lebar panel 38%)
-  // sehingga kalender kiri, tengah, dan kanan membentang mengisi seluruh lebar card tanpa ruang kosong!
+  // Di mobile, hanya render bulan aktif (diff === 0) agar tidak bertumpuk/berbayang & pas bingkai
+  if (isMobile && !isCenter) {
+    return null;
+  }
+
   const getCarouselStyle = () => {
+    if (isMobile) {
+      return {
+        transform: 'none',
+        opacity: 1,
+        zIndex: 10,
+        pointerEvents: 'auto',
+      };
+    }
     if (diff === 0) {
       return {
-        transform: 'translate3d(0%, 0px, 20px) scale(1) rotateY(0deg)',
+        transform: 'translate3d(0, 0, 0) scale(1) rotateY(0deg)',
         opacity: 1,
         zIndex: 30,
         pointerEvents: 'auto',
@@ -543,7 +557,7 @@ const MonthCalendarPanel = memo(function MonthCalendarPanel({
     }
     if (diff === -1) {
       return {
-        transform: 'translate3d(-84%, 6px, -120px) scale(0.64) rotateY(24deg)',
+        transform: 'translate3d(-84%, 4px, 0) scale(0.66) rotateY(18deg)',
         opacity: 0.42,
         zIndex: 20,
         pointerEvents: 'auto',
@@ -551,7 +565,7 @@ const MonthCalendarPanel = memo(function MonthCalendarPanel({
     }
     if (diff === 1) {
       return {
-        transform: 'translate3d(84%, 6px, -120px) scale(0.64) rotateY(-24deg)',
+        transform: 'translate3d(84%, 4px, 0) scale(0.66) rotateY(-18deg)',
         opacity: 0.42,
         zIndex: 20,
         pointerEvents: 'auto',
@@ -559,14 +573,14 @@ const MonthCalendarPanel = memo(function MonthCalendarPanel({
     }
     if (diff < -1) {
       return {
-        transform: 'translate3d(-160%, 14px, -220px) scale(0.45) rotateY(38deg)',
+        transform: 'translate3d(-150%, 8px, 0) scale(0.5) rotateY(28deg)',
         opacity: 0,
         zIndex: 5,
         pointerEvents: 'none',
       };
     }
     return {
-      transform: 'translate3d(160%, 14px, -220px) scale(0.45) rotateY(-38deg)',
+      transform: 'translate3d(150%, 8px, 0) scale(0.5) rotateY(-28deg)',
       opacity: 0,
       zIndex: 5,
       pointerEvents: 'none',
@@ -577,18 +591,20 @@ const MonthCalendarPanel = memo(function MonthCalendarPanel({
     <div
       style={{
         gridArea: '1 / 1',
-        transition:
-          'transform 560ms cubic-bezier(0.22, 1, 0.36, 1), opacity 560ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 560ms ease',
-        willChange: 'transform, opacity',
+        transition: isMobile
+          ? 'none'
+          : 'transform 520ms cubic-bezier(0.22, 1, 0.36, 1), opacity 520ms cubic-bezier(0.22, 1, 0.36, 1)',
+        willChange: isMobile ? 'auto' : 'transform, opacity',
         backfaceVisibility: 'hidden',
+        WebkitFontSmoothing: 'antialiased',
         ...getCarouselStyle(),
       }}
-      onClick={!isCenter && isSide ? () => onActivateSideMonth(serial) : undefined}
+      onClick={!isMobile && !isCenter && isSide ? () => onActivateSideMonth(serial) : undefined}
       title={!isCenter && isSide ? `${monthsLabel[month]} ${year}` : undefined}
-      className={`w-[98%] sm:w-[74%] lg:w-[46%] max-w-[560px] mx-auto rounded-3xl px-3.5 sm:px-6 py-5 select-none ${
-        isCenter
-          ? 'bg-white shadow-[0_14px_40px_-12px_rgba(15,23,42,0.14)] border border-slate-200/85'
-          : 'bg-slate-50/90 border border-slate-200/75 shadow-sm cursor-pointer hover:opacity-80'
+      className={`w-full sm:w-[74%] lg:w-[46%] max-w-[560px] mx-auto rounded-3xl px-3 sm:px-6 py-4 sm:py-5 select-none ${
+        isCenter || isMobile
+          ? 'bg-white shadow-[0_12px_32px_-12px_rgba(15,23,42,0.12)] border border-slate-200/80'
+          : 'bg-slate-50/90 border border-slate-200/75 shadow-xs cursor-pointer hover:opacity-75'
       }`}
     >
       {/* Header Bulan & Tahun */}
@@ -853,6 +869,23 @@ export default function PublicHoliday() {
   const todayInfo = useMemo(() => {
     const now = new Date();
     return makeDateKey(now.getFullYear(), now.getMonth(), now.getDate());
+  }, []);
+
+  const [isMobile, setIsMobile] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 640 : false
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(max-width: 639px)');
+    const handleChange = () => setIsMobile(mq.matches);
+    handleChange();
+    if (mq.addEventListener) {
+      mq.addEventListener('change', handleChange);
+      return () => mq.removeEventListener('change', handleChange);
+    }
+    mq.addListener(handleChange);
+    return () => mq.removeListener(handleChange);
   }, []);
 
   const [activeSerial, setActiveSerial] = useState(() => todayInfo.year * 12 + todayInfo.month);
@@ -2084,10 +2117,10 @@ export default function PublicHoliday() {
           </div>
         )}
 
-        {/* STAGE 3D CAROUSEL FULL-WIDTH: Kiri, Tengah, dan Kanan mengisi penuh lebar halaman */}
+        {/* STAGE CAROUSEL: Mobile pas bingkai tajam; Tablet/Desktop 3D kiri-tengah-kanan */}
         <div
-          className="relative w-full py-2 overflow-hidden"
-          style={{ perspective: '1600px' }}
+          className="relative w-full py-1 sm:py-2 overflow-hidden"
+          style={isMobile ? undefined : { perspective: '1600px' }}
         >
           {/* Tombol Panah Navigasi Samping Ekstra di Kiri & Kanan Layar Lebar */}
           <button
@@ -2121,6 +2154,7 @@ export default function PublicHoliday() {
                 key={serial}
                 serial={serial}
                 diff={serial - activeSerial}
+                isMobile={isMobile}
                 monthsLabel={t.months}
                 daysInitial={t.daysInitial}
                 holidaysByDate={indexedData.byDate}
