@@ -16,10 +16,41 @@ const formatRupiah = (val) => {
   return str;
 };
 
+// Supports Indonesian format (dot thousands, comma decimal) as well as standard formats
 const parseNumeric = (val) => {
   if (val === null || val === undefined || val === '') return 0;
   if (typeof val === 'number') return isNaN(val) ? 0 : val;
-  const cleaned = String(val).replace(/[^0-9.-]/g, '');
+
+  let cleaned = String(val)
+    .replace(/rp/gi, '')
+    .replace(/[^0-9.,-]/g, '')
+    .trim();
+
+  if (!cleaned || cleaned === '-') return 0;
+
+  const hasDot = cleaned.includes('.');
+  const hasComma = cleaned.includes(',');
+
+  if (hasDot && hasComma) {
+    if (cleaned.lastIndexOf(',') > cleaned.lastIndexOf('.')) {
+      cleaned = cleaned.replace(/\./g, '').replace(',', '.');
+    } else {
+      cleaned = cleaned.replace(/,/g, '');
+    }
+  } else if (hasDot) {
+    const dotParts = cleaned.split('.');
+    if (dotParts.length > 2 || (dotParts.length === 2 && dotParts[1].length === 3)) {
+      cleaned = cleaned.replace(/\./g, '');
+    }
+  } else if (hasComma) {
+    const commaParts = cleaned.split(',');
+    if (commaParts.length > 2 || (commaParts.length === 2 && commaParts[1].length === 3)) {
+      cleaned = cleaned.replace(/,/g, '');
+    } else {
+      cleaned = cleaned.replace(',', '.');
+    }
+  }
+
   const parsed = Number(cleaned);
   return isNaN(parsed) ? 0 : parsed;
 };
@@ -67,9 +98,9 @@ const applyIncreasePct = (baseVal, pct) => {
 
 export default function SalaryStructure() {
   const context = useOutletContext() || {};
-  const currentLang = context.currentLang || 'id';
+  const currentLang = context.currentLang || 'en';
 
-  const t = currentLang === 'en' ? {
+  const t = currentLang === 'id' ? {
     title: 'Salary Structure',
     subtitle: 'View salary structure, headcount per grade, and UMK increase trend',
     updateNewUmk: 'Update New UMK Next Year',
@@ -106,23 +137,23 @@ export default function SalaryStructure() {
     colLastMax: 'LAST MAX',
   } : {
     title: 'Salary Structure',
-    subtitle: 'Daftar struktur gaji, jumlah karyawan per grade, serta grafik kenaikan UMK',
+    subtitle: 'View salary structure, headcount per grade, and UMK increase trend',
     updateNewUmk: 'Update New UMK Next Year',
-    refresh: 'Muat Ulang',
-    loading: 'Memuat...',
-    loadingRec: 'Memuat data salary structure...',
-    allYears: 'Semua Tahun',
-    headcountChartTitle: 'Jumlah Karyawan per Grade',
-    headcountChartSub: 'Klik batang untuk melihat nama employee',
-    empUnit: 'karyawan',
-    selectedGradeEmpTitle: 'Daftar Employee pada Grade',
-    closeGradeList: 'Tutup',
-    noEmpInGrade: 'Tidak ada data employee aktif pada grade ini.',
-    umkChartTitle: 'Grafik Kenaikan UMK',
-    umkChartSub: 'Kenaikan UMK & garis kumulatif',
-    listTitle: 'Daftar Salary Structure',
-    totalRows: 'Total data:',
-    noData: 'Tidak ada data salary structure yang cocok.',
+    refresh: 'Refresh',
+    loading: 'Loading...',
+    loadingRec: 'Loading salary structure records...',
+    allYears: 'All Years',
+    headcountChartTitle: 'Employees per Job Grade',
+    headcountChartSub: 'Click a bar to see employee names',
+    empUnit: 'employees',
+    selectedGradeEmpTitle: 'Employees in Grade',
+    closeGradeList: 'Close',
+    noEmpInGrade: 'No active employees in this grade.',
+    umkChartTitle: 'UMK Increase Trend',
+    umkChartSub: 'Pareto & cumulative UMK increase',
+    listTitle: 'Salary Structure List',
+    totalRows: 'Total records:',
+    noData: 'No salary structure data matched.',
     colSalaryId: 'Salary_ID',
     colCompany: 'Company',
     colYear: 'Year',
@@ -152,12 +183,13 @@ export default function SalaryStructure() {
 
   // State Modal Update New UMK Next Year
   const [isUmkModalOpen, setIsUmkModalOpen] = useState(false);
+  const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
   const [inputYear, setInputYear] = useState(String(new Date().getFullYear() + 1));
   const [newUmkRaw, setNewUmkRaw] = useState('');
   const [isSubmittingUmk, setIsSubmittingUmk] = useState(false);
   const [umkFeedback, setUmkFeedback] = useState({ type: '', message: '' });
 
-  // Deteksi Company dari user yang sedang login
+  // Resolve logged-in user's Company
   useEffect(() => {
     const resolveUserCompany = async () => {
       const fromContext =
@@ -311,7 +343,7 @@ export default function SalaryStructure() {
         }
       }
     } catch (err) {
-      console.warn('Gagal memuat data salary structure:', err);
+      console.warn('Failed to load salary structure data:', err);
     } finally {
       setIsLoading(false);
     }
@@ -321,7 +353,7 @@ export default function SalaryStructure() {
     fetchData();
   }, [fetchData]);
 
-  // Max row dari salary_structure dengan Company = userCompany
+  // Max row from salary_structure where Company matches userCompany
   const maxCompanySalaryRow = useMemo(() => {
     if (!userCompany) return null;
     const compLower = userCompany.trim().toLowerCase();
@@ -340,7 +372,7 @@ export default function SalaryStructure() {
     }, null);
   }, [salaryRows, userCompany]);
 
-  // UMK LAST YEAR yang di-lock di form (mengambil dari max row company user)
+  // Locked UMK LAST YEAR displayed in form (taken from max row for user's company)
   const lockedUmkLastYear = useMemo(() => {
     if (!maxCompanySalaryRow) return 0;
     const nowVal = parseNumeric(maxCompanySalaryRow.umkNow);
@@ -348,15 +380,21 @@ export default function SalaryStructure() {
     return parseNumeric(maxCompanySalaryRow.umkLastYear);
   }, [maxCompanySalaryRow]);
 
+  const lockedUmkDisplayText = useMemo(() => {
+    return lockedUmkLastYear > 0 ? formatRupiah(lockedUmkLastYear) : '-';
+  }, [lockedUmkLastYear]);
+
   const parsedNewUmk = useMemo(() => parseNumeric(newUmkRaw), [newUmkRaw]);
 
-  // Persentase selisih dari New UMK dan UMK Last Year / UMK Now
+  // Percentage difference between UMK LAST YEAR displayed on screen and NEW UMK
   const computedDiffPct = useMemo(() => {
-    if (lockedUmkLastYear <= 0 || parsedNewUmk <= 0) return 0;
-    return Number((((parsedNewUmk - lockedUmkLastYear) / lockedUmkLastYear) * 100).toFixed(2));
-  }, [lockedUmkLastYear, parsedNewUmk]);
+    const baseUmk = parseNumeric(lockedUmkDisplayText);
+    const targetUmk = parsedNewUmk;
+    if (baseUmk <= 0 || targetUmk <= 0) return 0;
+    return Number((((targetUmk - baseUmk) / baseUmk) * 100).toFixed(2));
+  }, [lockedUmkDisplayText, parsedNewUmk]);
 
-  // Source rows dari Year = inputYear - 1 dan Company = userCompany
+  // Source rows where Year = inputYear - 1 and Company = userCompany
   const previousYearRows = useMemo(() => {
     const yr = parseInt(String(inputYear).replace(/[^0-9]/g, ''), 10);
     if (!yr || !userCompany) return [];
@@ -374,8 +412,20 @@ export default function SalaryStructure() {
         : String(new Date().getFullYear() + 1);
     setInputYear(defaultNextYear);
     setNewUmkRaw('');
+    setShowDiscardConfirm(false);
     setUmkFeedback({ type: '', message: '' });
     setIsUmkModalOpen(true);
+  };
+
+  const handleRequestCloseModal = () => {
+    if (isSubmittingUmk) return;
+    setShowDiscardConfirm(true);
+  };
+
+  const handleConfirmDiscard = () => {
+    setShowDiscardConfirm(false);
+    setIsUmkModalOpen(false);
+    setUmkFeedback({ type: '', message: '' });
   };
 
   const handleNewUmkChange = (e) => {
@@ -393,21 +443,21 @@ export default function SalaryStructure() {
 
     const targetYear = parseInt(String(inputYear).replace(/[^0-9]/g, ''), 10);
     if (!targetYear || targetYear < 1900 || targetYear > 2100) {
-      setUmkFeedback({ type: 'error', message: 'Tahun (Year) tidak valid.' });
+      setUmkFeedback({ type: 'error', message: 'Please enter a valid Year.' });
       return;
     }
     if (!userCompany) {
-      setUmkFeedback({ type: 'error', message: 'Company user login tidak ditemukan.' });
+      setUmkFeedback({ type: 'error', message: 'Logged-in user Company was not found.' });
       return;
     }
     if (parsedNewUmk <= 0) {
-      setUmkFeedback({ type: 'error', message: 'NEW UMK harus diisi dengan nominal rupiah lebih dari 0.' });
+      setUmkFeedback({ type: 'error', message: 'NEW UMK must be greater than 0.' });
       return;
     }
     if (previousYearRows.length === 0) {
       setUmkFeedback({
         type: 'error',
-        message: `Tidak ditemukan data salary_structure untuk Year = ${targetYear - 1} dan Company = "${userCompany}".`,
+        message: `No salary_structure records found for Year = ${targetYear - 1} and Company = "${userCompany}".`,
       });
       return;
     }
@@ -492,17 +542,18 @@ export default function SalaryStructure() {
 
       setUmkFeedback({
         type: 'success',
-        message: `Berhasil menambahkan ${rowsToInsert.length} baris salary structure untuk tahun ${targetYear} (${userCompany}).`,
+        message: `Successfully added ${rowsToInsert.length} salary structure rows for year ${targetYear} (${userCompany}).`,
       });
       await fetchData();
       setTimeout(() => {
+        setShowDiscardConfirm(false);
         setIsUmkModalOpen(false);
         setUmkFeedback({ type: '', message: '' });
       }, 900);
     } catch (err) {
       setUmkFeedback({
         type: 'error',
-        message: err?.message || 'Gagal menyimpan data UMK baru ke database.',
+        message: err?.message || 'Failed to save new UMK records to database.',
       });
     } finally {
       setIsSubmittingUmk(false);
@@ -695,7 +746,7 @@ export default function SalaryStructure() {
         </div>
       )}
 
-      {/* Header + Filter Tahun + Tombol Update New UMK Next Year */}
+      {/* Header + Year Filter + Update New UMK Next Year Button */}
       <div className="flex flex-wrap justify-between items-center gap-3 pb-3 border-b border-gray-100">
         <div>
           <h3 className="text-base sm:text-lg font-bold text-gray-900 leading-tight">{t.title}</h3>
@@ -740,18 +791,24 @@ export default function SalaryStructure() {
 
       {/* Modal Form Update New UMK Next Year */}
       {isUmkModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-2xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-gray-200 shadow-xl w-full max-w-lg overflow-hidden">
+        <div
+          onClick={handleRequestCloseModal}
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-2xs flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-2xl border border-gray-200 shadow-xl w-full max-w-lg overflow-hidden relative"
+          >
             <div className="flex items-center justify-between px-5 py-3.5 bg-slate-50 border-b border-gray-200">
               <div>
                 <h4 className="text-sm sm:text-base font-bold text-gray-900">{t.updateNewUmk}</h4>
                 <p className="text-[11px] text-gray-500">
-                  Company: <strong className="text-gray-800">{userCompany || '-'}</strong> • Sumber data: Year - 1 ({previousYearRows.length} baris)
+                  Company: <strong className="text-gray-800">{userCompany || '-'}</strong> • Source data: Year - 1 ({previousYearRows.length} rows)
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => setIsUmkModalOpen(false)}
+                onClick={handleRequestCloseModal}
                 className="text-gray-400 hover:text-gray-700 text-sm font-bold px-2 py-1 cursor-pointer"
               >
                 ✕
@@ -765,7 +822,7 @@ export default function SalaryStructure() {
                   type="number"
                   value={inputYear}
                   onChange={(e) => setInputYear(e.target.value)}
-                  placeholder="Contoh: 2027"
+                  placeholder="e.g. 2027"
                   required
                   className="w-full px-3 py-2 border border-gray-300 rounded-xl font-semibold text-gray-900 focus:ring-2 focus:ring-indigo-500 outline-none"
                 />
@@ -777,12 +834,12 @@ export default function SalaryStructure() {
                   <span className="text-[11px] text-gray-500">
                     {maxCompanySalaryRow
                       ? `Max row Company "${userCompany}" (Year ${maxCompanySalaryRow.year})`
-                      : 'Tidak ada data referensi'}
+                      : 'No reference record found'}
                   </span>
                 </div>
                 <input
                   type="text"
-                  value={lockedUmkLastYear > 0 ? formatRupiah(lockedUmkLastYear) : '-'}
+                  value={lockedUmkDisplayText}
                   readOnly
                   disabled
                   className="w-full px-3 py-2 border border-gray-200 bg-gray-100 rounded-xl font-bold text-gray-700 cursor-not-allowed"
@@ -802,7 +859,7 @@ export default function SalaryStructure() {
               </div>
 
               <div>
-                <label className="block font-bold text-gray-700 mb-1">PROSENTASE UP (Selisih New UMK vs UMK Last Year)</label>
+                <label className="block font-bold text-gray-700 mb-1">PROSENTASE UP (Difference: New UMK vs UMK Last Year)</label>
                 <input
                   type="text"
                   value={`${computedDiffPct}%`}
@@ -827,26 +884,56 @@ export default function SalaryStructure() {
               <div className="flex items-center justify-end gap-2 pt-2 border-t border-gray-100">
                 <button
                   type="button"
-                  onClick={() => setIsUmkModalOpen(false)}
+                  onClick={handleRequestCloseModal}
                   disabled={isSubmittingUmk}
                   className="px-4 py-2 border border-gray-200 hover:bg-gray-50 text-gray-700 rounded-xl font-semibold cursor-pointer"
                 >
-                  Batal
+                  Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={isSubmittingUmk}
                   className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-semibold cursor-pointer disabled:opacity-50"
                 >
-                  {isSubmittingUmk ? 'Menyimpan...' : 'Submit'}
+                  {isSubmittingUmk ? 'Saving...' : 'Submit'}
                 </button>
               </div>
             </form>
+
+            {/* Discard Form Confirmation Dialog */}
+            {showDiscardConfirm && (
+              <div className="fixed inset-0 z-60 bg-slate-900/60 flex items-center justify-center p-4">
+                <div className="bg-white rounded-2xl border border-gray-200 shadow-2xl w-full max-w-sm p-5 space-y-4">
+                  <div>
+                    <h5 className="text-sm font-bold text-gray-900">Discard Form?</h5>
+                    <p className="text-xs text-gray-500 mt-1">
+                      Are you sure you want to discard your changes and close this form?
+                    </p>
+                  </div>
+                  <div className="flex items-center justify-end gap-2 pt-2 border-t border-gray-100 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setShowDiscardConfirm(false)}
+                      className="px-3.5 py-1.5 border border-gray-200 hover:bg-gray-50 text-gray-700 rounded-xl font-semibold cursor-pointer"
+                    >
+                      Keep Editing
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleConfirmDiscard}
+                      className="px-3.5 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl font-semibold cursor-pointer"
+                    >
+                      Discard Form
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}
 
-      {/* 2 Grafik Bersebelahan & Compact: Kiri = Karyawan per Grade (0 di-hide), Kanan = Kenaikan UMK */}
+      {/* 2 Side-by-Side Compact Charts: Left = Employees per Grade (0 hidden), Right = UMK Increase Trend */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
         <div className="border border-gray-200 rounded-xl p-3.5 bg-slate-50/40 flex flex-col justify-between">
           <div className="flex items-center justify-between gap-2 mb-2">
@@ -1036,7 +1123,7 @@ export default function SalaryStructure() {
         </div>
       </div>
 
-      {/* Daftar Nama Employee Saat Batang Grade Diklik */}
+      {/* Employee List When a Grade Bar is Clicked */}
       {clickedGrade && (
         <div className="border border-indigo-200 bg-white rounded-xl p-3.5 shadow-2xs">
           <div className="flex flex-wrap items-center justify-between gap-2 pb-2 mb-2.5 border-b border-gray-100">
@@ -1082,7 +1169,7 @@ export default function SalaryStructure() {
         </div>
       )}
 
-      {/* List Semua Structure Salary dari Database salary_structure */}
+      {/* Salary Structure Table from salary_structure Database */}
       <div className="border border-gray-200 rounded-xl overflow-hidden bg-white">
         <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-slate-50 border-b border-gray-200">
           <h4 className="text-xs sm:text-sm font-bold text-gray-900">{t.listTitle}</h4>
