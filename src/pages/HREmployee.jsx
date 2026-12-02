@@ -6,6 +6,7 @@ const TABLE_EMPLOYEES = ['employee_directory', 'employee-directory', 'employee d
 const TABLE_PAYSLIPS = ['payroll'];
 const TABLE_ORG_STRUCTURES = ['organisation_structure', 'organization_structure', 'organisation structures', 'organization structures'];
 const TABLE_BANKS = ['banks', 'bank', 'bank_list'];
+const TABLE_CONTRACTS = ['contracts', 'Contracts', 'contract', 'Contract', 'employee_contracts', 'employee_contract'];
 
 const EMPLOYEE_TYPES = ['Permanent', 'Contract', 'Daily Worker', 'Intern', 'Outsource'];
 const ENUM_GENDER = ['Male', 'Female'];
@@ -157,6 +158,8 @@ export default function EmployeeDirectory() {
     newEmpTitle: 'Karyawan Baru (Bulan Ini)',
     offEmpTitle: 'Resign / Off-Boarding',
     lastWorkingDay: 'Hari Kerja Terakhir:',
+    expContractTitle: 'Kontrak Berakhir (< 3 Bulan)',
+    contractEndDate: 'Tanggal Berakhir:',
     closeStr: 'Tutup',
     openStr: 'Buka',
     allDepts: 'Semua Departemen',
@@ -228,6 +231,8 @@ export default function EmployeeDirectory() {
     newEmpTitle: 'New Employees (This Month)',
     offEmpTitle: 'Resign / Off-Boarding',
     lastWorkingDay: 'Last Working Day:',
+    expContractTitle: 'Expiring Contracts (< 3 Months)',
+    contractEndDate: 'End Date:',
     closeStr: 'Close',
     openStr: 'Open',
     allDepts: 'All Departments',
@@ -296,6 +301,7 @@ export default function EmployeeDirectory() {
   const [departments, setDepartments] = useState([]);
   const [orgStructures, setOrgStructures] = useState([]);
   const [banksList, setBanksList] = useState([]);
+  const [contractsList, setContractsList] = useState([]);
   const [activeTableName, setActiveTableName] = useState('employee_directory');
   const [tableColumns, setTableColumns] = useState([]);
 
@@ -309,6 +315,7 @@ export default function EmployeeDirectory() {
 
   const [showNewEmp, setShowNewEmp] = useState(true);
   const [showOffEmp, setShowOffEmp] = useState(true);
+  const [showExpContract, setShowExpContract] = useState(true);
 
   // State untuk Modal Detail & Edit Karyawan (muncul saat baris diklik, tertutup saat klik luar)
   const [selectedEmployee, setSelectedEmployee] = useState(null);
@@ -815,6 +822,22 @@ export default function EmployeeDirectory() {
         const { data: bankData, error: bankErr } = await supabase.from(bankTbl).select('*').limit(1000);
         if (!bankErr && bankData) {
           setBanksList(bankData);
+          break;
+        }
+      }
+
+      // Fetch contracts table
+      for (const contractTbl of TABLE_CONTRACTS) {
+        const { data: contractData, error: contractErr } = await supabase.from(contractTbl).select('*').limit(3000);
+        if (!contractErr && contractData) {
+          let filteredContracts = contractData;
+          if (userCompany) {
+            filteredContracts = contractData.filter(item => {
+              const c = getPropCaseInsensitive(item, ['company', 'Company Name', 'companyuid', 'company_uid'], '').trim().toLowerCase();
+              return !c || c === userCompany || c.includes(userCompany) || userCompany.includes(c);
+            });
+          }
+          setContractsList(filteredContracts);
           break;
         }
       }
@@ -1341,6 +1364,171 @@ export default function EmployeeDirectory() {
     });
   }, [employees]);
 
+  const expiringContracts = useMemo(() => {
+    if (!contractsList || contractsList.length === 0) return [];
+
+    const parseContractDate = (val) => {
+      if (!val || val === '-') return null;
+      const str = String(val).trim();
+      if (!str) return null;
+
+      const mIso = str.match(/^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})/);
+      if (mIso) {
+        return new Date(parseInt(mIso[1], 10), parseInt(mIso[2], 10) - 1, parseInt(mIso[3], 10));
+      }
+
+      const mSlash = str.match(/^(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})/);
+      if (mSlash) {
+        const p1 = parseInt(mSlash[1], 10);
+        const p2 = parseInt(mSlash[2], 10);
+        const y = parseInt(mSlash[3], 10);
+        if (p2 > 12 && p1 <= 12) {
+          return new Date(y, p1 - 1, p2);
+        }
+        return new Date(y, p2 - 1, p1);
+      }
+
+      const parsed = new Date(str);
+      if (!isNaN(parsed.getTime())) {
+        return new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate());
+      }
+      return null;
+    };
+
+    const now = new Date();
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const threeMonthsFromNow = new Date(now.getFullYear(), now.getMonth() + 3, now.getDate());
+    const userCompany = getPropCaseInsensitive(currentUser, ['company', 'Company Name', 'companyuid']).trim().toLowerCase();
+    const defaultAvatar = 'https://cdn-icons-png.flaticon.com/128/1077/1077063.png';
+
+    const closedStatuses = ['inactive', 'renewed', 'completed', 'terminated', 'cancelled', 'canceled', 'tidak aktif', 'selesai'];
+    const latestByEmpKey = new Map();
+
+    contractsList.forEach((contract, idx) => {
+      const cStatus = getPropCaseInsensitive(contract, ['Status', 'status', 'Contract Status', 'contract_status'], '').toLowerCase();
+      if (cStatus && closedStatuses.includes(cStatus)) return;
+
+      const cEmpId = getPropCaseInsensitive(contract, ['Employee ID', 'employee_id', 'employeeid', 'emp_id', 'employee_uid', 'Employee', 'employee', 'user_uid'], '');
+      const cEmail = getPropCaseInsensitive(contract, ['Email', 'email', 'Personal Email', 'personal_email', 'Employee work email', 'work_email', 'work email', 'employee_email'], '');
+      const cName = getPropCaseInsensitive(contract, ['Employee Name', 'employee_name', 'Full Name', 'fullname', 'full_name', 'Name', 'name', 'nama'], '');
+      const contractComp = getPropCaseInsensitive(contract, ['company', 'Company Name', 'companyuid', 'company_uid'], '').trim().toLowerCase();
+
+      const matchedEmp = employees.find(emp => {
+        const eId = (emp.empId || '').trim().toLowerCase();
+        const rawId = emp.raw?.id !== undefined && emp.raw?.id !== null ? String(emp.raw.id).trim().toLowerCase() : '';
+        const eMail = (emp.email || '').trim().toLowerCase();
+        const eWorkMail = (emp.workEmail || '').trim().toLowerCase();
+        const eName = (emp.name || '').trim().toLowerCase();
+
+        const targetId = cEmpId.toLowerCase();
+        const targetEmail = cEmail.toLowerCase();
+        const targetName = cName.toLowerCase();
+
+        if (targetId && targetId !== '-') {
+          if (eId === targetId || rawId === targetId || eMail === targetId || eWorkMail === targetId || eName === targetId) {
+            return true;
+          }
+        }
+        if (targetEmail && targetEmail !== '-') {
+          if (eMail === targetEmail || eWorkMail === targetEmail) {
+            return true;
+          }
+        }
+        if (targetName && targetName !== '-') {
+          if (eName === targetName) {
+            return true;
+          }
+        }
+        return false;
+      });
+
+      // Jika user punya filter company tapi baris contract tidak menyimpan kolom company, pastikan cocok dengan karyawan company tersebut
+      if (userCompany && !contractComp && employees.length > 0 && !matchedEmp) {
+        return;
+      }
+
+      // Lewati jika karyawan sudah Inactive / Resign / Off-Boarding di direktori
+      if (matchedEmp) {
+        const empStatusLower = (matchedEmp.status || '').toLowerCase();
+        if (empStatusLower.includes('inactive') || empStatusLower.includes('resign') || empStatusLower.includes('off')) {
+          return;
+        }
+      }
+
+      const endDateRaw = getPropCaseInsensitive(
+        contract,
+        ['End Date', 'end_date', 'enddate', 'Contract End Date', 'contract_end_date', 'end date', 'tanggal_berakhir', 'tgl_berakhir'],
+        ''
+      );
+      const startDateRaw = getPropCaseInsensitive(
+        contract,
+        ['Start Date', 'start_date', 'startdate', 'Contract Start Date', 'contract_start_date', 'start date'],
+        ''
+      );
+      const parsedEnd = parseContractDate(endDateRaw);
+      const parsedStart = parseContractDate(startDateRaw);
+
+      const groupKey = matchedEmp
+        ? `emp_${matchedEmp.empId !== '-' ? matchedEmp.empId : matchedEmp.name}`
+        : `raw_${(cEmpId || cEmail || cName || idx).toString().toLowerCase()}`;
+
+      const candidate = {
+        contract,
+        matchedEmp,
+        endDateRaw,
+        parsedEnd,
+        parsedStart,
+        cName,
+        cEmpId
+      };
+
+      const existing = latestByEmpKey.get(groupKey);
+      if (!existing) {
+        latestByEmpKey.set(groupKey, candidate);
+      } else {
+        // Pilih kontrak terbaru untuk karyawan yang sama
+        const candEndTime = parsedEnd ? parsedEnd.getTime() : (parsedStart ? parsedStart.getTime() + 315360000000 : 0);
+        const existEndTime = existing.parsedEnd ? existing.parsedEnd.getTime() : (existing.parsedStart ? existing.parsedStart.getTime() + 315360000000 : 0);
+        if (candEndTime >= existEndTime) {
+          latestByEmpKey.set(groupKey, candidate);
+        }
+      }
+    });
+
+    const results = [];
+    latestByEmpKey.forEach(({ contract, matchedEmp, endDateRaw, parsedEnd, cName }) => {
+      if (!parsedEnd || isNaN(parsedEnd.getTime())) return;
+
+      // Jika karyawan sudah Permanent di direktori dan kontrak lama sudah lewat hari ini, lewati kontrak historis tersebut
+      if (matchedEmp && (matchedEmp.empType || '').toLowerCase() === 'permanent' && parsedEnd < todayStart) {
+        return;
+      }
+
+      // Filter utama: [End Date] < 3 bulan dari sekarang
+      if (parsedEnd < threeMonthsFromNow) {
+        const name = matchedEmp?.name || cName || getPropCaseInsensitive(contract, ['Employee ID', 'employee_id'], 'Employee');
+        const jobTitle = matchedEmp?.jobTitle && matchedEmp.jobTitle !== '-'
+          ? matchedEmp.jobTitle
+          : getPropCaseInsensitive(contract, ['Job Title', 'job_title', 'position', 'jabatan'], '-');
+        const photo = matchedEmp?.photo || getPropCaseInsensitive(contract, ['link', 'Link', 'photo', 'picture', 'avatar'], defaultAvatar);
+        const phone = matchedEmp?.phone || getPropCaseInsensitive(contract, ['Phone Number', 'phone_number', 'phone', 'telepon'], '-');
+
+        results.push({
+          name,
+          jobTitle,
+          photo,
+          phone,
+          endDate: endDateRaw,
+          endDateObj: parsedEnd,
+          employee: matchedEmp || null,
+          rawContract: contract
+        });
+      }
+    });
+
+    return results.sort((a, b) => a.endDateObj - b.endDateObj);
+  }, [contractsList, employees, currentUser]);
+
   const summaryBase = useMemo(() => {
     return employees.filter(emp => {
       if (deptFilter && emp.dept !== deptFilter) return false;
@@ -1581,6 +1769,84 @@ export default function EmployeeDirectory() {
 
                   <a 
                     href={formatWhatsappUrl(emp.phone)} 
+                    target="_blank" 
+                    rel="noreferrer" 
+                    onClick={(e) => e.stopPropagation()}
+                    className="w-9 h-9 rounded-full bg-green-50 flex items-center justify-center text-green-600 hover:bg-green-100 transition shrink-0 ml-2"
+                    title={t.chatWa}
+                  >
+                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z"></path>
+                    </svg>
+                  </a>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Accordion 3: Contracts Ending (< 3 Months) */}
+      {expiringContracts.length > 0 && (
+        <div className="mb-4 sm:mb-5 border-l-4 border-amber-500 bg-amber-50/40 rounded-r-xl overflow-hidden shadow-xs">
+          <div 
+            onClick={() => setShowExpContract(!showExpContract)}
+            className="w-full flex items-center justify-between p-3 sm:p-4 hover:bg-amber-100/60 transition cursor-pointer select-none"
+          >
+            <div className="flex items-center gap-2">
+              <svg className="w-5 h-5 text-amber-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"></path>
+              </svg>
+              <h4 className="font-bold text-amber-900 text-sm">{t.expContractTitle}</h4>
+              <span className="bg-amber-200 text-amber-800 text-[10px] font-black px-2 py-0.5 rounded-full ml-1">
+                {expiringContracts.length}
+              </span>
+            </div>
+            <span className="text-xs font-semibold text-amber-600 hover:text-amber-700">
+              {showExpContract ? t.closeStr : t.openStr}
+            </span>
+          </div>
+
+          {showExpContract && (
+            <div className="p-3 sm:p-4 pt-0 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+              {expiringContracts.map((item, i) => (
+                <div 
+                  key={i} 
+                  onClick={() => item.employee && handleSelectEmployee(item.employee)}
+                  className={`bg-white border border-amber-100/80 rounded-2xl p-3.5 flex items-center justify-between shadow-xs hover:border-amber-300 transition ${item.employee ? 'cursor-pointer' : ''}`}
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <img 
+                      src={item.photo} 
+                      alt={item.name} 
+                      className="w-12 h-12 rounded-full object-cover border border-gray-200 bg-gray-50 shrink-0" 
+                      onError={(e) => { e.target.src = 'https://cdn-icons-png.flaticon.com/128/1077/1077063.png'; }} 
+                    />
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold text-gray-900 truncate" title={item.name}>
+                        {item.name}
+                      </p>
+                      <p className="text-xs text-gray-500 truncate mb-2" title={item.jobTitle}>
+                        {item.jobTitle}
+                      </p>
+
+                      {/* Badge Contract End Date */}
+                      <div className="bg-amber-50/90 border border-amber-100 rounded-xl px-2.5 py-1.5 flex items-center gap-2 w-fit">
+                        <svg className="w-4 h-4 text-amber-600 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path>
+                        </svg>
+                        <div className="text-[11px] leading-tight">
+                          <p className="text-amber-600 font-medium">{t.contractEndDate}</p>
+                          <p className="text-amber-700 font-bold mt-0.5">
+                            {formatDisplayDate(item.endDate)}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <a 
+                    href={formatWhatsappUrl(item.phone)} 
                     target="_blank" 
                     rel="noreferrer" 
                     onClick={(e) => e.stopPropagation()}
