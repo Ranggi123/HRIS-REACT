@@ -179,7 +179,6 @@ export default function EmployeeDirectory() {
     tabBankBenefit: 'Bank & Benefit',
     tabPayslip: 'Payslip',
     tabContract: 'Contract',
-    tabContract: 'Contract',
     secIdCard: 'ID Card',
     secEmergencyContact: 'Emergency Contact',
     secLeaveBalance: 'Leave Balance',
@@ -192,10 +191,13 @@ export default function EmployeeDirectory() {
     btnAddContract: 'Add Contract',
     addContractTitle: 'Tambah Kontrak Baru',
     addContractSub: 'Tambahkan data kontrak untuk',
+    editContractTitle: 'Edit Kontrak Karyawan',
+    editContractSub: 'Perbarui data kontrak untuk',
     noContract: 'Belum ada data kontrak untuk karyawan ini.',
     contractDetailTitle: 'Detail Kontrak',
     errContractRequired: 'Mohon isi minimal Tanggal Mulai (Start Date) atau Tipe Kontrak.',
     errSaveContract: 'Gagal menyimpan data kontrak: ',
+    errUpdateContract: 'Gagal memperbarui data kontrak: ',
     barcodeTitle: 'Employee Barcode',
     barcodeSub: 'Click barcode image to enlarge',
     enlargeStr: 'Enlarge',
@@ -261,6 +263,7 @@ export default function EmployeeDirectory() {
     tabEmpDetails: 'Employee Details',
     tabBankBenefit: 'Bank & Benefit',
     tabPayslip: 'Payslip',
+    tabContract: 'Contract',
     secIdCard: 'ID Card',
     secEmergencyContact: 'Emergency Contact',
     secLeaveBalance: 'Leave Balance',
@@ -273,10 +276,13 @@ export default function EmployeeDirectory() {
     btnAddContract: 'Add Contract',
     addContractTitle: 'Add New Contract',
     addContractSub: 'Create contract record for',
+    editContractTitle: 'Edit Contract',
+    editContractSub: 'Update contract record for',
     noContract: 'No contract records found for this employee.',
     contractDetailTitle: 'Contract Detail',
     errContractRequired: 'Please fill in at least Start Date or Contract Type.',
     errSaveContract: 'Failed to save contract: ',
+    errUpdateContract: 'Failed to update contract: ',
     barcodeTitle: 'Employee Barcode',
     barcodeSub: 'Click barcode image to enlarge',
     enlargeStr: 'Enlarge',
@@ -347,6 +353,7 @@ export default function EmployeeDirectory() {
   const [employeeContractList, setEmployeeContractList] = useState([]);
   const [isLoadingContract, setIsLoadingContract] = useState(false);
   const [selectedContractDetail, setSelectedContractDetail] = useState(null);
+  const [editingContractTarget, setEditingContractTarget] = useState(null);
   const [isAddContractOpen, setIsAddContractOpen] = useState(false);
   const [contractForm, setContractForm] = useState({});
   const [isSavingContract, setIsSavingContract] = useState(false);
@@ -495,11 +502,13 @@ export default function EmployeeDirectory() {
             return tB - tA;
           });
           setEmployeeContractList(matched);
-          break;
+          return matched;
         }
       }
+      return [];
     } catch (e) {
       console.warn('Gagal mengambil data kontrak karyawan:', e);
+      return [];
     } finally {
       setIsLoadingContract(false);
     }
@@ -511,6 +520,7 @@ export default function EmployeeDirectory() {
     setIsBarcodeEnlarged(false);
     setSelectedPayslipDetail(null);
     setSelectedContractDetail(null);
+    setEditingContractTarget(null);
     setIsAddContractOpen(false);
     setContractFormError('');
     setIsEditingDetail(false);
@@ -528,6 +538,7 @@ export default function EmployeeDirectory() {
     setIsBarcodeEnlarged(false);
     setSelectedPayslipDetail(null);
     setSelectedContractDetail(null);
+    setEditingContractTarget(null);
     setIsAddContractOpen(false);
     setContractFormError('');
     setIsEditingDetail(false);
@@ -834,6 +845,7 @@ export default function EmployeeDirectory() {
       if (e.key === 'Escape') {
         if (isAddContractOpen && !isSavingContract) {
           setIsAddContractOpen(false);
+          setEditingContractTarget(null);
           return;
         }
         if (isBarcodeEnlarged) {
@@ -866,12 +878,18 @@ export default function EmployeeDirectory() {
     const str = String(dateVal).trim();
     if (!str || str === '-') return null;
 
-    const parsed = new Date(str);
-    if (!isNaN(parsed.getTime())) return parsed;
-    
     const mIso = str.match(/^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})/);
     if (mIso) {
       return new Date(parseInt(mIso[1], 10), parseInt(mIso[2], 10) - 1, parseInt(mIso[3], 10));
+    }
+
+    const mMon = str.match(/^(\d{1,2})[-\/\s]([A-Za-z]{3,})[-\/\s](\d{4})/);
+    if (mMon) {
+      const monthNames = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+      const mIdx = monthNames.indexOf(mMon[2].slice(0, 3).toLowerCase());
+      if (mIdx !== -1) {
+        return new Date(parseInt(mMon[3], 10), mIdx, parseInt(mMon[1], 10));
+      }
     }
 
     const mSlash = str.match(/^(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})/);
@@ -879,8 +897,14 @@ export default function EmployeeDirectory() {
       const n1 = parseInt(mSlash[1], 10);
       const n2 = parseInt(mSlash[2], 10);
       const y = parseInt(mSlash[3], 10);
+      if (n2 > 12 && n1 <= 12) {
+        return new Date(y, n1 - 1, n2);
+      }
       return new Date(y, n2 - 1, n1);
     }
+
+    const parsed = new Date(str);
+    if (!isNaN(parsed.getTime())) return parsed;
     return null;
   };
 
@@ -1146,35 +1170,64 @@ export default function EmployeeDirectory() {
   }, [contractColumns, contractsList]);
 
   const generateAutoContractId = () => {
-    const now = new Date();
-    const yyyy = String(now.getFullYear());
-    const mm = String(now.getMonth() + 1).padStart(2, '0');
-    const dd = String(now.getDate()).padStart(2, '0');
-    const rand3 = String(Math.floor(100 + Math.random() * 900));
-    return `CTR-${yyyy}${mm}${dd}-${rand3}`;
+    return Array.from({ length: 8 }, () => Math.floor(Math.random() * 16).toString(16)).join('');
   };
+
+  const getContractActor = () => {
+    const sampleActor = contractsList.length > 0
+      ? getPropCaseInsensitive(contractsList[0], ['Last Edit By', 'last_edit_by', 'Created By', 'created_by'], '')
+      : '';
+    if (sampleActor.includes('@')) {
+      const uEmail = getPropCaseInsensitive(currentUser, ['Employee work email', 'work_email', 'email', 'Email', 'Personal Email'], '');
+      if (uEmail && uEmail !== '-') return uEmail;
+    }
+    return getPropCaseInsensitive(
+      currentUser,
+      ['Employee work email', 'work_email', 'email', 'Email', 'name', 'nama', 'fullname', 'full_name'],
+      getCurrentUserName()
+    );
+  };
+
+  const isContractAuditTimestampNorm = (norm) => (
+    norm === 'createddate' ||
+    norm === 'createdon' ||
+    norm === 'lasteditdate' ||
+    norm === 'lastedediton' ||
+    norm === 'lastediton' ||
+    norm === 'refresh'
+  );
 
   const handleOpenAddContract = () => {
     if (!selectedEmployee) return;
+    setEditingContractTarget(null);
     setContractFormError('');
     const empRaw = selectedEmployee.raw || {};
     const empCompany = getPropCaseInsensitive(empRaw, ['company', 'Company Name', 'companyuid', 'company_uid'], '') ||
       getPropCaseInsensitive(currentUser, ['company', 'Company Name', 'companyuid'], '');
-    const loggedInUserName = getCurrentUserName();
+    const actorStr = getContractActor();
     const nowStr = getNowTimestamp();
     const todayIso = new Date().toISOString().split('T')[0];
     const autoCtrId = generateAutoContractId();
+
+    // Cek apakah kolom 'Employee' di tabel contracts menyimpan email atau Employee ID
+    const sampleEmpRef = contractsList.length > 0
+      ? getPropCaseInsensitive(contractsList[0], ['Employee', 'employee'], '')
+      : '';
+    const defaultEmpRef = sampleEmpRef.includes('@') || selectedEmployee.empId === '-'
+      ? (selectedEmployee.email !== '-' ? selectedEmployee.email : (selectedEmployee.workEmail !== '-' ? selectedEmployee.workEmail : selectedEmployee.empId))
+      : selectedEmployee.empId;
 
     const initialContract = {};
     editableContractColumns.forEach(col => {
       const norm = col.toLowerCase().replace(/[^a-z0-9]/g, '');
       if (norm === 'contractid' || norm === 'contractuid' || norm === 'uid' || norm === 'id') {
         initialContract[col] = autoCtrId;
+      } else if (norm === 'employee') {
+        initialContract[col] = defaultEmpRef !== '-' ? defaultEmpRef : '';
       } else if (
         norm === 'employeeid' ||
         norm === 'empid' ||
         norm === 'employeeuid' ||
-        norm === 'employee' ||
         norm === 'useruid'
       ) {
         initialContract[col] = selectedEmployee.empId !== '-' ? selectedEmployee.empId : '';
@@ -1201,7 +1254,7 @@ export default function EmployeeDirectory() {
         norm === 'employmenttype' ||
         norm === 'type'
       ) {
-        initialContract[col] = selectedEmployee.empType && selectedEmployee.empType !== '-' ? selectedEmployee.empType : 'Contract';
+        initialContract[col] = selectedEmployee.empType && selectedEmployee.empType !== '-' ? selectedEmployee.empType : '';
       } else if (norm === 'startdate' || norm === 'contractstartdate' || norm === 'tanggalmulai' || norm === 'tglmulai') {
         initialContract[col] = todayIso;
       } else if (norm === 'enddate' || norm === 'contractenddate' || norm === 'tanggalberakhir' || norm === 'tglberakhir') {
@@ -1211,11 +1264,10 @@ export default function EmployeeDirectory() {
       } else if (norm === 'company' || norm === 'companyname' || norm === 'companyuid') {
         initialContract[col] = empCompany;
       } else if (norm === 'createdby' || norm === 'lasteditby') {
-        initialContract[col] = loggedInUserName;
-      } else if (norm === 'createddate' || norm === 'lasteditdate' || norm === 'refresh') {
+        initialContract[col] = actorStr;
+      } else if (isContractAuditTimestampNorm(norm)) {
         initialContract[col] = nowStr;
       } else if (!norm.includes('date') && !norm.includes('file') && !norm.includes('doc') && !norm.includes('note') && !norm.includes('remark')) {
-        // Pre-fill matching structural/salary fields from employee record if available (e.g. Job Level, Job Grade, Basic Salary)
         const fromEmp = getPropCaseInsensitive(empRaw, [col], '');
         initialContract[col] = fromEmp;
       } else {
@@ -1227,28 +1279,111 @@ export default function EmployeeDirectory() {
     setIsAddContractOpen(true);
   };
 
+  const handleOpenEditContract = (contractRow) => {
+    if (!selectedEmployee || !contractRow) return;
+    setEditingContractTarget(contractRow);
+    setContractFormError('');
+
+    const empRaw = selectedEmployee.raw || {};
+    const empCompany = getPropCaseInsensitive(empRaw, ['company', 'Company Name', 'companyuid', 'company_uid'], '') ||
+      getPropCaseInsensitive(currentUser, ['company', 'Company Name', 'companyuid'], '');
+    const actorStr = getContractActor();
+    const nowStr = getNowTimestamp();
+
+    const colsToUse = Array.from(new Set([
+      ...editableContractColumns,
+      ...Object.keys(contractRow).filter(col => {
+        const norm = col.toLowerCase().replace(/[\s_-]/g, '');
+        if (norm === 'createdat' || norm === 'updatedat' || norm === 'uuid') return false;
+        if (norm === 'id' && typeof contractRow[col] === 'number') return false;
+        return true;
+      })
+    ]));
+
+    const editValues = {};
+    colsToUse.forEach(col => {
+      const norm = col.toLowerCase().replace(/[^a-z0-9]/g, '');
+      const rawVal = contractRow[col];
+
+      if (norm === 'lasteditby') {
+        editValues[col] = actorStr;
+        return;
+      }
+      if (norm === 'lasteditdate' || norm === 'lastedediton' || norm === 'lastediton' || norm === 'refresh') {
+        editValues[col] = nowStr;
+        return;
+      }
+      if (norm === 'company' || norm === 'companyname' || norm === 'companyuid') {
+        const existingComp = rawVal !== null && rawVal !== undefined && String(rawVal).trim() !== '' && String(rawVal).trim() !== '-'
+          ? String(rawVal).trim()
+          : empCompany;
+        editValues[col] = existingComp;
+        return;
+      }
+
+      const isDateField = !isContractAuditTimestampNorm(norm) && (norm.includes('date') || norm.includes('tanggal') || norm.includes('tgl'));
+      if (isDateField && rawVal !== null && rawVal !== undefined && String(rawVal).trim() !== '' && String(rawVal).trim() !== '-') {
+        const parsed = parseFlexibleDate(rawVal);
+        if (parsed && !isNaN(parsed.getTime())) {
+          const y = parsed.getFullYear();
+          const m = String(parsed.getMonth() + 1).padStart(2, '0');
+          const d = String(parsed.getDate()).padStart(2, '0');
+          editValues[col] = `${y}-${m}-${d}`;
+          return;
+        }
+      }
+
+      editValues[col] = rawVal !== null && rawVal !== undefined ? String(rawVal) : '';
+    });
+
+    setContractForm(editValues);
+    setIsAddContractOpen(true);
+  };
+
   const handleSaveContract = async (e) => {
     e.preventDefault();
     if (!selectedEmployee) return;
     setIsSavingContract(true);
     setContractFormError('');
 
+    const isEditMode = Boolean(editingContractTarget);
+
     try {
       const payload = {};
       let hasMeaningfulField = false;
-      const loggedInUserName = getCurrentUserName();
+      const actorStr = getContractActor();
       const nowStr = getNowTimestamp();
       const empCompany = getPropCaseInsensitive(selectedEmployee.raw || {}, ['company', 'Company Name', 'companyuid', 'company_uid'], '') ||
         getPropCaseInsensitive(currentUser, ['company', 'Company Name', 'companyuid'], '');
 
       Object.entries(contractForm).forEach(([key, val]) => {
         const norm = key.toLowerCase().replace(/[^a-z0-9]/g, '');
-        if (norm === 'createdby' || norm === 'lasteditby') {
-          payload[key] = loggedInUserName;
-        } else if (norm === 'createddate' || norm === 'lasteditdate' || norm === 'refresh') {
+
+        // Saat Edit, jangan timpa Created By / Created On asli
+        if (isEditMode && (norm === 'createdby' || norm === 'createddate' || norm === 'createdon')) {
+          return;
+        }
+
+        if (!isEditMode && norm === 'createdby') {
+          payload[key] = actorStr;
+        } else if (!isEditMode && (norm === 'createddate' || norm === 'createdon')) {
           payload[key] = nowStr;
-        } else if ((norm === 'company' || norm === 'companyname' || norm === 'companyuid') && empCompany) {
+        } else if (norm === 'lasteditby') {
+          payload[key] = actorStr;
+        } else if (norm === 'lasteditdate' || norm === 'lastedediton' || norm === 'lastediton' || norm === 'refresh') {
+          payload[key] = nowStr;
+        } else if ((norm === 'company' || norm === 'companyname' || norm === 'companyuid') && empCompany && (!val || String(val).trim() === '' || String(val).trim() === '-')) {
           payload[key] = empCompany;
+        } else if (isEditMode) {
+          payload[key] = typeof val === 'string' ? (val.trim() === '' ? null : val.trim()) : val;
+          if (
+            val !== '' &&
+            val !== null &&
+            val !== undefined &&
+            (norm.includes('startdate') || norm.includes('enddate') || norm.includes('contracttype') || norm === 'type' || norm.includes('contractnumber') || norm.includes('contractid'))
+          ) {
+            hasMeaningfulField = true;
+          }
         } else if (val !== '' && val !== null && val !== undefined) {
           payload[key] = typeof val === 'string' ? val.trim() : val;
           if (
@@ -1270,14 +1405,55 @@ export default function EmployeeDirectory() {
         return;
       }
 
-      const { error } = await supabase.from(activeContractTableName).insert([payload]);
-      if (error) throw error;
+      if (isEditMode) {
+        const rawTarget = editingContractTarget;
+        const allKeys = Object.keys(rawTarget);
+        const idKey = allKeys.find(k => k.toLowerCase() === 'id');
+        const ctrIdKey = allKeys.find(k => ['contractid', 'contractuid', 'contractnumber', 'nokontrak', 'uid'].includes(k.toLowerCase().replace(/[^a-z0-9]/g, '')));
 
-      setIsAddContractOpen(false);
-      setSelectedContractDetail(null);
-      await fetchEmployeeContracts(selectedEmployee);
+        let query = supabase.from(activeContractTableName).update(payload);
+
+        if (idKey && rawTarget[idKey] !== null && rawTarget[idKey] !== undefined && String(rawTarget[idKey]).trim() !== '') {
+          query = query.eq(idKey, rawTarget[idKey]);
+        } else if (ctrIdKey && rawTarget[ctrIdKey] !== null && rawTarget[ctrIdKey] !== undefined && String(rawTarget[ctrIdKey]).trim() !== '') {
+          query = query.eq(ctrIdKey, rawTarget[ctrIdKey]);
+        } else {
+          const matchEntries = Object.entries(rawTarget)
+            .filter(([, v]) => v !== null && v !== undefined && String(v).trim() !== '')
+            .slice(0, 4);
+          matchEntries.forEach(([k, v]) => {
+            query = query.eq(k, v);
+          });
+        }
+
+        const { error } = await query;
+        if (error) throw error;
+
+        const targetKeyName = idKey || ctrIdKey;
+        const targetKeyVal = targetKeyName ? rawTarget[targetKeyName] : null;
+
+        setIsAddContractOpen(false);
+        setEditingContractTarget(null);
+
+        const refreshed = await fetchEmployeeContracts(selectedEmployee);
+        if (targetKeyName && targetKeyVal !== null && Array.isArray(refreshed)) {
+          const updatedRow = refreshed.find(r => String(r[targetKeyName]) === String(targetKeyVal));
+          setSelectedContractDetail(updatedRow || { ...rawTarget, ...payload });
+        } else {
+          setSelectedContractDetail({ ...rawTarget, ...payload });
+        }
+      } else {
+        const { error } = await supabase.from(activeContractTableName).insert([payload]);
+        if (error) throw error;
+
+        setIsAddContractOpen(false);
+        setEditingContractTarget(null);
+        setSelectedContractDetail(null);
+        await fetchEmployeeContracts(selectedEmployee);
+      }
     } catch (err) {
-      setContractFormError(t.errSaveContract + (err.message || 'Unknown error'));
+      const errPrefix = isEditMode ? t.errUpdateContract : t.errSaveContract;
+      setContractFormError(errPrefix + (err.message || 'Unknown error'));
     } finally {
       setIsSavingContract(false);
     }
@@ -3103,7 +3279,7 @@ export default function EmployeeDirectory() {
                       { id: 'details', label: t.tabEmpDetails },
                       { id: 'bank', label: t.tabBankBenefit },
                       { id: 'payslip', label: t.tabPayslip },
-                      { id: 'contract', label: t.tabContract },
+                      { id: 'contract', label: t.tabContract || 'Contract' },
                     ].map(tab => {
                       const active = activeDetailTab === tab.id;
                       return (
@@ -3782,7 +3958,7 @@ export default function EmployeeDirectory() {
                         {/* Sub-card rincian kontrak jika tombol View Detail diklik */}
                         {selectedContractDetail && (
                           <div className="mt-4 p-4 rounded-xl bg-slate-50 border border-blue-200 space-y-3">
-                            <div className="flex items-center justify-between">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
                               <span className="text-xs font-bold text-blue-700">
                                 {t.contractDetailTitle} — {getPropCaseInsensitive(
                                   selectedContractDetail,
@@ -3790,13 +3966,25 @@ export default function EmployeeDirectory() {
                                   selectedEmployee.name
                                 )}
                               </span>
-                              <button
-                                type="button"
-                                onClick={() => setSelectedContractDetail(null)}
-                                className="text-xs font-semibold text-gray-500 hover:text-gray-800 cursor-pointer"
-                              >
-                                {t.btnClose}
-                              </button>
+                              <div className="flex items-center gap-2.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenEditContract(selectedContractDetail)}
+                                  className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold transition inline-flex items-center gap-1.5 shadow-2xs cursor-pointer active:scale-95"
+                                >
+                                  <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+                                  </svg>
+                                  <span>{t.btnEdit}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedContractDetail(null)}
+                                  className="px-2.5 py-1.5 bg-white border border-gray-200 hover:bg-gray-100 rounded-lg text-xs font-semibold text-gray-600 hover:text-gray-800 transition cursor-pointer"
+                                >
+                                  {t.btnClose}
+                                </button>
+                              </div>
                             </div>
                             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                               {Object.entries(selectedContractDetail).map(([k, v]) => {
@@ -3897,17 +4085,28 @@ export default function EmployeeDirectory() {
               </div>
             )}
 
-            {/* Sub-Modal Add Contract untuk Karyawan Terpilih */}
+            {/* Sub-Modal Add & Edit Contract untuk Karyawan Terpilih */}
             {isAddContractOpen && (() => {
+              const isEditContractMode = Boolean(editingContractTarget);
+              const formFieldCols = Array.from(new Set([
+                ...editableContractColumns,
+                ...Object.keys(contractForm)
+              ]));
+
               const existingContractTypes = contractsList
                 .map(c => getPropCaseInsensitive(c, ['Contract Type', 'contract_type', 'Employee Type', 'employee_type', 'Type', 'type'], ''))
                 .filter(Boolean);
               const contractTypeOptions = [...new Set([
                 ...existingContractTypes,
+                '3 Months',
+                '6 Months',
+                '1 Year',
+                '2 Years',
                 ...EMPLOYEE_TYPES,
                 'PKWT',
                 'PKWTT',
-                'Probation'
+                'Probation',
+                'Other'
               ])];
 
               const existingContractStatuses = contractsList
@@ -3936,10 +4135,14 @@ export default function EmployeeDirectory() {
                   norm === 'companyuid' ||
                   norm === 'createdby' ||
                   norm === 'createddate' ||
+                  norm === 'createdon' ||
                   norm === 'lasteditby' ||
                   norm === 'lasteditdate' ||
+                  norm === 'lastedediton' ||
+                  norm === 'lastediton' ||
                   norm === 'refresh' ||
-                  ((norm === 'employeeid' || norm === 'empid' || norm === 'employeeuid' || norm === 'employee' || norm === 'useruid') && selectedEmployee.empId !== '-') ||
+                  norm === 'employee' ||
+                  ((norm === 'employeeid' || norm === 'empid' || norm === 'employeeuid' || norm === 'useruid') && (selectedEmployee.empId !== '-' || Boolean(currentVal))) ||
                   norm === 'employeename' ||
                   norm === 'fullname' ||
                   norm === 'name' ||
@@ -4039,7 +4242,10 @@ export default function EmployeeDirectory() {
                 <div
                   onClick={(e) => {
                     e.stopPropagation();
-                    if (!isSavingContract) setIsAddContractOpen(false);
+                    if (!isSavingContract) {
+                      setIsAddContractOpen(false);
+                      setEditingContractTarget(null);
+                    }
                   }}
                   className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 backdrop-blur-xs p-3 sm:p-4"
                 >
@@ -4047,19 +4253,23 @@ export default function EmployeeDirectory() {
                     onClick={(e) => e.stopPropagation()}
                     className="bg-white rounded-2xl shadow-2xl border border-gray-200 w-full max-w-2xl overflow-hidden flex flex-col max-h-[88vh]"
                   >
-                    {/* Header Modal Add Contract */}
+                    {/* Header Modal Add / Edit Contract */}
                     <div className="flex items-center justify-between px-5 py-3.5 border-b border-gray-100 bg-slate-50/80 shrink-0">
                       <div>
                         <h4 className="text-sm sm:text-base font-bold text-gray-900">
-                          {t.addContractTitle}
+                          {isEditContractMode ? t.editContractTitle : t.addContractTitle}
                         </h4>
                         <p className="text-[11px] text-gray-500 mt-0.5">
-                          {t.addContractSub} <span className="font-semibold text-gray-800">{selectedEmployee.name}</span> ({selectedEmployee.empId}) — <span className="font-mono text-gray-600">{activeContractTableName}</span>
+                          {isEditContractMode ? t.editContractSub : t.addContractSub}{' '}
+                          <span className="font-semibold text-gray-800">{selectedEmployee.name}</span> ({selectedEmployee.empId}) — <span className="font-mono text-gray-600">{activeContractTableName}</span>
                         </p>
                       </div>
                       <button
                         type="button"
-                        onClick={() => setIsAddContractOpen(false)}
+                        onClick={() => {
+                          setIsAddContractOpen(false);
+                          setEditingContractTarget(null);
+                        }}
                         disabled={isSavingContract}
                         className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition cursor-pointer disabled:opacity-50"
                       >
@@ -4069,7 +4279,7 @@ export default function EmployeeDirectory() {
                       </button>
                     </div>
 
-                    {/* Body Form Add Contract */}
+                    {/* Body Form Add / Edit Contract */}
                     <form onSubmit={handleSaveContract} className="flex flex-col overflow-hidden flex-1">
                       <div className="p-5 overflow-y-auto flex-1 space-y-4">
                         {contractFormError && (
@@ -4079,15 +4289,18 @@ export default function EmployeeDirectory() {
                         )}
 
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                          {editableContractColumns.map(col => renderContractFormField(col))}
+                          {formFieldCols.map(col => renderContractFormField(col))}
                         </div>
                       </div>
 
-                      {/* Footer Modal Add Contract */}
+                      {/* Footer Modal Add / Edit Contract */}
                       <div className="flex items-center justify-end gap-2 px-5 py-3.5 border-t border-gray-100 bg-gray-50/60 shrink-0">
                         <button
                           type="button"
-                          onClick={() => setIsAddContractOpen(false)}
+                          onClick={() => {
+                            setIsAddContractOpen(false);
+                            setEditingContractTarget(null);
+                          }}
                           disabled={isSavingContract}
                           className="px-4 py-2 bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 rounded-xl text-xs font-semibold transition cursor-pointer disabled:opacity-50"
                         >
@@ -4098,7 +4311,7 @@ export default function EmployeeDirectory() {
                           disabled={isSavingContract}
                           className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold transition shadow-xs cursor-pointer disabled:opacity-50"
                         >
-                          {isSavingContract ? t.btnSaving : t.btnSave}
+                          {isSavingContract ? t.btnSaving : (isEditContractMode ? t.btnSaveChanges : t.btnSave)}
                         </button>
                       </div>
                     </form>
