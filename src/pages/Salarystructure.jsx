@@ -3,62 +3,7 @@ import { useOutletContext } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 
 const TABLE_EMPLOYEES = ['employee_directory', 'employee-directory', 'employee directory', 'Employee Directory', 'employees'];
-const TABLE_PAYSLIPS = ['payroll'];
-const TABLE_ORG_STRUCTURES = ['organisation_structure', 'organization_structure', 'organisation structures', 'organization structures'];
-const TABLE_BANKS = ['banks', 'bank', 'bank_list'];
-
-const EMPLOYEE_TYPES = ['Permanent', 'Contract', 'Daily Worker', 'Intern', 'Outsource'];
-const ENUM_GENDER = ['Male', 'Female'];
-const ENUM_RELIGION = ['Buddist', 'Christian', 'Hindu', 'Muslim'];
-const ENUM_BLOOD_TYPE = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
-const ENUM_MARITAL_STATUS = ['Married', 'Single'];
-const ENUM_EMERGENCY_RELATIONSHIP = ['Father', 'Mother', 'Husband', 'Wife', 'Brother', 'Sister', 'Other Family Member', 'Friend'];
-const ENUM_TER = ['TER A', 'TER B', 'TER C'];
-const ENUM_DESCRIPTION_CODE = ['TK/0', 'TK/1', 'TK/2', 'TK/3', 'K/0', 'K/1', 'K/2', 'K/3'];
-const ENUM_STATUS = ['Active', 'Off-Boarding', 'Inactive'];
-const ENUM_BPJS_STATUS = ['Active', 'Inactive'];
-const ENUM_YES_NO = ['Yes', 'No'];
-const ENUM_TRUE_FALSE = ['True', 'False'];
-const ENUM_EDUCATION_LEVEL = ['SD', 'SMP', 'SMA', 'D1', 'D2', 'D3', 'D4', 'S1', 'S2', 'S3'];
-const ENUM_NATIONALITY = ['Indonesian', 'Foreigner'];
-const ENUM_STANDART_WORKING_DAY = ['OPERATIONAL61', 'OPERATIONAL52', 'BACKOFFICE52'];
-
-// Helper function untuk memformat URL WhatsApp
-const formatWhatsappUrl = (phone) => {
-  if (!phone || phone === '-') return '#';
-  let clean = phone.replace(/[^0-9]/g, '');
-  if (clean.startsWith('0')) clean = '62' + clean.slice(1);
-  return `https://wa.me/${clean}`;
-};
-
-// Helper function untuk memformat tanggal Last Working Date seperti 29/Sep/2026
-const formatDisplayDate = (dateVal) => {
-  if (!dateVal || dateVal === '-') return '-';
-  const str = String(dateVal).trim();
-  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-
-  let dObj = null;
-  const mIso = str.match(/^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})/);
-  const mSlash = str.match(/^(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})/);
-
-  if (mIso) {
-    dObj = new Date(parseInt(mIso[1], 10), parseInt(mIso[2], 10) - 1, parseInt(mIso[3], 10));
-  } else if (mSlash) {
-    dObj = new Date(parseInt(mSlash[3], 10), parseInt(mSlash[2], 10) - 1, parseInt(mSlash[1], 10));
-  } else {
-    const parsed = new Date(str);
-    if (!isNaN(parsed.getTime())) dObj = parsed;
-  }
-
-  if (dObj && !isNaN(dObj.getTime())) {
-    const day = String(dObj.getDate()).padStart(2, '0');
-    const month = months[dObj.getMonth()];
-    const year = dObj.getFullYear();
-    return `${day}/${month}/${year}`;
-  }
-
-  return str;
-};
+const TABLE_SALARY_STRUCTURE = ['salary_structure', 'salary-structure', 'salary structure'];
 
 const formatRupiah = (val) => {
   if (val === null || val === undefined || String(val).trim() === '' || String(val).trim() === '-') return '-';
@@ -71,1350 +16,439 @@ const formatRupiah = (val) => {
   return str;
 };
 
-const formatColumnLabel = (colName) => {
-  return colName
-    .replace(/[_-]/g, ' ')
-    .replace(/\b\w/g, char => char.toUpperCase());
+const parseNumeric = (val) => {
+  if (val === null || val === undefined || val === '') return 0;
+  if (typeof val === 'number') return isNaN(val) ? 0 : val;
+  const cleaned = String(val).replace(/[^0-9.-]/g, '');
+  const parsed = Number(cleaned);
+  return isNaN(parsed) ? 0 : parsed;
 };
 
-// Badge Status bergaya tabel/list
-const StatusBadge = ({ status }) => {
-  const s = (status || '').toLowerCase();
-  if (s.includes('resign') || s.includes('off')) {
-    return (
-      <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-600 whitespace-nowrap">
-        <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
-        </svg>
-        {status}
-      </span>
-    );
+const formatPercent = (val) => {
+  if (val === null || val === undefined || String(val).trim() === '' || String(val).trim() === '-') return '-';
+  const str = String(val).trim();
+  if (str.includes('%')) return str;
+  const num = Number(str.replace(/[^0-9.-]/g, ''));
+  if (!isNaN(num)) {
+    return `${num}%`;
   }
-  if (s.includes('inactive')) {
-    return (
-      <span className="inline-flex items-center gap-1 text-xs font-semibold text-red-600 whitespace-nowrap">
-        <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-        </svg>
-        {status}
-      </span>
-    );
-  }
-  return (
-    <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-600 whitespace-nowrap">
-      <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M5 13l4 4L19 7" />
-      </svg>
-      {status || 'Active'}
-    </span>
-  );
+  return str;
 };
 
-export default function EmployeeDirectory() {
-  // Disable klik kanan, F12, dan shortcut Inspect Element / View Source
-  useEffect(() => {
-    const handleContextMenu = (e) => {
-      e.preventDefault();
-    };
-    const handleKeyDown = (e) => {
-      if (
-        e.key === 'F12' ||
-        e.keyCode === 123 ||
-        (e.ctrlKey && e.shiftKey && ['I', 'J', 'C', 'i', 'j', 'c'].includes(e.key)) ||
-        (e.metaKey && e.altKey && ['I', 'J', 'C', 'i', 'j', 'c'].includes(e.key)) ||
-        (e.ctrlKey && ['U', 'u', 'S', 's'].includes(e.key)) ||
-        (e.metaKey && ['U', 'u', 'S', 's'].includes(e.key))
-      ) {
-        e.preventDefault();
-      }
-    };
-    document.addEventListener('contextmenu', handleContextMenu);
-    document.addEventListener('keydown', handleKeyDown);
-    return () => {
-      document.removeEventListener('contextmenu', handleContextMenu);
-      document.removeEventListener('keydown', handleKeyDown);
-    };
-  }, []);
+const getPropCaseInsensitive = (obj, candidateNames, fallback = '') => {
+  if (!obj) return fallback;
+  const keys = Object.keys(obj);
+  for (const cand of candidateNames) {
+    const normalizedCand = cand.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const found = keys.find((k) => k.toLowerCase().replace(/[^a-z0-9]/g, '') === normalizedCand);
+    if (found && obj[found] !== null && obj[found] !== undefined && String(obj[found]).trim() !== '') {
+      return String(obj[found]).trim();
+    }
+  }
+  return fallback;
+};
 
+export default function SalaryStructure() {
   const context = useOutletContext() || {};
   const currentUser = context.currentUser;
-  const currentLang = context.currentLang || 'en';
-  const isSuperAdminActive = Boolean(
-    context.isSuperAdminMode ||
-    context.superAdminMode ||
-    context.isSuperAdmin ||
-    localStorage.getItem('hris_super_admin_active') === 'true' ||
-    (currentUser && ['true', '1', 'yes', 'active'].includes(String(currentUser['Super Admin?'] ?? currentUser.super_admin ?? currentUser.is_super_admin ?? '').trim().toLowerCase()))
-  );
+  const currentLang = context.currentLang || 'id';
 
-  const t = currentLang === 'id' ? {
-    loadingRec: 'Memuat data direktori...',
-    title: 'Direktori Karyawan',
-    subtitle: 'Lihat daftar karyawan',
-    btnRefresh: 'Muat Ulang',
-    btnLoading: 'Memuat...',
-    btnAddEmp: 'Tambah Karyawan',
-    newEmpTitle: 'Karyawan Baru (Bulan Ini)',
-    offEmpTitle: 'Resign / Off-Boarding',
-    lastWorkingDay: 'Hari Kerja Terakhir:',
-    closeStr: 'Tutup',
-    openStr: 'Buka',
-    allDepts: 'Semua Departemen',
-    allTypes: 'Semua Tipe Karyawan',
-    searchPh: 'Cari karyawan...',
-    tabTotal: 'Total',
-    tabActive: 'Aktif',
-    tabInactive: 'Tidak Aktif',
-    noMatch: 'Tidak ada data karyawan yang cocok.',
-    empStr: 'karyawan',
-    chatWa: 'Chat via WhatsApp',
-    modalTitle: 'Tambah Karyawan Baru',
-    modalSubtitle: 'Isi seluruh kolom dari tabel',
-    detailModalTitle: 'Detail Lengkap Karyawan',
-    tabPersonalInfo: 'Personal Information',
-    tabEmpDetails: 'Employee Details',
-    tabBankBenefit: 'Bank & Benefit',
-    tabPayslip: 'Payslip',
-    secIdCard: 'ID Card',
-    secEmergencyContact: 'Emergency Contact',
-    secLeaveBalance: 'Leave Balance',
-    secBankInfo: 'Bank Information',
-    secBpjs: 'Bpjs',
-    secSalary: 'Salary',
-    secIncomeTax: 'Income Tax',
-    secPayslipList: 'Payslip List',
-    barcodeTitle: 'Employee Barcode',
-    barcodeSub: 'Click barcode image to enlarge',
-    enlargeStr: 'Enlarge',
-    noPayslip: 'Belum ada data payslip untuk karyawan ini.',
-    viewDetail: 'View Detail',
-    editModalTitle: 'Edit Data Karyawan',
-    btnEdit: 'Edit',
-    btnOffBoarding: 'Off-Boarding',
-    btnInactive: 'Inactive',
-    offBoardingTitle: 'Proses Off-Boarding Karyawan',
-    inactiveTitle: 'Proses Nonaktifkan Karyawan (Inactive)',
-    labelPersonalEmail: 'Personal Email',
-    labelLastWorkingDate: 'Last Working Date',
-    labelBpjsTk: 'Have you off-boarded them for BPJS Ketenagakerjaan Status',
-    labelBpjsKes: 'Have you off-boarded them for BPJS Kesehatan Status',
-    labelServiceCharge: 'Have you paid the last Service charge?',
-    labelStatus: 'Status',
-    reqEntry: 'This entry is required',
-    btnSaveChanges: 'Simpan Perubahan',
-    btnCancel: 'Batal',
-    btnClose: 'Tutup',
-    btnSave: 'Simpan',
-    btnSaving: 'Menyimpan...',
-    errRequired: 'Mohon isi minimal nama atau ID karyawan.',
-    errSave: 'Gagal menyimpan data karyawan: ',
-    errUpdate: 'Gagal memperbarui data karyawan: ',
-    colEmpId: 'ID Karyawan',
-    colPhoto: 'Foto',
-    colName: 'Nama',
-    colStatus: 'Status',
-    colJobTitle: 'Jabatan',
-    colEmpType: 'Tipe',
-    colEmail: 'Email',
-    colPhone: 'Telepon / WA',
-    colJoinDate: 'Tgl Bergabung'
+  const t = currentLang === 'en' ? {
+    title: 'Salary Structure',
+    subtitle: 'View salary structure, headcount per grade, annual increase & UMK trends',
+    refresh: 'Refresh',
+    loading: 'Loading...',
+    loadingRec: 'Loading salary structure records...',
+    allCompanies: 'All Companies',
+    allYears: 'All Years',
+    allGrades: 'All Job Grades',
+    searchPh: 'Search Salary ID, Job Level, Grade, Company...',
+    headcountChartTitle: 'Employees per Job Grade',
+    headcountChartSub: 'Employee headcount distribution across each grade',
+    empUnit: 'employees',
+    yearlyIncreaseTitle: 'Annual Salary Increase (Last 5 Years)',
+    yearlyIncreaseSub: 'Average percentage & nominal increase over the last 5 years',
+    umkChartTitle: 'UMK Increase Trend',
+    umkChartSub: 'Comparison of UMK Last Year vs UMK Now',
+    umkLastYearLabel: 'UMK Last Year',
+    umkNowLabel: 'UMK Now',
+    listTitle: 'Salary Structure List',
+    totalRows: 'Total records:',
+    noData: 'No salary structure data matched.',
+    colSalaryId: 'Salary_ID',
+    colCompany: 'Company',
+    colYear: 'Year',
+    colJobLevel: 'JOB LEVEL',
+    colJobGrade: 'JOB GRADE',
+    colMin: 'MIN',
+    colMedium: 'MEDIUM',
+    colMax: 'MAX',
+    colTravelComm: 'TRAVEL & COMMUNICATION ALLOWANCE',
+    colMeal: 'MEAL ALLOWANCE',
+    colUmkLast: 'UMK LAST YEAR',
+    colUmkNow: 'UMK NOW',
+    colPctUp: 'PROSENTASE UP',
+    colLastMin: 'LAST MIN',
+    colLastMedium: 'LAST MEDIUM',
+    colLastMax: 'LAST MAX',
   } : {
-    loadingRec: 'Loading directory records...',
-    title: 'Employee Directory',
-    subtitle: 'View list of employees',
-    btnRefresh: 'Refresh',
-    btnLoading: 'Loading...',
-    btnAddEmp: 'Add Employee',
-    newEmpTitle: 'New Employees (This Month)',
-    offEmpTitle: 'Resign / Off-Boarding',
-    lastWorkingDay: 'Last Working Day:',
-    closeStr: 'Close',
-    openStr: 'Open',
-    allDepts: 'All Departments',
-    allTypes: 'All Employee Types',
-    searchPh: 'Search employee...',
-    tabTotal: 'Total',
-    tabActive: 'Active',
-    tabInactive: 'Inactive',
-    noMatch: 'No employee records matched.',
-    empStr: 'employees',
-    chatWa: 'Chat via WhatsApp',
-    modalTitle: 'Add New Employee',
-    modalSubtitle: 'Fill all columns from table',
-    detailModalTitle: 'Employee Full Details',
-    tabPersonalInfo: 'Personal Information',
-    tabEmpDetails: 'Employee Details',
-    tabBankBenefit: 'Bank & Benefit',
-    tabPayslip: 'Payslip',
-    secIdCard: 'ID Card',
-    secEmergencyContact: 'Emergency Contact',
-    secLeaveBalance: 'Leave Balance',
-    secBankInfo: 'Bank Information',
-    secBpjs: 'Bpjs',
-    secSalary: 'Salary',
-    secIncomeTax: 'Income Tax',
-    secPayslipList: 'Payslip List',
-    barcodeTitle: 'Employee Barcode',
-    barcodeSub: 'Click barcode image to enlarge',
-    enlargeStr: 'Enlarge',
-    noPayslip: 'No payslip records found for this employee.',
-    viewDetail: 'View Detail',
-    editModalTitle: 'Edit Employee Details',
-    btnEdit: 'Edit',
-    btnOffBoarding: 'Off-Boarding',
-    btnInactive: 'Inactive',
-    offBoardingTitle: 'Employee Off-Boarding Process',
-    inactiveTitle: 'Set Employee to Inactive',
-    labelPersonalEmail: 'Personal Email',
-    labelLastWorkingDate: 'Last Working Date',
-    labelBpjsTk: 'Have you off-boarded them for BPJS Ketenagakerjaan Status',
-    labelBpjsKes: 'Have you off-boarded them for BPJS Kesehatan Status',
-    labelServiceCharge: 'Have you paid the last Service charge?',
-    labelStatus: 'Status',
-    reqEntry: 'This entry is required',
-    btnSaveChanges: 'Save Changes',
-    btnCancel: 'Cancel',
-    btnClose: 'Close',
-    btnSave: 'Save',
-    btnSaving: 'Saving...',
-    errRequired: 'Please fill in at least a name or employee ID.',
-    errSave: 'Failed to save employee: ',
-    errUpdate: 'Failed to update employee: ',
-    colEmpId: 'Employee ID',
-    colPhoto: 'Photo',
-    colName: 'Name',
-    colStatus: 'Status',
-    colJobTitle: 'Job Title',
-    colEmpType: 'Type',
-    colEmail: 'Email',
-    colPhone: 'Phone / WA',
-    colJoinDate: 'Join Date'
+    title: 'Salary Structure',
+    subtitle: 'Daftar struktur gaji, jumlah karyawan per grade, serta grafik kenaikan tahunan & UMK',
+    refresh: 'Muat Ulang',
+    loading: 'Memuat...',
+    loadingRec: 'Memuat data salary structure...',
+    allCompanies: 'Semua Company',
+    allYears: 'Semua Tahun',
+    allGrades: 'Semua Job Grade',
+    searchPh: 'Cari Salary ID, Job Level, Grade, Company...',
+    headcountChartTitle: 'Jumlah Karyawan per Grade',
+    headcountChartSub: 'Distribusi jumlah karyawan pada setiap JOB GRADE',
+    empUnit: 'karyawan',
+    yearlyIncreaseTitle: 'Grafik Kenaikan Setiap Tahun (Maks. 5 Tahun Terakhir)',
+    yearlyIncreaseSub: 'Rata-rata persentase kenaikan & selisih gaji pada 5 tahun terakhir',
+    umkChartTitle: 'Grafik Kenaikan UMK',
+    umkChartSub: 'Perbandingan UMK LAST YEAR dan UMK NOW',
+    umkLastYearLabel: 'UMK Last Year',
+    umkNowLabel: 'UMK Now',
+    listTitle: 'Daftar Salary Structure',
+    totalRows: 'Total data:',
+    noData: 'Tidak ada data salary structure yang cocok.',
+    colSalaryId: 'Salary_ID',
+    colCompany: 'Company',
+    colYear: 'Year',
+    colJobLevel: 'JOB LEVEL',
+    colJobGrade: 'JOB GRADE',
+    colMin: 'MIN',
+    colMedium: 'MEDIUM',
+    colMax: 'MAX',
+    colTravelComm: 'TRAVEL & COMMUNICATION ALLOWANCE',
+    colMeal: 'MEAL ALLOWANCE',
+    colUmkLast: 'UMK LAST YEAR',
+    colUmkNow: 'UMK NOW',
+    colPctUp: 'PROSENTASE UP',
+    colLastMin: 'LAST MIN',
+    colLastMedium: 'LAST MEDIUM',
+    colLastMax: 'LAST MAX',
   };
 
+  const [salaryRows, setSalaryRows] = useState([]);
   const [employees, setEmployees] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
-  const [departments, setDepartments] = useState([]);
-  const [orgStructures, setOrgStructures] = useState([]);
-  const [banksList, setBanksList] = useState([]);
-  const [activeTableName, setActiveTableName] = useState('employee_directory');
-  const [tableColumns, setTableColumns] = useState([]);
 
-  const [deptFilter, setDeptFilter] = useState('');
-  const [empTypeFilter, setEmpTypeFilter] = useState('');
-  const [statusFilter, setStatusFilter] = useState('Active');
+  const [companyFilter, setCompanyFilter] = useState('');
+  const [yearFilter, setYearFilter] = useState('');
+  const [gradeFilter, setGradeFilter] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
 
-  // State collapse/expand per grup Departemen
-  const [collapsedDepts, setCollapsedDepts] = useState({});
-
-  const [showNewEmp, setShowNewEmp] = useState(true);
-  const [showOffEmp, setShowOffEmp] = useState(true);
-
-  // State untuk Modal Detail & Edit Karyawan (muncul saat baris diklik, tertutup saat klik luar)
-  const [selectedEmployee, setSelectedEmployee] = useState(null);
-  const [activeDetailTab, setActiveDetailTab] = useState('personal'); // 'personal' | 'details' | 'bank' | 'payslip'
-  const [isBarcodeEnlarged, setIsBarcodeEnlarged] = useState(false);
-  const [payslipList, setPayslipList] = useState([]);
-  const [isLoadingPayslip, setIsLoadingPayslip] = useState(false);
-  const [selectedPayslipDetail, setSelectedPayslipDetail] = useState(null);
-  const [isEditingDetail, setIsEditingDetail] = useState(false);
-  const [editForm, setEditForm] = useState({});
-  const [isUpdating, setIsUpdating] = useState(false);
-  const [editError, setEditError] = useState('');
-
-  // State untuk form transisi status (Off-Boarding / Inactive)
-  const [statusModalMode, setStatusModalMode] = useState(null); // 'Off-Boarding' | 'Inactive' | null
-  const [statusForm, setStatusForm] = useState({
-    personalEmail: '',
-    lastWorkingDate: '',
-    isLastWorkingDateLocked: false,
-    bpjsTk: '',
-    bpjsKes: '',
-    serviceCharge: '',
-    status: 'Off-Boarding'
-  });
-  const [statusTouched, setStatusTouched] = useState(false);
-
-  // State untuk Modal Add Employee
-  const [isAddModalOpen, setIsAddModalOpen] = useState(false);
-  const [activeAddTab, setActiveAddTab] = useState('personal'); // 'personal' | 'details' | 'bank'
-  const [isSaving, setIsSaving] = useState(false);
-  const [formError, setFormError] = useState('');
-  const [dynamicForm, setDynamicForm] = useState({});
-
-  const fetchEmployeePayslips = useCallback(async (emp) => {
-    if (!emp) return;
-    setIsLoadingPayslip(true);
-    setPayslipList([]);
-    try {
-      for (const tbl of TABLE_PAYSLIPS) {
-        const { data: resData, error } = await supabase.from(tbl).select('*').limit(1000);
-        if (!error && resData && resData.length > 0) {
-          const targetId = (emp.empId || '').trim().toLowerCase();
-          const targetEmail = (emp.workEmail || emp.email || '').trim().toLowerCase();
-          const targetName = (emp.name || '').trim().toLowerCase();
-
-          const matched = resData.filter(row => {
-            const rId = getPropCaseInsensitive(row, ['employee_id', 'employee id', 'employeeid', 'emp_id'], '').toLowerCase();
-            const rEmail = getPropCaseInsensitive(row, ['email', 'work_email', 'work email', 'employee_email'], '').toLowerCase();
-            const rName = getPropCaseInsensitive(row, ['name', 'employee_name', 'employee name', 'nama'], '').toLowerCase();
-            return (targetId && targetId !== '-' && rId === targetId) ||
-                   (targetEmail && targetEmail !== '-' && rEmail === targetEmail) ||
-                   (targetName && rName === targetName);
-          });
-          setPayslipList(matched);
-          break;
-        }
-      }
-    } catch (e) {
-      console.warn('Gagal mengambil data payslip:', e);
-    } finally {
-      setIsLoadingPayslip(false);
-    }
-  }, []);
-
-  const handleSelectEmployee = (emp) => {
-    setSelectedEmployee(emp);
-    setActiveDetailTab('personal');
-    setIsBarcodeEnlarged(false);
-    setSelectedPayslipDetail(null);
-    setIsEditingDetail(false);
-    setStatusModalMode(null);
-    setStatusTouched(false);
-    setEditError('');
-    setEditForm(emp?.raw ? { ...emp.raw } : {});
-    fetchEmployeePayslips(emp);
-  };
-
-  const handleCloseDetailModal = () => {
-    if (isUpdating) return;
-    setSelectedEmployee(null);
-    setIsBarcodeEnlarged(false);
-    setSelectedPayslipDetail(null);
-    setIsEditingDetail(false);
-    setStatusModalMode(null);
-    setStatusTouched(false);
-    setEditError('');
-  };
-
-  const handleOpenStatusWorkflow = (targetMode) => {
-    if (!selectedEmployee) return;
-    setEditError('');
-    setIsEditingDetail(false);
-    setStatusTouched(false);
-    const rawObj = selectedEmployee.raw || {};
-    const existingPersonalEmail = getPropCaseInsensitive(
-      rawObj,
-      ['Personal Email', 'personal_email', 'personalemail', 'email', 'nationality', 'kewarganegaraan', 'Email'],
-      selectedEmployee.email !== '-' ? selectedEmployee.email : ''
-    );
-    const existingBpjsTk = getPropCaseInsensitive(
-      rawObj,
-      [
-        'Have you off-boarded them for BPJS Ketenagakerjaan Status',
-        'bpjs_ketenagakerjaan_status',
-        'bpjs_tk_status',
-        'bpjs_ketenagakerjaan'
-      ],
-      ''
-    );
-    const existingBpjsKes = getPropCaseInsensitive(
-      rawObj,
-      [
-        'Have you off-boarded them for BPJS Kesehatan Status',
-        'bpjs_kesehatan_status',
-        'bpjs_kes_status',
-        'bpjs_kesehatan'
-      ],
-      ''
-    );
-    const existingServiceCharge = getPropCaseInsensitive(
-      rawObj,
-      [
-        'Have you paid the last Service charge?',
-        'Have you paid the last Service charge',
-        'paid_last_service_charge',
-        'service_charge_paid',
-        'last_service_charge'
-      ],
-      ''
-    );
-
-    const existingLastWorkingRaw = getPropCaseInsensitive(
-      rawObj,
-      ['Last Working Date', 'last_working_date', 'last working date', 'lastworkingdate', 'Last Working Day', 'last_working_day'],
-      ''
-    );
-    const parsedExistingLwd = parseFlexibleDate(existingLastWorkingRaw);
-    const hasExistingLwd = Boolean(parsedExistingLwd && !isNaN(parsedExistingLwd.getTime()));
-    const todayLocal = new Date();
-    const formatYMD = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    const defaultLastWorkingDate = hasExistingLwd
-      ? formatYMD(parsedExistingLwd)
-      : (targetMode === 'Off-Boarding' ? formatYMD(todayLocal) : '');
-
-    setStatusForm({
-      personalEmail: existingPersonalEmail,
-      lastWorkingDate: defaultLastWorkingDate,
-      isLastWorkingDateLocked: hasExistingLwd,
-      bpjsTk: existingBpjsTk === 'Yes' || existingBpjsTk === 'No' ? existingBpjsTk : '',
-      bpjsKes: existingBpjsKes === 'Yes' || existingBpjsKes === 'No' ? existingBpjsKes : '',
-      serviceCharge: existingServiceCharge === 'Yes' || existingServiceCharge === 'No' ? existingServiceCharge : '',
-      status: targetMode
-    });
-    setStatusModalMode(targetMode);
-  };
-
-  const handleSaveStatusWorkflow = async (e) => {
-    e.preventDefault();
-    if (!selectedEmployee || !statusModalMode) return;
-    setStatusTouched(true);
-
-    if (
-      !statusForm.personalEmail.trim() ||
-      (statusModalMode === 'Off-Boarding' && !statusForm.lastWorkingDate) ||
-      !statusForm.bpjsTk ||
-      !statusForm.bpjsKes ||
-      !statusForm.serviceCharge ||
-      !statusForm.status
-    ) {
-      return;
-    }
-
-    setIsUpdating(true);
-    setEditError('');
-
-    try {
-      const rawObj = selectedEmployee.raw || {};
-      const allKeys = Object.keys(rawObj);
-      const resolveExistingKey = (candidates) => {
-        for (const cand of candidates) {
-          const normCand = cand.toLowerCase().replace(/[^a-z0-9]/g, '');
-          const found = allKeys.find(k => k.toLowerCase().replace(/[^a-z0-9]/g, '') === normCand);
-          if (found) return found;
-        }
-        return null;
-      };
-
-      const payload = {};
-
-      const personalEmailKey = resolveExistingKey(['Personal Email', 'personal_email', 'personalemail']);
-      if (personalEmailKey) payload[personalEmailKey] = statusForm.personalEmail.trim();
-
-      if (statusForm.lastWorkingDate && !statusForm.isLastWorkingDateLocked) {
-        const lastWorkingDateKey = resolveExistingKey([
-          'Last Working Date',
-          'last_working_date',
-          'last working date',
-          'lastworkingdate',
-          'Last Working Day',
-          'last_working_day'
-        ]) || 'Last Working Date';
-        if (lastWorkingDateKey) payload[lastWorkingDateKey] = statusForm.lastWorkingDate;
-      }
-
-      const bpjsTkKey = resolveExistingKey([
-        'Have you off-boarded them for BPJS Ketenagakerjaan Status',
-        'bpjs_ketenagakerjaan_status',
-        'bpjs_tk_status',
-        'bpjs_ketenagakerjaan'
-      ]);
-      if (bpjsTkKey) payload[bpjsTkKey] = statusForm.bpjsTk;
-
-      const bpjsKesKey = resolveExistingKey([
-        'Have you off-boarded them for BPJS Kesehatan Status',
-        'bpjs_kesehatan_status',
-        'bpjs_kes_status',
-        'bpjs_kesehatan'
-      ]);
-      if (bpjsKesKey) payload[bpjsKesKey] = statusForm.bpjsKes;
-
-      const serviceChargeKey = resolveExistingKey([
-        'Have you paid the last Service charge?',
-        'Have you paid the last Service charge',
-        'paid_last_service_charge',
-        'service_charge_paid',
-        'last_service_charge'
-      ]);
-      if (serviceChargeKey) payload[serviceChargeKey] = statusForm.serviceCharge;
-
-      const statusKey = resolveExistingKey(['status', 'Status', 'STATUS']) || 'status';
-      payload[statusKey] = statusForm.status;
-
-      const idKey = allKeys.find(k => k.toLowerCase() === 'id');
-      const empIdKey = allKeys.find(k => ['employeeid', 'employee_id', 'employee id'].includes(k.toLowerCase()));
-      const emailKey = allKeys.find(k => ['email', 'work_email', 'work email', 'employeeworkemail'].includes(k.toLowerCase().replace(/[\s_-]/g, '')));
-
-      let query = supabase.from(activeTableName).update(payload);
-
-      if (idKey && rawObj[idKey] !== null && rawObj[idKey] !== undefined && String(rawObj[idKey]).trim() !== '') {
-        query = query.eq(idKey, rawObj[idKey]);
-      } else if (empIdKey && rawObj[empIdKey] !== null && rawObj[empIdKey] !== undefined && String(rawObj[empIdKey]).trim() !== '') {
-        query = query.eq(empIdKey, rawObj[empIdKey]);
-      } else if (emailKey && rawObj[emailKey] !== null && rawObj[emailKey] !== undefined && String(rawObj[emailKey]).trim() !== '') {
-        query = query.eq(emailKey, rawObj[emailKey]);
-      } else {
-        const matchEntries = Object.entries(rawObj).filter(([k, v]) => v !== null && v !== undefined && String(v).trim() !== '').slice(0, 3);
-        matchEntries.forEach(([k, v]) => {
-          query = query.eq(k, v);
-        });
-      }
-
-      const { error } = await query;
-      if (error) throw error;
-
-      setStatusModalMode(null);
-      setSelectedEmployee(null);
-      await fetchDirectory();
-    } catch (err) {
-      setEditError(t.errUpdate + (err.message || 'Unknown error'));
-    } finally {
-      setIsUpdating(false);
-    }
-  };
-
-  const handleStartEditDetail = () => {
-    setEditError('');
-    const initialEdit = {};
-    const sourceObj = selectedEmployee?.raw || {};
-    const colsToUse = tableColumns.length > 0 ? tableColumns : Object.keys(sourceObj);
-
-    colsToUse.forEach((col) => {
-      const val = sourceObj[col];
-      const inputType = getFieldInputType(col);
-      if (inputType === 'date' && val) {
-        const parsed = parseFlexibleDate(val);
-        if (parsed && !isNaN(parsed.getTime())) {
-          const y = parsed.getFullYear();
-          const m = String(parsed.getMonth() + 1).padStart(2, '0');
-          const d = String(parsed.getDate()).padStart(2, '0');
-          initialEdit[col] = `${y}-${m}-${d}`;
-        } else {
-          initialEdit[col] = String(val);
-        }
-      } else {
-        initialEdit[col] = val !== null && val !== undefined ? String(val) : '';
-      }
-    });
-
-    const loggedInUserName = getCurrentUserName();
-    const nowStr = getNowTimestamp();
-    const rawUserCompany = getPropCaseInsensitive(currentUser, ['company', 'Company Name', 'companyuid'], '');
-
-    colsToUse.forEach((col) => {
-      const norm = col.toLowerCase().replace(/[^a-z0-9]/g, '');
-      if (norm === 'lasteditby') initialEdit[col] = loggedInUserName;
-      if (norm === 'lasteditdate' || norm === 'refresh') initialEdit[col] = nowStr;
-      if ((norm === 'company' || norm === 'companyname' || norm === 'companyuid') && rawUserCompany) {
-        initialEdit[col] = rawUserCompany;
-      }
-    });
-
-    setEditForm(initialEdit);
-    setIsEditingDetail(true);
-  };
-
-  const handleUpdateEmployee = async (e) => {
-    e.preventDefault();
-    if (!selectedEmployee) return;
-    setIsUpdating(true);
-    setEditError('');
-
-    try {
-      const rawObj = selectedEmployee.raw || {};
-      const payload = {};
-
-      const loggedInUserName = getCurrentUserName();
-      const nowStr = getNowTimestamp();
-      const rawUserCompany = getPropCaseInsensitive(currentUser, ['company', 'Company Name', 'companyuid'], '');
-
-      editableColumns.forEach((col) => {
-        const norm = col.toLowerCase().replace(/[^a-z0-9]/g, '');
-        // CreatedBy & CreatedDate hanya diisi saat pertama created (tidak ditimpa saat edit)
-        if (norm === 'createdby' || norm === 'createddate') return;
-        // Personal Email hanya bisa diubah saat edit jika Super Admin Mode aktif
-        if (!isSuperAdminActive && (norm === 'personalemail' || norm === 'email')) return;
-
-        if (norm === 'lasteditby') {
-          payload[col] = loggedInUserName;
-          return;
-        }
-        if (norm === 'lasteditdate' || norm === 'refresh') {
-          payload[col] = nowStr;
-          return;
-        }
-        if ((norm === 'company' || norm === 'companyname' || norm === 'companyuid') && rawUserCompany) {
-          payload[col] = rawUserCompany;
-          return;
-        }
-
-        if (Object.prototype.hasOwnProperty.call(editForm, col)) {
-          const val = editForm[col];
-          payload[col] = typeof val === 'string' ? (val.trim() === '' ? null : val.trim()) : val;
-        }
-      });
-
-      // Tentukan kunci identifikasi baris di Supabase (prioritas: id -> employee_id -> email -> fallback match)
-      const allKeys = Object.keys(rawObj);
-      const idKey = allKeys.find(k => k.toLowerCase() === 'id');
-      const empIdKey = allKeys.find(k => ['employeeid', 'employee_id', 'employee id'].includes(k.toLowerCase()));
-      const emailKey = allKeys.find(k => ['email', 'work_email', 'work email', 'employeeworkemail'].includes(k.toLowerCase().replace(/[\s_-]/g, '')));
-
-      let query = supabase.from(activeTableName).update(payload);
-
-      if (idKey && rawObj[idKey] !== null && rawObj[idKey] !== undefined && String(rawObj[idKey]).trim() !== '') {
-        query = query.eq(idKey, rawObj[idKey]);
-      } else if (empIdKey && rawObj[empIdKey] !== null && rawObj[empIdKey] !== undefined && String(rawObj[empIdKey]).trim() !== '') {
-        query = query.eq(empIdKey, rawObj[empIdKey]);
-      } else if (emailKey && rawObj[emailKey] !== null && rawObj[emailKey] !== undefined && String(rawObj[emailKey]).trim() !== '') {
-        query = query.eq(emailKey, rawObj[emailKey]);
-      } else {
-        // Fallback: cocokkan beberapa kolom non-null yang ada
-        const matchEntries = Object.entries(rawObj).filter(([k, v]) => v !== null && v !== undefined && String(v).trim() !== '').slice(0, 3);
-        matchEntries.forEach(([k, v]) => {
-          query = query.eq(k, v);
-        });
-      }
-
-      const { error } = await query;
-      if (error) throw error;
-
-      setIsEditingDetail(false);
-      setSelectedEmployee(null);
-      await fetchDirectory();
-    } catch (err) {
-      setEditError(t.errUpdate + (err.message || 'Unknown error'));
-    } finally {
-      setIsUpdating(false);
-    }
-  };
-
-  // Tutup modal detail / add saat tombol Escape ditekan
-  useEffect(() => {
-    const handleKeyDown = (e) => {
-      if (e.key === 'Escape') {
-        if (selectedEmployee && !isUpdating) handleCloseDetailModal();
-        if (isAddModalOpen && !isSaving) setIsAddModalOpen(false);
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectedEmployee, isAddModalOpen, isSaving, isUpdating]);
-
-  const getPropCaseInsensitive = (obj, candidateNames, fallback = '') => {
-    if (!obj) return fallback;
-    const keys = Object.keys(obj);
-    for (const cand of candidateNames) {
-      const normalizedCand = cand.toLowerCase().replace(/[\s_-]/g, '');
-      const found = keys.find(k => k.toLowerCase().replace(/[\s_-]/g, '') === normalizedCand);
-      if (found && obj[found] !== null && obj[found] !== undefined && String(obj[found]).trim() !== '') {
-        return String(obj[found]).trim();
-      }
-    }
-    return fallback;
-  };
-
-  const parseFlexibleDate = (dateVal) => {
-    if (!dateVal) return null;
-    const str = String(dateVal).trim();
-    if (!str || str === '-') return null;
-
-    const parsed = new Date(str);
-    if (!isNaN(parsed.getTime())) return parsed;
-    
-    const mIso = str.match(/^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})/);
-    if (mIso) {
-      return new Date(parseInt(mIso[1], 10), parseInt(mIso[2], 10) - 1, parseInt(mIso[3], 10));
-    }
-
-    const mSlash = str.match(/^(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})/);
-    if (mSlash) {
-      const n1 = parseInt(mSlash[1], 10);
-      const n2 = parseInt(mSlash[2], 10);
-      const y = parseInt(mSlash[3], 10);
-      return new Date(y, n2 - 1, n1);
-    }
-    return null;
-  };
-
-  const fetchDirectory = useCallback(async () => {
-    if (!currentUser) return;
+  const fetchData = useCallback(async () => {
     setIsLoading(true);
-
-    const userCompany = getPropCaseInsensitive(currentUser, ['company', 'Company Name', 'companyuid']).trim().toLowerCase();
+    const userCompany = getPropCaseInsensitive(
+      currentUser,
+      ['company', 'Company Name', 'companyuid', 'company_uid'],
+      ''
+    ).trim().toLowerCase();
 
     try {
-      let rawData = [];
-      for (const tbl of TABLE_EMPLOYEES) {
-        const { data: resData, error } = await supabase.from(tbl).select('*').limit(3000);
-        if (!error && resData && resData.length > 0) {
-          rawData = resData;
-          setActiveTableName(tbl);
-          break;
-        }
-      }
+      for (const tbl of TABLE_SALARY_STRUCTURE) {
+        const { data, error } = await supabase.from(tbl).select('*').limit(3000);
+        if (!error && Array.isArray(data) && data.length > 0) {
+          const normalized = data.map((row, idx) => {
+            const salaryId = getPropCaseInsensitive(row, ['Salary_ID', 'salary_id', 'salaryid', 'id'], `SL-${idx + 1}`);
+            const company = getPropCaseInsensitive(row, ['Company', 'company', 'Company Name', 'company_uid'], '-');
+            const yearRaw = getPropCaseInsensitive(row, ['Year', 'year', 'tahun'], '');
+            const yearNum = parseInt(String(yearRaw).replace(/[^0-9]/g, ''), 10) || new Date().getFullYear();
+            const jobLevel = getPropCaseInsensitive(row, ['JOB LEVEL', 'job_level', 'joblevel', 'level'], '-');
+            const jobGrade = getPropCaseInsensitive(row, ['JOB GRADE', 'job_grade', 'jobgrade', 'grade'], 'Unassigned');
 
-      if (rawData.length > 0) {
-        const allColSet = new Set();
-        rawData.forEach(row => {
-          Object.keys(row).forEach(k => allColSet.add(k));
-        });
-        setTableColumns(Array.from(allColSet));
+            const minVal = getPropCaseInsensitive(row, ['MIN', 'min', 'salary_min'], '');
+            const mediumVal = getPropCaseInsensitive(row, ['MEDIUM', 'medium', 'mid', 'salary_medium'], '');
+            const maxVal = getPropCaseInsensitive(row, ['MAX', 'max', 'salary_max'], '');
 
-        const defaultAvatar = 'https://cdn-icons-png.flaticon.com/128/1077/1077063.png';
+            const travelComm = getPropCaseInsensitive(
+              row,
+              [
+                'TRAVEL & COMMUNICATION ALLOWANCE',
+                'travel_and_communication_allowance',
+                'travel_communication_allowance',
+                'travel_allowance'
+              ],
+              ''
+            );
+            const mealAllowance = getPropCaseInsensitive(
+              row,
+              ['MEAL ALLOWANCE', 'meal_allowance', 'mealallowance', 'tunjangan_makan'],
+              ''
+            );
 
-        let formattedData = rawData.map(emp => {
-          const name = getPropCaseInsensitive(emp, ['name', 'nama', 'fullname', 'full_name'], 'User');
-          const dept = getPropCaseInsensitive(emp, ['department', 'Department', 'dept'], 'General');
-          const jobTitle = getPropCaseInsensitive(emp, ['job title', 'job_title', 'Job Title', 'position'], '-');
-          const empId = getPropCaseInsensitive(emp, ['employee id', 'employee_id', 'employeeid', 'id'], '-');
-          const empType = getPropCaseInsensitive(emp, ['employee type', 'employee_type', 'employeetype', 'type', 'employment_type', 'employment type'], '-');
-          const email = getPropCaseInsensitive(emp, ['email', 'Email', 'user_uid'], '-');
-          const workEmail = getPropCaseInsensitive(emp, ['Employee work email', 'work_email', 'work email'], email);
-          const phone = getPropCaseInsensitive(emp, ['phone number', 'phone_number', 'phone', 'telepon'], '-');
-          const status = getPropCaseInsensitive(emp, ['status', 'Status', 'STATUS'], 'Active');
-          const photo = getPropCaseInsensitive(emp, ['link', 'Link', 'photo', 'picture', 'avatar'], defaultAvatar);
-          const comp = getPropCaseInsensitive(emp, ['company', 'Company Name', 'companyuid', 'company_uid'], '').trim().toLowerCase();
-          const joinDate = getPropCaseInsensitive(emp, ['join date', 'joindate', 'Join Date', 'date_of_joining'], '');
-          const lastWorkingDate = getPropCaseInsensitive(emp, ['Last Working Date', 'last_working_date', 'last working date', 'lastworkingdate', 'Last Working Day', 'last_working_day'], '');
+            const umkLastYear = getPropCaseInsensitive(
+              row,
+              ['UMK LAST YEAR', 'umk_last_year', 'umklastyear', 'last_umk'],
+              ''
+            );
+            const umkNow = getPropCaseInsensitive(
+              row,
+              ['UMK NOW', 'umk_now', 'umknow', 'current_umk'],
+              ''
+            );
 
-          return { name, dept, jobTitle, empId, empType, email, workEmail, phone, status, photo, comp, joinDate, lastWorkingDate, raw: emp };
-        });
+            const prosentaseUp = getPropCaseInsensitive(
+              row,
+              ['PROSENTASE UP', 'prosentase_up', 'prosentaseup', 'percentage_up', 'increase_pct'],
+              ''
+            );
 
-        if (userCompany) {
-          formattedData = formattedData.filter(emp => 
-            emp.comp === userCompany || 
-            emp.comp.includes(userCompany) || 
-            userCompany.includes(emp.comp)
-          );
-        }
+            const lastMin = getPropCaseInsensitive(row, ['LAST MIN', 'last_min', 'lastmin'], '');
+            const lastMedium = getPropCaseInsensitive(row, ['LAST MEDIUM', 'last_medium', 'lastmedium'], '');
+            const lastMax = getPropCaseInsensitive(row, ['LAST MAX', 'last_max', 'lastmax'], '');
 
-        const depts = [...new Set(formattedData.map(e => e.dept))].filter(d => d && d !== '-').sort();
-        setDepartments(depts);
-        setEmployees(formattedData);
-      }
+            return {
+              _key: `${salaryId}-${yearNum}-${idx}`,
+              salaryId,
+              company,
+              year: yearNum,
+              jobLevel,
+              jobGrade,
+              min: minVal,
+              medium: mediumVal,
+              max: maxVal,
+              travelComm,
+              mealAllowance,
+              umkLastYear,
+              umkNow,
+              prosentaseUp,
+              lastMin,
+              lastMedium,
+              lastMax,
+              raw: row,
+            };
+          });
 
-      // Fetch organisation_structure filtered by user company
-      for (const orgTbl of TABLE_ORG_STRUCTURES) {
-        const { data: orgData, error: orgErr } = await supabase.from(orgTbl).select('*').limit(3000);
-        if (!orgErr && orgData) {
-          let filteredOrg = orgData;
+          setSalaryRows(normalized);
           if (userCompany) {
-            filteredOrg = orgData.filter(item => {
-              const c = getPropCaseInsensitive(item, ['company', 'Company Name', 'companyuid', 'company_uid'], '').trim().toLowerCase();
-              return !c || c === userCompany || c.includes(userCompany) || userCompany.includes(c);
-            });
+            const matchedCompany = normalized.find(
+              (r) =>
+                r.company.toLowerCase() === userCompany ||
+                r.company.toLowerCase().includes(userCompany) ||
+                userCompany.includes(r.company.toLowerCase())
+            );
+            if (matchedCompany && matchedCompany.company !== '-') {
+              setCompanyFilter((prev) => prev || matchedCompany.company);
+            }
           }
-          setOrgStructures(filteredOrg);
           break;
         }
       }
 
-      // Fetch banks reference table
-      for (const bankTbl of TABLE_BANKS) {
-        const { data: bankData, error: bankErr } = await supabase.from(bankTbl).select('*').limit(1000);
-        if (!bankErr && bankData) {
-          setBanksList(bankData);
+      for (const empTbl of TABLE_EMPLOYEES) {
+        const { data: empData, error: empErr } = await supabase.from(empTbl).select('*').limit(3000);
+        if (!empErr && Array.isArray(empData) && empData.length > 0) {
+          const mappedEmp = empData.map((emp) => ({
+            grade: getPropCaseInsensitive(emp, ['Job Grade', 'job_grade', 'jobgrade', 'grade'], 'Unassigned'),
+            company: getPropCaseInsensitive(emp, ['Company', 'Company Name', 'companyuid', 'company_uid'], ''),
+            status: getPropCaseInsensitive(emp, ['Status', 'status', 'STATUS'], 'Active'),
+          }));
+          setEmployees(mappedEmp);
           break;
         }
       }
-    } catch (e) {
-      console.warn("Gagal mengambil data direktori:", e);
+    } catch (err) {
+      console.warn('Gagal memuat data salary structure:', err);
     } finally {
       setIsLoading(false);
     }
   }, [currentUser]);
 
   useEffect(() => {
-    fetchDirectory();
-  }, [fetchDirectory]);
+    fetchData();
+  }, [fetchData]);
 
-  const editableColumns = useMemo(() => {
-    const fallbackCols = [
-      'employee_id', 'name', 'department', 'job_title', 'employee_type',
-      'email', 'work_email', 'phone_number', 'join_date', 'Last Working Date',
-      'status', 'company', 'link'
-    ];
-    const sourceCols = tableColumns.length > 0 ? tableColumns : fallbackCols;
-    return sourceCols.filter(col => {
-      const norm = col.toLowerCase().replace(/[\s_-]/g, '');
-      if (
-        norm === 'createdat' ||
-        norm === 'updatedat' ||
-        norm === 'uuid' ||
-        norm === 'barcodeurl' ||
-        norm === 'image' ||
-        norm === 'link' ||
-        norm === 'lastworkingdate' ||
-        norm === 'lastworkingday' ||
-        norm === 'monthssincejoindate' ||
-        norm === 'monthsincejoindate' ||
-        norm === 'noofdaysworkedon1stmonth' ||
-        norm === 'noofdaysworkedonfirstmonth'
-      ) return false;
-      if (norm === 'id') {
-        const sampleVal = employees[0]?.raw?.[col];
-        if (typeof sampleVal === 'number') return false;
-      }
-      return true;
-    });
-  }, [tableColumns, employees]);
+  const companyOptions = useMemo(() => {
+    return [...new Set(salaryRows.map((r) => r.company).filter((c) => c && c !== '-'))].sort();
+  }, [salaryRows]);
 
-  const generateAutoEmployeeId = () => {
-    const now = new Date();
-    const yyyy = String(now.getFullYear());
-    const mm = String(now.getMonth() + 1).padStart(2, '0');
-    const dd = String(now.getDate()).padStart(2, '0');
-    const randBetween3 = String(Math.floor(100 + Math.random() * 900));
-    return `${yyyy}${mm}${dd}${randBetween3}`;
-  };
+  const yearOptions = useMemo(() => {
+    return [...new Set(salaryRows.map((r) => r.year).filter(Boolean))].sort((a, b) => b - a);
+  }, [salaryRows]);
 
-  const handleOpenAddModal = () => {
-    setFormError('');
-    setActiveAddTab('personal');
-    const rawUserCompany = getPropCaseInsensitive(currentUser, ['company', 'Company Name', 'companyuid'], '');
-    const loggedInUserName = getCurrentUserName();
-    const nowStr = getNowTimestamp();
-    const initialValues = {};
+  const gradeOptions = useMemo(() => {
+    const fromSalary = salaryRows.map((r) => r.jobGrade).filter(Boolean);
+    const fromEmp = employees.map((e) => e.grade).filter(Boolean);
+    return [...new Set([...fromSalary, ...fromEmp])].sort();
+  }, [salaryRows, employees]);
 
-    const autoEmpId = generateAutoEmployeeId();
-
-    editableColumns.forEach(col => {
-      const norm = col.toLowerCase().replace(/[^a-z0-9]/g, '');
-      if (norm === 'employeeid' || norm === 'id') {
-        initialValues[col] = autoEmpId;
-      } else if (norm === 'status') {
-        initialValues[col] = 'Active';
-      } else if (norm.includes('employeetype') || norm === 'type' || norm.includes('employmenttype')) {
-        initialValues[col] = 'Permanent';
-      } else if (norm === 'company' || norm === 'companyname' || norm === 'companyuid') {
-        initialValues[col] = rawUserCompany;
-      } else if (norm === 'lasteditby' || norm === 'createdby') {
-        initialValues[col] = loggedInUserName;
-      } else if (norm === 'lasteditdate' || norm === 'createddate' || norm === 'refresh') {
-        initialValues[col] = nowStr;
-      } else if (norm.includes('joindate') || norm.includes('dateofjoining')) {
-        initialValues[col] = new Date().toISOString().split('T')[0];
-      } else {
-        initialValues[col] = '';
-      }
-    });
-
-    setDynamicForm(initialValues);
-    setIsAddModalOpen(true);
-  };
-
-  const handleSaveEmployee = async (e) => {
-    e.preventDefault();
-    setIsSaving(true);
-    setFormError('');
-
-    try {
-      const payload = {};
-      let hasAnyValue = false;
-
-      const loggedInUserName = getCurrentUserName();
-      const nowStr = getNowTimestamp();
-      const rawUserCompany = getPropCaseInsensitive(currentUser, ['company', 'Company Name', 'companyuid'], '');
-
-      Object.entries(dynamicForm).forEach(([key, val]) => {
-        const norm = key.toLowerCase().replace(/[^a-z0-9]/g, '');
-        if (norm === 'lasteditby' || norm === 'createdby') {
-          payload[key] = loggedInUserName;
-        } else if (norm === 'lasteditdate' || norm === 'createddate' || norm === 'refresh') {
-          payload[key] = nowStr;
-        } else if ((norm === 'company' || norm === 'companyname' || norm === 'companyuid') && rawUserCompany) {
-          payload[key] = rawUserCompany;
-        } else if (val !== '' && val !== null && val !== undefined) {
-          payload[key] = typeof val === 'string' ? val.trim() : val;
-          if (!['status', 'employeetype', 'joindate', 'employeeid', 'id'].includes(norm)) {
-            hasAnyValue = true;
-          }
-        }
-      });
-
-      if (!hasAnyValue) {
-        setFormError(t.errRequired);
-        setIsSaving(false);
-        return;
-      }
-
-      const { error } = await supabase.from(activeTableName).insert([payload]);
-      if (error) throw error;
-
-      setIsAddModalOpen(false);
-      await fetchDirectory();
-    } catch (err) {
-      setFormError(t.errSave + (err.message || 'Unknown error'));
-    } finally {
-      setIsSaving(false);
-    }
-  };
-
-  const getCurrentUserName = useCallback(() => {
-    return getPropCaseInsensitive(
-      currentUser,
-      ['name', 'nama', 'fullname', 'full_name', 'username', 'user_name', 'email', 'Email'],
-      'System'
-    );
-  }, [currentUser]);
-
-  const getNowTimestamp = () => {
-    const now = new Date();
-    const dd = String(now.getDate()).padStart(2, '0');
-    const mm = String(now.getMonth() + 1).padStart(2, '0');
-    const yyyy = now.getFullYear();
-    const hh = String(now.getHours()).padStart(2, '0');
-    const min = String(now.getMinutes()).padStart(2, '0');
-    const ss = String(now.getSeconds()).padStart(2, '0');
-    return `${dd}/${mm}/${yyyy} ${hh}:${min}:${ss}`;
-  };
-
-  const getFieldInputType = (colName) => {
-    const norm = colName.toLowerCase().replace(/[\s_-]/g, '');
-    if (norm.includes('date') || norm.includes('dob') || norm.includes('birth')) return 'date';
-    if (norm.includes('email')) return 'email';
-    return 'text';
-  };
-
-  // Helper terpadu untuk merender input/select sesuai Enum & Reference table (untuk form Add & Edit)
-  const renderStructuredFormField = ({
-    colKey,
-    fallbackLabel = null,
-    formState,
-    setFormState,
-    allCols,
-    isEditMode = false
-  }) => {
-    if (!colKey) return null;
-    const norm = colKey.toLowerCase().replace(/[^a-z0-9]/g, '');
-    const labelText = fallbackLabel || formatColumnLabel(colKey);
-    const inputType = getFieldInputType(colKey);
-    const currentVal = formState[colKey] ?? '';
-
-    const findSiblingKey = (candidates) => {
-      for (const cand of candidates) {
-        const normCand = cand.toLowerCase().replace(/[^a-z0-9]/g, '');
-        const found = allCols.find(k => k.toLowerCase().replace(/[^a-z0-9]/g, '') === normCand);
-        if (found) return found;
-      }
-      return null;
-    };
-
-    const renderSelect = (options, includeEmpty = true, emptyLabel = '-- Pilih --', isDisabled = false) => (
-      <div key={colKey}>
-        <label className="block text-[11px] font-semibold text-gray-600 mb-1 truncate" title={colKey}>
-          {labelText}
-        </label>
-        <select
-          value={currentVal}
-          disabled={isDisabled}
-          onChange={(e) => setFormState({ ...formState, [colKey]: e.target.value })}
-          className={`w-full px-3 py-2 border border-gray-300 rounded-xl text-xs sm:text-sm outline-none ${
-            isDisabled
-              ? 'bg-gray-100 text-gray-500 cursor-not-allowed'
-              : 'bg-white focus:ring-2 focus:ring-blue-500 cursor-pointer'
-          }`}
-        >
-          {includeEmpty && <option value="">{emptyLabel}</option>}
-          {options.map(opt => (
-            <option key={opt} value={opt}>{opt}</option>
-          ))}
-        </select>
-      </div>
-    );
-
-    const renderLockedInput = (displayValue = currentVal) => (
-      <div key={colKey}>
-        <label className="block text-[11px] font-semibold text-gray-600 mb-1 truncate" title={colKey}>
-          {labelText}
-        </label>
-        <input
-          type="text"
-          value={displayValue}
-          readOnly
-          disabled
-          className="w-full px-3 py-2 bg-gray-100 border border-gray-200 rounded-xl text-xs sm:text-sm text-gray-600 cursor-not-allowed outline-none"
-        />
-      </div>
-    );
-
-    // 1. Job Title -> Ambil dari database organisation_structure dimana company = user login company & filter berdasarkan Department yang dipilih
-    // Saat Job Title dipilih, otomatis mengisi & mengunci field terkait dari organisation_structure
-    if (norm === 'jobtitle' || norm === 'position') {
-      const deptKeyForFilter = findSiblingKey(['Department', 'department', 'dept']);
-      const selectedDeptVal = deptKeyForFilter ? String(formState[deptKeyForFilter] ?? '').trim().toLowerCase() : '';
-
-      const filteredOrgByDept = selectedDeptVal
-        ? orgStructures.filter(o => {
-            const oDept = getPropCaseInsensitive(o, ['Department', 'department', 'dept'], '').trim().toLowerCase();
-            return oDept === selectedDeptVal;
-          })
-        : orgStructures;
-
-      const jobTitleOptions = [...new Set(
-        filteredOrgByDept
-          .map(o => getPropCaseInsensitive(o, ['Job Title', 'job_title', 'position'], ''))
-          .filter(Boolean)
-      )];
-      if (currentVal && !jobTitleOptions.includes(currentVal)) {
-        jobTitleOptions.unshift(currentVal);
-      }
-
-      const handleJobTitleChange = (selectedTitle) => {
-        const updates = { [colKey]: selectedTitle };
-        const matchedOrg = filteredOrgByDept.find(item => {
-          const tVal = getPropCaseInsensitive(item, ['Job Title', 'job_title', 'position'], '');
-          return tVal === selectedTitle;
-        }) || orgStructures.find(item => {
-          const tVal = getPropCaseInsensitive(item, ['Job Title', 'job_title', 'position'], '');
-          return tVal === selectedTitle;
-        });
-
-        if (matchedOrg) {
-          const structIdKey = findSiblingKey(['Job Structure ID', 'job_structure_id', 'jobstructureid', 'structure_id', 'structureID']);
-          const levelKey = findSiblingKey(['Job Level', 'job_level', 'level']);
-          const gradeKey = findSiblingKey(['Job Grade', 'job_grade', 'grade']);
-          const empTypeKey = findSiblingKey(['Employee Type', 'employee_type', 'employeetype', 'type', 'employment_type']);
-          const descKey = findSiblingKey(['Job Description', 'job_description', 'job_desc']);
-          const qualKey = findSiblingKey(['Qualification', 'qualification']);
-          const reportLineKey = findSiblingKey(['Direct Reporting Line', 'direct_reporting_line', 'reporting_line']);
-          const lineMgrKey = findSiblingKey(['Line Manager', 'line_manager', 'manager']);
-          const deptKey = findSiblingKey(['Department', 'department', 'dept']);
-          const workingDayKey = findSiblingKey(['Standart Working Day', 'Standard Working Day', 'standart_working_day', 'standard_working_day', 'standartworkingday', 'standardworkingday']);
-
-          const orgStructId = getPropCaseInsensitive(matchedOrg, ['structureID', 'structure_id', 'Job Structure ID', 'job_structure_id', 'jobstructureid', 'id'], '');
-          const orgLevel = getPropCaseInsensitive(matchedOrg, ['job_level', 'Job Level', 'level'], '');
-          const orgGrade = getPropCaseInsensitive(matchedOrg, ['job_grade', 'Job Grade', 'grade'], '');
-          const orgContractType = getPropCaseInsensitive(matchedOrg, ['contract_type', 'Contract Type', 'employee_type', 'Employee Type'], '');
-          const orgKeyResp = getPropCaseInsensitive(matchedOrg, ['Key Responsibilities', 'key_responsibilities', 'Job Description', 'job_description'], '');
-          const orgQualExp = getPropCaseInsensitive(matchedOrg, ['Qualifications & Experience', 'qualifications_and_experience', 'qualifications_experience', 'Qualification', 'qualification'], '');
-          const orgReportLine = getPropCaseInsensitive(matchedOrg, ['Direct Reporting Line', 'direct_reporting_line', 'reporting_line'], '');
-          const orgLineMgr = getPropCaseInsensitive(matchedOrg, ['Line Manager', 'line_manager', 'manager'], '');
-          const orgDept = getPropCaseInsensitive(matchedOrg, ['Department', 'department', 'dept'], '');
-          const orgWorkingDay = getPropCaseInsensitive(matchedOrg, ['Standart Working Day', 'Standard Working Day', 'standart_working_day', 'standard_working_day', 'standartworkingday', 'standardworkingday', 'working_day'], '');
-
-          if (structIdKey) updates[structIdKey] = orgStructId;
-          if (levelKey) updates[levelKey] = orgLevel;
-          if (gradeKey) updates[gradeKey] = orgGrade;
-          if (empTypeKey && orgContractType) updates[empTypeKey] = orgContractType;
-          if (descKey) updates[descKey] = orgKeyResp;
-          if (qualKey) updates[qualKey] = orgQualExp;
-          if (reportLineKey) updates[reportLineKey] = orgReportLine;
-          if (lineMgrKey) updates[lineMgrKey] = orgLineMgr;
-          if (deptKey && orgDept) updates[deptKey] = orgDept;
-          if (workingDayKey && orgWorkingDay) updates[workingDayKey] = orgWorkingDay;
-        }
-
-        setFormState({ ...formState, ...updates });
-      };
-
-      return (
-        <div key={colKey}>
-          <label className="block text-[11px] font-semibold text-gray-600 mb-1 truncate" title={colKey}>
-            {labelText}
-          </label>
-          <select
-            value={currentVal}
-            onChange={(e) => handleJobTitleChange(e.target.value)}
-            className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none cursor-pointer"
-          >
-            <option value="">-- Pilih Job Title --</option>
-            {jobTitleOptions.map((titleOpt, idx) => (
-              <option key={`${titleOpt}-${idx}`} value={titleOpt}>
-                {titleOpt}
-              </option>
-            ))}
-          </select>
-        </div>
-      );
-    }
-
-    // 2. Field yang di-lock dari [Job Title] (organisation_structure)
-    if (
-      norm === 'jobstructureid' ||
-      norm === 'structureid' ||
-      norm === 'joblevel' ||
-      norm === 'level' ||
-      norm === 'jobgrade' ||
-      norm === 'grade' ||
-      norm === 'jobdescription' ||
-      norm === 'jobdesc' ||
-      norm === 'qualification' ||
-      norm === 'directreportingline' ||
-      norm === 'reportingline' ||
-      norm === 'linemanager' ||
-      norm === 'manager'
-    ) {
-      return renderLockedInput(currentVal);
-    }
-
-    // 3. Department -> Mengambil dari database organisation_structure yang sesuai
-    if (norm === 'department' || norm === 'dept') {
-      const orgDepts = orgStructures
-        .map(o => getPropCaseInsensitive(o, ['Department', 'department', 'dept'], ''))
-        .filter(Boolean);
-      const options = [...new Set(orgDepts.length > 0 ? orgDepts : departments)].sort();
-      if (currentVal && !options.includes(currentVal)) options.unshift(currentVal);
-      return renderSelect(options, true, '-- Pilih Department --');
-    }
-
-    // 4. Company -> Di-lock isinya = User login Company
-    if (norm === 'company' || norm === 'companyname' || norm === 'companyuid') {
-      const userCompDisplay = currentVal || getPropCaseInsensitive(currentUser, ['company', 'Company Name', 'companyuid'], '');
-      return renderLockedInput(userCompDisplay);
-    }
-
-    // 5. Employee ID & Audit Fields yang di-lock (Employee ID, LastEditBy, LastEditDate, CreatedBy, CreatedDate, Refresh)
-    if (
-      norm === 'employeeid' ||
-      norm === 'id' ||
-      norm === 'lasteditby' ||
-      norm === 'lasteditdate' ||
-      norm === 'createdby' ||
-      norm === 'createddate' ||
-      norm === 'refresh'
-    ) {
-      return renderLockedInput(currentVal);
-    }
-
-    // 5b. Personal Email hanya bisa diisi saat create, dan saat edit hanya bisa diubah jika Super Admin Mode aktif
-    if (isEditMode && !isSuperAdminActive && (norm === 'personalemail' || norm === 'email')) {
-      return renderLockedInput(currentVal);
-    }
-
-    // 6. Super Admin? -> Hanya bisa dirubah saat super admin mode active, isi enum = True, False
-    if (norm === 'superadmin' || norm === 'issuperadmin') {
-      return renderSelect(ENUM_TRUE_FALSE, true, '-- Pilih --', !isSuperAdminActive);
-    }
-
-    // 7. Authorised To Edit Schedule & Department Head? -> Enum = True, False
-    if (
-      norm === 'authorisedtoeditschedule' ||
-      norm === 'authorizedtoeditschedule' ||
-      norm === 'departmenthead' ||
-      norm === 'isdepartmenthead'
-    ) {
-      return renderSelect(ENUM_TRUE_FALSE);
-    }
-
-    // 8. BANK_UID -> Reference ke table banks
-    if (norm === 'bankuid' || norm === 'bankid') {
-      const handleBankChange = (selectedBankUid) => {
-        const updates = { [colKey]: selectedBankUid };
-        const matchedBank = banksList.find(b => {
-          const bUid = getPropCaseInsensitive(b, ['BANK_UID', 'bank_uid', 'bankuid', 'id', 'code', 'bank_code'], '');
-          return bUid === selectedBankUid;
-        });
-        if (matchedBank) {
-          const bankNameKey = findSiblingKey(['Bank Name', 'bank_name', 'bank']);
-          const bankCodeKey = findSiblingKey(['Bank Code', 'bank_code']);
-          const bName = getPropCaseInsensitive(matchedBank, ['bank_name', 'Bank Name', 'name', 'nama_bank'], '');
-          const bCode = getPropCaseInsensitive(matchedBank, ['bank_code', 'Bank Code', 'code', 'kode_bank'], '');
-          if (bankNameKey && bName) updates[bankNameKey] = bName;
-          if (bankCodeKey && bCode) updates[bankCodeKey] = bCode;
-        }
-        setFormState({ ...formState, ...updates });
-      };
-
-      return (
-        <div key={colKey}>
-          <label className="block text-[11px] font-semibold text-gray-600 mb-1 truncate" title={colKey}>
-            {labelText}
-          </label>
-          <select
-            value={currentVal}
-            onChange={(e) => handleBankChange(e.target.value)}
-            className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none cursor-pointer"
-          >
-            <option value="">-- Pilih Bank --</option>
-            {banksList.map((b, idx) => {
-              const bUid = getPropCaseInsensitive(b, ['BANK_UID', 'bank_uid', 'bankuid', 'id', 'code', 'bank_code'], '');
-              const bName = getPropCaseInsensitive(b, ['bank_name', 'Bank Name', 'name', 'nama_bank'], '');
-              const bCode = getPropCaseInsensitive(b, ['bank_code', 'Bank Code', 'code', 'kode_bank'], '');
-              if (!bUid) return null;
-              const optLabel = [bUid, bName, bCode ? `(${bCode})` : ''].filter(Boolean).join(' - ');
-              return (
-                <option key={`${bUid}-${idx}`} value={bUid}>
-                  {optLabel}
-                </option>
-              );
-            })}
-            {currentVal && !banksList.some(b => getPropCaseInsensitive(b, ['BANK_UID', 'bank_uid', 'bankuid', 'id', 'code', 'bank_code'], '') === currentVal) && (
-              <option value={currentVal}>{currentVal}</option>
-            )}
-          </select>
-        </div>
-      );
-    }
-
-    // 9. Enum Fields lainnya
-    if (norm.includes('employeetype') || norm === 'type' || norm.includes('employmenttype')) {
-      return renderSelect(EMPLOYEE_TYPES);
-    }
-    if (norm === 'educationlevel' || norm === 'education') {
-      return renderSelect(ENUM_EDUCATION_LEVEL);
-    }
-    if (norm === 'nationality' || norm === 'kewarganegaraan') {
-      return renderSelect(ENUM_NATIONALITY);
-    }
-    if (norm === 'standartworkingday' || norm === 'standardworkingday') {
-      const options = [...ENUM_STANDART_WORKING_DAY];
-      if (currentVal && !options.includes(currentVal)) {
-        options.unshift(currentVal);
-      }
-      return renderSelect(options);
-    }
-    if (norm === 'gender' || norm === 'jeniskelamin') {
-      return renderSelect(ENUM_GENDER);
-    }
-    if (norm === 'religion' || norm === 'agama') {
-      return renderSelect(ENUM_RELIGION);
-    }
-    if (norm === 'bloodtype' || norm === 'golongandarah') {
-      return renderSelect(ENUM_BLOOD_TYPE);
-    }
-    if (norm === 'maritalstatus') {
-      return renderSelect(ENUM_MARITAL_STATUS);
-    }
-    if (norm === 'emergencyrelationship' || norm === 'emergencycontactrelationship' || norm === 'relationship') {
-      return renderSelect(ENUM_EMERGENCY_RELATIONSHIP);
-    }
-    if (norm === 'ter' || norm === 'tercategory') {
-      return renderSelect(ENUM_TER);
-    }
-    if (norm === 'descriptioncode' || norm === 'ptkp' || norm === 'taxcode') {
-      return renderSelect(ENUM_DESCRIPTION_CODE);
-    }
-    if (norm === 'status') {
-      return renderSelect(ENUM_STATUS, false);
-    }
-    if (
-      norm === 'bpjskesehatanstatus' ||
-      norm === 'bpjshealthstatus' ||
-      norm === 'bpjsketenagakerjaanstatus' ||
-      norm === 'bpjstkstatus'
-    ) {
-      return renderSelect(ENUM_BPJS_STATUS);
-    }
-    if (
-      norm === 'eligibleforservicecharge' ||
-      norm === 'servicechargeeligible' ||
-      norm === 'eligibleforthr'
-    ) {
-      return renderSelect(ENUM_YES_NO);
-    }
-
-    // Default Input
-    return (
-      <div key={colKey}>
-        <label className="block text-[11px] font-semibold text-gray-600 mb-1 truncate" title={colKey}>
-          {labelText}
-        </label>
-        <input
-          type={inputType}
-          value={currentVal}
-          onChange={(e) => setFormState({ ...formState, [colKey]: e.target.value })}
-          placeholder={colKey}
-          className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none"
-        />
-      </div>
-    );
-  };
-
-    const newEmployees = useMemo(() => {
-    const today = new Date();
-    const curM = today.getMonth();
-    const curY = today.getFullYear();
-
-    return employees.filter(emp => {
-      if (!emp.joinDate || emp.joinDate === '-') return false;
-      const pDate = parseFlexibleDate(emp.joinDate);
-      return pDate && pDate.getMonth() === curM && pDate.getFullYear() === curY;
-    });
-  }, [employees]);
-
-  const offBoardingEmployees = useMemo(() => {
-    return employees.filter(emp => {
-      const s = emp.status.toLowerCase();
-      return s.includes('resign') || s.includes('off-boarding') || s.includes('off boarding');
-    });
-  }, [employees]);
-
-  const summaryBase = useMemo(() => {
-    return employees.filter(emp => {
-      if (deptFilter && emp.dept !== deptFilter) return false;
-      if (empTypeFilter && emp.empType.toLowerCase() !== empTypeFilter.toLowerCase()) return false;
+  const filteredSalaries = useMemo(() => {
+    return salaryRows.filter((row) => {
+      if (companyFilter && row.company.toLowerCase() !== companyFilter.toLowerCase()) return false;
+      if (yearFilter && String(row.year) !== String(yearFilter)) return false;
+      if (gradeFilter && row.jobGrade.toLowerCase() !== gradeFilter.toLowerCase()) return false;
       if (searchQuery) {
         const q = searchQuery.toLowerCase();
-        if (!emp.name.toLowerCase().includes(q) && 
-            !emp.empId.toLowerCase().includes(q) && 
-            !emp.email.toLowerCase().includes(q) &&
-            !emp.jobTitle.toLowerCase().includes(q)) {
-          return false;
-        }
+        const haystack = [
+          row.salaryId,
+          row.company,
+          row.year,
+          row.jobLevel,
+          row.jobGrade,
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!haystack.includes(q)) return false;
       }
       return true;
     });
-  }, [employees, deptFilter, empTypeFilter, searchQuery]);
+  }, [salaryRows, companyFilter, yearFilter, gradeFilter, searchQuery]);
 
-  const totalCount = summaryBase.length;
-  const activeCount = summaryBase.filter(emp => {
-    const s = emp.status.toLowerCase();
-    return !s.includes('inactive') && !s.includes('resign') && !s.includes('off');
-  }).length;
-  const inactiveCount = totalCount - activeCount;
+  const gradeHeadcountData = useMemo(() => {
+    const counts = {};
 
-  // Daftar utama (tampilan list ke bawah)
-  const filteredList = useMemo(() => {
-    return employees.filter(emp => {
-      const s = emp.status.toLowerCase();
+    salaryRows.forEach((r) => {
+      if (companyFilter && r.company.toLowerCase() !== companyFilter.toLowerCase()) return;
+      const g = r.jobGrade || 'Unassigned';
+      if (!(g in counts)) counts[g] = 0;
+    });
 
-      if (deptFilter && emp.dept !== deptFilter) return false;
-      if (empTypeFilter && emp.empType.toLowerCase() !== empTypeFilter.toLowerCase()) return false;
+    employees.forEach((emp) => {
+      const s = (emp.status || '').toLowerCase();
+      if (s.includes('inactive') || s.includes('resign') || s.includes('off')) return;
 
-      if (statusFilter === 'Active') {
-        if (s.includes('inactive') || s.includes('resign') || s.includes('off')) return false;
-      } else if (statusFilter === 'Inactive') {
-        if (!s.includes('inactive') && !s.includes('resign') && !s.includes('off')) return false;
-      }
-
-      if (searchQuery) {
-        const q = searchQuery.toLowerCase();
-        if (!emp.name.toLowerCase().includes(q) && 
-            !emp.empId.toLowerCase().includes(q) && 
-            !emp.email.toLowerCase().includes(q) &&
-            !emp.jobTitle.toLowerCase().includes(q)) {
-          return false;
+      if (companyFilter) {
+        const empComp = (emp.company || '').toLowerCase();
+        const targetComp = companyFilter.toLowerCase();
+        if (empComp && empComp !== targetComp && !empComp.includes(targetComp) && !targetComp.includes(empComp)) {
+          return;
         }
       }
 
-      return true;
-    }).sort((a, b) => a.dept.localeCompare(b.dept) || a.name.localeCompare(b.name));
-  }, [employees, deptFilter, empTypeFilter, statusFilter, searchQuery]);
-
-  // Kelompokkan list berdasarkan Departemen seperti gambar 2
-  const groupedByDept = useMemo(() => {
-    const groups = {};
-    filteredList.forEach(emp => {
-      const key = emp.dept || 'General';
-      if (!groups[key]) groups[key] = [];
-      groups[key].push(emp);
+      const g = emp.grade || 'Unassigned';
+      counts[g] = (counts[g] || 0) + 1;
     });
-    return Object.entries(groups).sort(([a], [b]) => a.localeCompare(b));
-  }, [filteredList]);
 
-  const toggleDeptGroup = (deptName) => {
-    setCollapsedDepts(prev => ({
-      ...prev,
-      [deptName]: !prev[deptName]
+    const entries = Object.entries(counts)
+      .filter(([g]) => !gradeFilter || g.toLowerCase() === gradeFilter.toLowerCase())
+      .map(([grade, count]) => ({ grade, count }));
+
+    entries.sort((a, b) => a.grade.localeCompare(b.grade, undefined, { numeric: true, sensitivity: 'base' }));
+    return entries;
+  }, [employees, salaryRows, companyFilter, gradeFilter]);
+
+  const maxHeadcount = useMemo(() => {
+    return Math.max(1, ...gradeHeadcountData.map((d) => d.count));
+  }, [gradeHeadcountData]);
+
+  const yearlyIncreaseData = useMemo(() => {
+    const baseRows = salaryRows.filter((r) => {
+      if (companyFilter && r.company.toLowerCase() !== companyFilter.toLowerCase()) return false;
+      if (gradeFilter && r.jobGrade.toLowerCase() !== gradeFilter.toLowerCase()) return false;
+      return true;
+    });
+
+    const groupedByYear = {};
+    baseRows.forEach((r) => {
+      const y = r.year;
+      if (!groupedByYear[y]) {
+        groupedByYear[y] = {
+          year: y,
+          pctSum: 0,
+          pctCount: 0,
+          nominalDiffSum: 0,
+          nominalCount: 0,
+        };
+      }
+
+      const explicitPct = parseNumeric(r.prosentaseUp);
+      const curMed = parseNumeric(r.medium) || ((parseNumeric(r.min) + parseNumeric(r.max)) / 2);
+      const lastMed = parseNumeric(r.lastMedium) || ((parseNumeric(r.lastMin) + parseNumeric(r.lastMax)) / 2);
+
+      if (String(r.prosentaseUp).trim() !== '' && !isNaN(Number(String(r.prosentaseUp).replace(/[^0-9.-]/g, '')))) {
+        groupedByYear[y].pctSum += explicitPct;
+        groupedByYear[y].pctCount += 1;
+      } else if (curMed > 0 && lastMed > 0) {
+        groupedByYear[y].pctSum += ((curMed - lastMed) / lastMed) * 100;
+        groupedByYear[y].pctCount += 1;
+      }
+
+      if (curMed > 0 && lastMed > 0) {
+        groupedByYear[y].nominalDiffSum += curMed - lastMed;
+        groupedByYear[y].nominalCount += 1;
+      }
+    });
+
+    const latestFiveYears = Object.values(groupedByYear)
+      .sort((a, b) => b.year - a.year)
+      .slice(0, 5)
+      .sort((a, b) => a.year - b.year);
+
+    return latestFiveYears.map((item) => ({
+      year: item.year,
+      avgPct: item.pctCount > 0 ? Number((item.pctSum / item.pctCount).toFixed(2)) : 0,
+      avgNominalIncrease: item.nominalCount > 0 ? Math.round(item.nominalDiffSum / item.nominalCount) : 0,
     }));
-  };
+  }, [salaryRows, companyFilter, gradeFilter]);
+
+  const maxYearlyPct = useMemo(() => {
+    return Math.max(5, ...yearlyIncreaseData.map((d) => Math.abs(d.avgPct)));
+  }, [yearlyIncreaseData]);
+
+  const umkTrendData = useMemo(() => {
+    const baseRows = salaryRows.filter((r) => {
+      if (companyFilter && r.company.toLowerCase() !== companyFilter.toLowerCase()) return false;
+      if (yearFilter && String(r.year) !== String(yearFilter)) return false;
+      return true;
+    });
+
+    const groupedByYear = {};
+    baseRows.forEach((r) => {
+      const y = r.year;
+      const lastUmk = parseNumeric(r.umkLastYear);
+      const nowUmk = parseNumeric(r.umkNow);
+      if (lastUmk <= 0 && nowUmk <= 0) return;
+
+      if (!groupedByYear[y]) {
+        groupedByYear[y] = {
+          year: y,
+          umkLastSum: 0,
+          umkLastCount: 0,
+          umkNowSum: 0,
+          umkNowCount: 0,
+        };
+      }
+
+      if (lastUmk > 0) {
+        groupedByYear[y].umkLastSum += lastUmk;
+        groupedByYear[y].umkLastCount += 1;
+      }
+      if (nowUmk > 0) {
+        groupedByYear[y].umkNowSum += nowUmk;
+        groupedByYear[y].umkNowCount += 1;
+      }
+    });
+
+    return Object.values(groupedByYear)
+      .sort((a, b) => a.year - b.year)
+      .map((item) => {
+        const avgLast = item.umkLastCount > 0 ? Math.round(item.umkLastSum / item.umkLastCount) : 0;
+        const avgNow = item.umkNowCount > 0 ? Math.round(item.umkNowSum / item.umkNowCount) : 0;
+        const diff = avgNow - avgLast;
+        const growthPct = avgLast > 0 ? Number(((diff / avgLast) * 100).toFixed(2)) : 0;
+        return {
+          year: item.year,
+          umkLast: avgLast,
+          umkNow: avgNow,
+          diff,
+          growthPct,
+        };
+      });
+  }, [salaryRows, companyFilter, yearFilter]);
+
+  const maxUmkValue = useMemo(() => {
+    const vals = umkTrendData.flatMap((d) => [d.umkLast, d.umkNow]);
+    return Math.max(1, ...vals);
+  }, [umkTrendData]);
 
   return (
-    <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-3.5 sm:p-6 relative">
+    <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-3.5 sm:p-6 relative space-y-5">
       {isLoading && (
-        <div className="absolute inset-0 bg-white bg-opacity-70 z-20 flex flex-col items-center justify-center rounded-2xl backdrop-blur-sm">
+        <div className="absolute inset-0 bg-white/75 z-20 flex flex-col items-center justify-center rounded-2xl backdrop-blur-xs">
           <svg className="animate-spin h-8 w-8 text-blue-600 mb-2" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
             <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
             <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
@@ -1424,2102 +458,303 @@ export default function EmployeeDirectory() {
       )}
 
       {/* Header */}
-      <div className="flex flex-wrap justify-between items-start gap-3 pb-4 border-b border-gray-100 mb-4 sm:mb-5">
+      <div className="flex flex-wrap justify-between items-start gap-3 pb-4 border-b border-gray-100">
         <div>
-          <h3 className="text-base sm:text-lg font-bold text-gray-900 leading-tight">
-            {t.title}
-          </h3>
-          <p className="text-xs text-gray-500 mt-0.5">
-            {t.subtitle}
-          </p>
+          <h3 className="text-base sm:text-lg font-bold text-gray-900 leading-tight">{t.title}</h3>
+          <p className="text-xs text-gray-500 mt-0.5">{t.subtitle}</p>
         </div>
-        <div className="flex items-center gap-2">
-          <button 
-            onClick={handleOpenAddModal}
-            className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold transition flex items-center gap-1.5 shadow-sm cursor-pointer active:scale-95"
-          >
-            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.2" d="M12 4v16m8-8H4"></path>
-            </svg>
-            <span>{t.btnAddEmp}</span>
-          </button>
-
-          <button 
-            onClick={fetchDirectory} 
-            disabled={isLoading}
-            className="px-3.5 py-2 border border-gray-200 hover:bg-gray-50 text-gray-700 rounded-xl text-xs font-semibold transition flex items-center gap-2 shadow-sm cursor-pointer active:scale-95 disabled:opacity-50"
-            title="Refresh Data"
-          >
-            <svg className={`w-4 h-4 ${isLoading ? 'animate-spin text-blue-600' : 'text-gray-500'}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path>
-            </svg>
-            <span>{isLoading ? t.btnLoading : t.btnRefresh}</span>
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={fetchData}
+          disabled={isLoading}
+          className="px-3.5 py-2 border border-gray-200 hover:bg-gray-50 text-gray-700 rounded-xl text-xs font-semibold transition flex items-center gap-2 shadow-xs cursor-pointer active:scale-95 disabled:opacity-50"
+        >
+          <svg className={`w-4 h-4 ${isLoading ? 'animate-spin text-blue-600' : 'text-gray-500'}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+          </svg>
+          <span>{isLoading ? t.loading : t.refresh}</span>
+        </button>
       </div>
 
-      {/* Accordion 1: New Employees (This Month) */}
-      {newEmployees.length > 0 && (
-        <div className="mb-3.5 border-l-4 border-indigo-500 bg-indigo-50/50 rounded-r-xl overflow-hidden shadow-xs">
-          <div 
-            onClick={() => setShowNewEmp(!showNewEmp)}
-            className="w-full flex items-center justify-between p-3 sm:p-4 hover:bg-indigo-100/60 transition cursor-pointer select-none"
-          >
-            <div className="flex items-center gap-2">
-              <svg className="w-5 h-5 text-indigo-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 10V3L4 14h7v7l9-11h-7z"></path>
-              </svg>
-              <h4 className="font-bold text-indigo-900 text-sm">
-                {t.newEmpTitle}
-              </h4>
-              <span className="bg-indigo-200 text-indigo-800 text-[10px] font-black px-2 py-0.5 rounded-full ml-1">
-                {newEmployees.length}
-              </span>
-            </div>
-            <svg className={`w-5 h-5 text-indigo-600 transition-transform duration-200 ${showNewEmp ? 'transform rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7"></path>
-            </svg>
-          </div>
+      {/* Filter Bar */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+        <select
+          value={companyFilter}
+          onChange={(e) => setCompanyFilter(e.target.value)}
+          className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs sm:text-sm text-gray-700 focus:ring-2 focus:ring-blue-500 outline-none cursor-pointer"
+        >
+          <option value="">{t.allCompanies}</option>
+          {companyOptions.map((c) => (
+            <option key={c} value={c}>{c}</option>
+          ))}
+        </select>
 
-          {showNewEmp && (
-            <div className="p-3 sm:p-4 pt-0 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
-              {newEmployees.map((emp, i) => (
-                <div 
-                  key={i} 
-                  onClick={() => handleSelectEmployee(emp)}
-                  className="bg-white border border-gray-100 rounded-lg p-2.5 flex items-center justify-between shadow-xs hover:border-indigo-200 cursor-pointer transition"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <img 
-                      src={emp.photo} 
-                      alt={emp.name} 
-                      className="w-10 h-10 rounded-full object-cover border border-gray-200 bg-gray-50 shrink-0" 
-                      onError={(e) => { e.target.src = 'https://cdn-icons-png.flaticon.com/128/1077/1077063.png'; }} 
-                    />
-                    <div className="min-w-0">
-                      <p className="text-xs font-bold text-gray-900 break-words whitespace-normal">{emp.name}</p>
-                      <p className="text-[11px] text-gray-500 truncate">{emp.jobTitle}</p>
-                    </div>
-                  </div>
-                  <a 
-                    href={formatWhatsappUrl(emp.phone)} 
-                    target="_blank" 
-                    rel="noreferrer"
-                    onClick={(e) => e.stopPropagation()}
-                    className="w-8 h-8 rounded-full bg-green-50 flex items-center justify-center text-green-600 hover:bg-green-100 transition shrink-0 ml-2"
-                    title={t.chatWa}
-                  >
-                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z"></path>
-                    </svg>
-                  </a>
-                </div>
-              ))}
-            </div>
+        <select
+          value={yearFilter}
+          onChange={(e) => setYearFilter(e.target.value)}
+          className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs sm:text-sm text-gray-700 focus:ring-2 focus:ring-blue-500 outline-none cursor-pointer"
+        >
+          <option value="">{t.allYears}</option>
+          {yearOptions.map((y) => (
+            <option key={y} value={String(y)}>{y}</option>
+          ))}
+        </select>
+
+        <select
+          value={gradeFilter}
+          onChange={(e) => setGradeFilter(e.target.value)}
+          className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs sm:text-sm text-gray-700 focus:ring-2 focus:ring-blue-500 outline-none cursor-pointer"
+        >
+          <option value="">{t.allGrades}</option>
+          {gradeOptions.map((g) => (
+            <option key={g} value={g}>{g}</option>
+          ))}
+        </select>
+
+        <input
+          type="text"
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          placeholder={t.searchPh}
+          className="w-full px-3.5 py-2 border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+        />
+      </div>
+
+      {/* 1. Diagram Batang Jumlah Karyawan Setiap Grade (Di atas list) */}
+      <div className="border border-gray-200 rounded-2xl p-4 sm:p-5 bg-slate-50/40">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+          <div>
+            <h4 className="text-sm sm:text-base font-bold text-gray-900">{t.headcountChartTitle}</h4>
+            <p className="text-xs text-gray-500">{t.headcountChartSub}</p>
+          </div>
+          {gradeFilter && (
+            <button
+              type="button"
+              onClick={() => setGradeFilter('')}
+              className="text-xs font-semibold text-blue-600 hover:underline cursor-pointer"
+            >
+              Reset Grade ({gradeFilter})
+            </button>
           )}
         </div>
-      )}
 
-      {/* Accordion 2: Resign / Off-Boarding */}
-      {offBoardingEmployees.length > 0 && (
-        <div className="mb-4 sm:mb-5 border-l-4 border-red-500 bg-red-50/40 rounded-r-xl overflow-hidden shadow-xs">
-          <div 
-            onClick={() => setShowOffEmp(!showOffEmp)}
-            className="w-full flex items-center justify-between p-3 sm:p-4 hover:bg-red-100/60 transition cursor-pointer select-none"
-          >
-            <div className="flex items-center gap-2">
-              <svg className="w-5 h-5 text-red-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path>
-              </svg>
-              <h4 className="font-bold text-red-900 text-sm">{t.offEmpTitle}</h4>
-              <span className="bg-red-200 text-red-800 text-[10px] font-black px-2 py-0.5 rounded-full ml-1">
-                {offBoardingEmployees.length}
-              </span>
-            </div>
-            <span className="text-xs font-semibold text-red-600 hover:text-red-700">
-              {showOffEmp ? t.closeStr : t.openStr}
-            </span>
-          </div>
-
-          {showOffEmp && (
-            <div className="p-3 sm:p-4 pt-0 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-              {offBoardingEmployees.map((emp, i) => (
-                <div 
-                  key={i} 
-                  onClick={() => handleSelectEmployee(emp)}
-                  className="bg-white border border-red-100/80 rounded-2xl p-3.5 flex items-center justify-between shadow-xs hover:border-red-300 cursor-pointer transition"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <img 
-                      src={emp.photo} 
-                      alt={emp.name} 
-                      className="w-12 h-12 rounded-full object-cover border border-gray-200 bg-gray-50 shrink-0" 
-                      onError={(e) => { e.target.src = 'https://cdn-icons-png.flaticon.com/128/1077/1077063.png'; }} 
-                    />
-                    <div className="min-w-0">
-                      <p className="text-sm font-bold text-gray-900 truncate" title={emp.name}>
-                        {emp.name}
-                      </p>
-                      <p className="text-xs text-gray-500 truncate mb-2" title={emp.jobTitle}>
-                        {emp.jobTitle}
-                      </p>
-
-                      {/* Badge Last Working Day */}
-                      <div className="bg-rose-50/90 border border-rose-100 rounded-xl px-2.5 py-1.5 flex items-center gap-2 w-fit">
-                        <svg className="w-4 h-4 text-rose-600 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path>
-                        </svg>
-                        <div className="text-[11px] leading-tight">
-                          <p className="text-rose-600 font-medium">{t.lastWorkingDay}</p>
-                          <p className="text-rose-700 font-bold mt-0.5">
-                            {formatDisplayDate(emp.lastWorkingDate)}
-                          </p>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  <a 
-                    href={formatWhatsappUrl(emp.phone)} 
-                    target="_blank" 
-                    rel="noreferrer" 
-                    onClick={(e) => e.stopPropagation()}
-                    className="w-9 h-9 rounded-full bg-green-50 flex items-center justify-center text-green-600 hover:bg-green-100 transition shrink-0 ml-2"
-                    title={t.chatWa}
-                  >
-                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z"></path>
-                    </svg>
-                  </a>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Filter Row */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-3 mb-4 sm:mb-5">
-        <div>
-          <select 
-            value={deptFilter} 
-            onChange={(e) => setDeptFilter(e.target.value)}
-            className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none text-gray-700 shadow-xs cursor-pointer"
-          >
-            <option value="">{t.allDepts}</option>
-            {departments.map(d => <option key={d} value={d}>{d}</option>)}
-          </select>
-        </div>
-
-        <div>
-          <select 
-            value={empTypeFilter} 
-            onChange={(e) => setEmpTypeFilter(e.target.value)}
-            className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none text-gray-700 shadow-xs cursor-pointer"
-          >
-            <option value="">{t.allTypes}</option>
-            {EMPLOYEE_TYPES.map(type => <option key={type} value={type}>{type}</option>)}
-          </select>
-        </div>
-
-        <div>
-          <input 
-            type="text" 
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder={t.searchPh}
-            className="w-full px-3.5 py-2 border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none shadow-xs"
-          />
-        </div>
-      </div>
-
-      {/* Summary Tabs */}
-      <div className="mb-4 sm:mb-5 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex bg-slate-100 rounded-xl p-1 sm:p-1.5 w-full sm:w-fit gap-1">
-          <button
-            type="button"
-            onClick={() => setStatusFilter('All')}
-            className={`flex-1 sm:flex-none whitespace-nowrap px-3 sm:px-4 py-2 sm:py-1.5 rounded-lg text-xs sm:text-sm text-center transition-all cursor-pointer ${
-              statusFilter === 'All' 
-                ? 'bg-white text-slate-900 font-bold shadow-sm' 
-                : 'text-blue-700 font-semibold hover:bg-slate-200/60'
-            }`}
-          >
-            {t.tabTotal} ({totalCount})
-          </button>
-          <button
-            type="button"
-            onClick={() => setStatusFilter('Active')}
-            className={`flex-1 sm:flex-none whitespace-nowrap px-3 sm:px-4 py-2 sm:py-1.5 rounded-lg text-xs sm:text-sm text-center transition-all cursor-pointer ${
-              statusFilter === 'Active' 
-                ? 'bg-white text-slate-900 font-bold shadow-sm' 
-                : 'text-blue-700 font-semibold hover:bg-slate-200/60'
-            }`}
-          >
-            {t.tabActive} ({activeCount})
-          </button>
-          <button
-            type="button"
-            onClick={() => setStatusFilter('Inactive')}
-            className={`flex-1 sm:flex-none whitespace-nowrap px-3 sm:px-4 py-2 sm:py-1.5 rounded-lg text-xs sm:text-sm text-center transition-all cursor-pointer ${
-              statusFilter === 'Inactive' 
-                ? 'bg-white text-slate-900 font-bold shadow-sm' 
-                : 'text-blue-700 font-semibold hover:bg-slate-200/60'
-            }`}
-          >
-            {t.tabInactive} ({inactiveCount})
-          </button>
-        </div>
-
-        <p className="text-xs text-gray-500 font-medium">
-          Total: <span className="font-bold text-gray-800">{filteredList.length}</span> {t.empStr}
-        </p>
-      </div>
-
-      {/* Model List Ke Bawah (Dikelompokkan per Departemen seperti gambar 2) */}
-      <div className="border border-gray-200 rounded-2xl overflow-hidden bg-white">
-        {groupedByDept.length === 0 && !isLoading ? (
-          <div className="p-8 text-center text-gray-400 text-sm italic">
-            {t.noMatch}
-          </div>
+        {gradeHeadcountData.length === 0 ? (
+          <div className="py-8 text-center text-xs text-gray-400 italic">{t.noData}</div>
         ) : (
-          <div className="divide-y divide-gray-200">
-            {groupedByDept.map(([deptName, deptEmployees]) => {
-              const isCollapsed = !!collapsedDepts[deptName];
-
-              return (
-                <div key={deptName} className="bg-white">
-                  {/* Department Group Header */}
-                  <div
-                    onClick={() => toggleDeptGroup(deptName)}
-                    className="flex items-center gap-2 px-3.5 py-2.5 bg-slate-50/90 hover:bg-slate-100/80 transition cursor-pointer select-none border-b border-gray-100"
+          <div className="overflow-x-auto pb-2">
+            <div className="min-w-[420px] h-56 flex items-end justify-around gap-3 pt-6 px-3 border-b border-gray-200">
+              {gradeHeadcountData.map((item) => {
+                const heightPct = Math.max(6, Math.round((item.count / maxHeadcount) * 100));
+                const isSelected = gradeFilter && gradeFilter.toLowerCase() === item.grade.toLowerCase();
+                return (
+                  <button
+                    key={item.grade}
+                    type="button"
+                    onClick={() => setGradeFilter(isSelected ? '' : item.grade)}
+                    className="flex-1 max-w-[90px] h-full flex flex-col items-center justify-end group cursor-pointer focus:outline-none"
+                    title={`${item.grade}: ${item.count} ${t.empUnit}`}
                   >
-                    <svg
-                      className={`w-3.5 h-3.5 text-gray-500 transition-transform duration-150 ${isCollapsed ? '-rotate-90' : ''}`}
-                      fill="none"
-                      stroke="currentColor"
-                      viewBox="0 0 24 24"
-                    >
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M19 9l-7 7-7-7" />
-                    </svg>
-                    <span className="text-xs sm:text-sm font-bold text-gray-800">{deptName}</span>
-                    <span className="bg-slate-200/80 text-slate-700 text-[11px] font-bold px-2 py-0.5 rounded-md">
-                      {deptEmployees.length}
-                    </span>
-                  </div>
-
-                  {/* Rows List */}
-                  {!isCollapsed && (
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-left border-collapse">
-                        <thead>
-                          <tr className="border-b border-gray-100 text-[11px] font-semibold text-gray-400 uppercase tracking-wider bg-white">
-                            <th className="py-2 pl-4 pr-2 w-32">{t.colEmpId}</th>
-                            <th className="py-2 px-2 w-12">{t.colPhoto}</th>
-                            <th className="py-2 px-3 min-w-[180px]">{t.colName}</th>
-                            <th className="py-2 px-3 w-28">{t.colStatus}</th>
-                            <th className="py-2 px-3 min-w-[170px]">{t.colJobTitle}</th>
-                            <th className="py-2 px-3 w-28">{t.colEmpType}</th>
-                            <th className="py-2 px-3 min-w-[190px]">{t.colEmail}</th>
-                            <th className="py-2 px-3 min-w-[130px]">{t.colPhone}</th>
-                            <th className="py-2 pl-3 pr-4 w-28">{t.colJoinDate}</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-gray-100 text-xs">
-                          {deptEmployees.map((emp, idx) => {
-                            const initials = emp.name ? emp.name.split(' ').map(n => n[0]).slice(0, 2).join('').toUpperCase() : '?';
-
-                            return (
-                              <tr
-                                key={`${emp.empId}-${idx}`}
-                                onClick={() => handleSelectEmployee(emp)}
-                                className="hover:bg-blue-50/50 transition-colors cursor-pointer group"
-                              >
-                                {/* Employee ID */}
-                                <td className="py-2 pl-4 pr-2 font-mono text-[11px] text-gray-600 whitespace-nowrap">
-                                  {emp.empId}
-                                </td>
-
-                                {/* Avatar Photo */}
-                                <td className="py-1.5 px-2">
-                                  <img
-                                    src={emp.photo}
-                                    alt={emp.name}
-                                    className="w-8 h-8 rounded object-cover border border-gray-200 bg-gray-50 shrink-0"
-                                    onError={(e) => {
-                                      e.target.onerror = null;
-                                      e.target.src = `https://ui-avatars.com/api/?name=${initials}&background=e0e7ff&color=4f46e5&bold=true`;
-                                    }}
-                                  />
-                                </td>
-
-                                {/* Name */}
-                                <td className="py-2 px-3 font-semibold text-gray-800 whitespace-nowrap">
-                                  {emp.name}
-                                </td>
-
-                                {/* Status */}
-                                <td className="py-2 px-3 whitespace-nowrap">
-                                  <StatusBadge status={emp.status} />
-                                </td>
-
-                                {/* Job Title */}
-                                <td className="py-2 px-3 text-gray-700 whitespace-nowrap">
-                                  {emp.jobTitle}
-                                </td>
-
-                                {/* Employee Type */}
-                                <td className="py-2 px-3 whitespace-nowrap">
-                                  {emp.empType && emp.empType !== '-' ? (
-                                    <span className="text-[11px] font-medium text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-100">
-                                      {emp.empType}
-                                    </span>
-                                  ) : (
-                                    <span className="text-gray-400">-</span>
-                                  )}
-                                </td>
-
-                                {/* Work Email */}
-                                <td className="py-2 px-3 text-gray-600 whitespace-nowrap">
-                                  {emp.workEmail}
-                                </td>
-
-                                {/* Phone / WhatsApp */}
-                                <td className="py-2 px-3 whitespace-nowrap">
-                                  {emp.phone && emp.phone !== '-' ? (
-                                    <a
-                                      href={formatWhatsappUrl(emp.phone)}
-                                      target="_blank"
-                                      rel="noreferrer"
-                                      onClick={(e) => e.stopPropagation()}
-                                      className="inline-flex items-center gap-1.5 text-gray-600 hover:text-green-600 font-medium transition-colors"
-                                      title={t.chatWa}
-                                    >
-                                      <span>{emp.phone}</span>
-                                    </a>
-                                  ) : (
-                                    <span className="text-gray-400">-</span>
-                                  )}
-                                </td>
-
-                                {/* Join Date */}
-                                <td className="py-2 pl-3 pr-4 text-gray-600 whitespace-nowrap">
-                                  {formatDisplayDate(emp.joinDate)}
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
+                    <span className="text-xs font-bold text-gray-800 mb-1.5">{item.count}</span>
+                    <div className="w-full flex-1 flex items-end justify-center">
+                      <div
+                        style={{ height: `${heightPct}%` }}
+                        className={`w-9 sm:w-11 rounded-t-xl transition-all duration-300 ${
+                          isSelected
+                            ? 'bg-indigo-600 shadow-md'
+                            : 'bg-blue-500 group-hover:bg-blue-600'
+                        }`}
+                      />
                     </div>
-                  )}
-                </div>
-              );
-            })}
+                    <span className="mt-2 text-[11px] font-bold text-gray-700 truncate max-w-full">
+                      {item.grade}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         )}
       </div>
 
-      {/* Modal Detail & Edit Lengkap Karyawan (Muncul saat baris diklik, tertutup saat klik luar / backdrop) */}
-      {selectedEmployee && (() => {
-        const currentEmpStatusLower = (selectedEmployee.status || '').trim().toLowerCase();
-        const isCurrentlyActive = currentEmpStatusLower === 'active';
-        const isCurrentlyOffBoarding = currentEmpStatusLower === 'off-boarding' || currentEmpStatusLower === 'off boarding';
-        const raw = selectedEmployee.raw || {};
-
-        const getField = (candidates, fallback = '-') => getPropCaseInsensitive(raw, candidates, fallback);
-
-        // Helper baris label kiri - nilai kanan bold sesuai desain referensi
-        const DetailRow = ({ label, value, valueClassName = 'text-gray-900 font-bold' }) => (
-          <div className="flex items-start justify-between gap-4 py-2.5 border-b border-gray-100 text-xs">
-            <span className="text-gray-500 font-medium shrink-0 max-w-[42%] leading-snug">{label}</span>
-            <span className={`text-right break-words leading-snug ${valueClassName}`}>
-              {value && String(value).trim() !== '' ? value : '-'}
-            </span>
+      {/* 2 & 3. Grafik Kenaikan Setiap Tahun (Maks. 5 Tahun Terakhir) & Grafik Kenaikan UMK */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        {/* Grafik Kenaikan Setiap Tahun (Maksimal 5 Tahun Terakhir) */}
+        <div className="border border-gray-200 rounded-2xl p-4 sm:p-5 bg-white flex flex-col justify-between">
+          <div>
+            <h4 className="text-sm sm:text-base font-bold text-gray-900">{t.yearlyIncreaseTitle}</h4>
+            <p className="text-xs text-gray-500 mt-0.5">{t.yearlyIncreaseSub}</p>
           </div>
-        );
 
-        const rawBarcodeUrl = getField(['Barcode URL', 'barcode_url', 'barcodeurl', 'qr_code', 'qrcode'], '');
-        const qrSrc = rawBarcodeUrl && rawBarcodeUrl !== '-'
-          ? rawBarcodeUrl
-          : `https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=${encodeURIComponent(selectedEmployee.empId || selectedEmployee.name)}`;
-
-        return (
-          <div
-            onClick={handleCloseDetailModal}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-3 sm:p-4"
-          >
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="bg-white rounded-2xl shadow-xl border border-gray-200 w-full max-w-4xl overflow-hidden flex flex-col max-h-[90vh]"
-            >
-              {/* Modal Top Bar (Action Buttons & Close) */}
-              <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5 border-b border-gray-100 bg-slate-50/70 shrink-0">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <span className="text-sm font-bold text-gray-800 truncate">{selectedEmployee.name}</span>
-                  <span className="text-xs font-mono text-gray-500 bg-white px-2 py-0.5 rounded border border-gray-200">
-                    {selectedEmployee.empId}
-                  </span>
-                  <StatusBadge status={selectedEmployee.status} />
-                </div>
-
-                <div className="flex items-center gap-2 shrink-0">
-                  {!isEditingDetail && !statusModalMode && (
-                    <>
-                      {/* Tombol Off-Boarding muncul jika status Active */}
-                      {isCurrentlyActive && (
-                        <button
-                          type="button"
-                          onClick={() => handleOpenStatusWorkflow('Off-Boarding')}
-                          className="px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-white rounded-xl text-xs font-semibold transition inline-flex items-center gap-1.5 shadow-xs cursor-pointer active:scale-95"
-                        >
-                          <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
-                          </svg>
-                          <span>{t.btnOffBoarding}</span>
-                        </button>
-                      )}
-
-                      {/* Tombol Inactive muncul jika status Off-Boarding */}
-                      {isCurrentlyOffBoarding && (
-                        <button
-                          type="button"
-                          onClick={() => handleOpenStatusWorkflow('Inactive')}
-                          className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-semibold transition inline-flex items-center gap-1.5 shadow-xs cursor-pointer active:scale-95"
-                        >
-                          <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636" />
-                          </svg>
-                          <span>{t.btnInactive}</span>
-                        </button>
-                      )}
-
-                      <button
-                        type="button"
-                        onClick={handleStartEditDetail}
-                        className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold transition inline-flex items-center gap-1.5 shadow-xs cursor-pointer active:scale-95"
-                      >
-                        <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
-                        </svg>
-                        <span>{t.btnEdit}</span>
-                      </button>
-                    </>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={handleCloseDetailModal}
-                    disabled={isUpdating}
-                    className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition cursor-pointer disabled:opacity-50"
-                    title={t.btnClose}
-                  >
-                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12" />
-                    </svg>
-                  </button>
-                </div>
-              </div>
-
-              {statusModalMode ? (
-                /* Form Edit Off-Boarding / Inactive */
-                <form onSubmit={handleSaveStatusWorkflow} className="flex flex-col overflow-hidden">
-                  <div className="p-6 overflow-y-auto space-y-5">
-                    <p className="text-xs font-bold uppercase tracking-wider text-gray-500">
-                      {statusModalMode === 'Off-Boarding' ? t.offBoardingTitle : t.inactiveTitle}
-                    </p>
-
-                    {editError && (
-                      <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-medium">
-                        {editError}
-                      </div>
-                    )}
-
-                    {/* Row 1: Personal Email* */}
-                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 sm:gap-4 items-start sm:items-center">
-                      <label className="sm:col-span-4 text-xs sm:text-sm font-medium text-gray-600">
-                        {t.labelPersonalEmail}<span className="text-blue-500 ml-0.5">*</span>
-                      </label>
-                      <div className="sm:col-span-8">
-                        <input
-                          type="email"
-                          value={statusForm.personalEmail}
-                          onChange={(e) => setStatusForm({ ...statusForm, personalEmail: e.target.value })}
-                          placeholder="name@gmail.com"
-                          className={`w-full px-3.5 py-2.5 border rounded-lg text-xs sm:text-sm outline-none transition ${
-                            statusTouched && !statusForm.personalEmail.trim()
-                              ? 'border-red-400 focus:ring-2 focus:ring-red-200'
-                              : 'border-gray-300 focus:ring-2 focus:ring-blue-500 text-gray-800'
+          {yearlyIncreaseData.length === 0 ? (
+            <div className="py-10 text-center text-xs text-gray-400 italic">{t.noData}</div>
+          ) : (
+            <div className="mt-4 space-y-3">
+              <div className="h-48 flex items-end justify-around gap-2.5 pt-6 px-2 border-b border-gray-200">
+                {yearlyIncreaseData.map((d) => {
+                  const pctHeight = Math.max(8, Math.round((Math.abs(d.avgPct) / maxYearlyPct) * 100));
+                  const isPositive = d.avgPct >= 0;
+                  return (
+                    <div key={d.year} className="flex-1 flex flex-col items-center justify-end h-full">
+                      <span className={`text-[11px] font-bold mb-1 ${isPositive ? 'text-emerald-600' : 'text-rose-600'}`}>
+                        {isPositive ? `+${d.avgPct}%` : `${d.avgPct}%`}
+                      </span>
+                      <div className="w-full flex-1 flex items-end justify-center">
+                        <div
+                          style={{ height: `${pctHeight}%` }}
+                          className={`w-8 sm:w-10 rounded-t-lg transition-all duration-300 ${
+                            isPositive ? 'bg-emerald-500 hover:bg-emerald-600' : 'bg-rose-500 hover:bg-rose-600'
                           }`}
                         />
-                        {statusTouched && !statusForm.personalEmail.trim() && (
-                          <p className="mt-1.5 text-xs text-red-500 flex items-center gap-1.5">
-                            <span className="w-4 h-4 rounded-full border border-red-500 inline-flex items-center justify-center text-[10px] font-bold">!</span>
-                            <span>{t.reqEntry}</span>
-                          </p>
-                        )}
                       </div>
+                      <span className="mt-2 text-xs font-bold text-gray-700">{d.year}</span>
                     </div>
+                  );
+                })}
+              </div>
 
-                    {/* Row 1.5: Last Working Date* (khusus form Off-Boarding) */}
-                    {statusModalMode === 'Off-Boarding' && (
-                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 sm:gap-4 items-start sm:items-center">
-                        <label className="sm:col-span-4 text-xs sm:text-sm font-medium text-gray-600">
-                          {t.labelLastWorkingDate}<span className="text-blue-500 ml-0.5">*</span>
-                        </label>
-                        <div className="sm:col-span-8">
-                          <input
-                            type="date"
-                            value={statusForm.lastWorkingDate}
-                            disabled={statusForm.isLastWorkingDateLocked}
-                            readOnly={statusForm.isLastWorkingDateLocked}
-                            onChange={(e) => setStatusForm({ ...statusForm, lastWorkingDate: e.target.value })}
-                            className={`w-full px-3.5 py-2.5 border rounded-lg text-xs sm:text-sm outline-none transition ${
-                              statusForm.isLastWorkingDateLocked
-                                ? 'bg-gray-100 border-gray-200 text-gray-500 cursor-not-allowed'
-                                : statusTouched && !statusForm.lastWorkingDate
-                                  ? 'border-red-400 focus:ring-2 focus:ring-red-200 bg-white'
-                                  : 'border-gray-300 focus:ring-2 focus:ring-blue-500 text-gray-800 bg-white'
-                            }`}
-                          />
-                          {statusTouched && !statusForm.lastWorkingDate && (
-                            <p className="mt-1.5 text-xs text-red-500 flex items-center gap-1.5">
-                              <span className="w-4 h-4 rounded-full border border-red-500 inline-flex items-center justify-center text-[10px] font-bold">!</span>
-                              <span>{t.reqEntry}</span>
-                            </p>
-                          )}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Row 2: BPJS Ketenagakerjaan */}
-                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 sm:gap-4 items-start">
-                      <label className="sm:col-span-4 text-xs sm:text-sm font-medium text-gray-600 leading-snug pt-1">
-                        {t.labelBpjsTk}<span className="text-blue-500 ml-0.5">*</span>
-                      </label>
-                      <div className="sm:col-span-8">
-                        <div className="grid grid-cols-2 gap-2.5">
-                          {['No', 'Yes'].map((opt) => {
-                            const isSelected = statusForm.bpjsTk === opt;
-                            return (
-                              <button
-                                key={opt}
-                                type="button"
-                                onClick={() => setStatusForm({ ...statusForm, bpjsTk: opt })}
-                                className={`py-2.5 px-4 rounded-lg border text-xs sm:text-sm font-medium transition cursor-pointer ${
-                                  isSelected
-                                    ? 'bg-blue-50 border-blue-600 text-blue-700 font-semibold shadow-2xs'
-                                    : 'bg-white border-gray-300 text-gray-700 hover:bg-gray-50'
-                                }`}
-                              >
-                                {opt}
-                              </button>
-                            );
-                          })}
-                        </div>
-                        {statusTouched && !statusForm.bpjsTk && (
-                          <p className="mt-1.5 text-xs text-red-500 flex items-center gap-1.5">
-                            <span className="w-4 h-4 rounded-full border border-red-500 inline-flex items-center justify-center text-[10px] font-bold">!</span>
-                            <span>{t.reqEntry}</span>
-                          </p>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Row 3: BPJS Kesehatan */}
-                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 sm:gap-4 items-start">
-                      <label className="sm:col-span-4 text-xs sm:text-sm font-medium text-gray-600 leading-snug pt-1">
-                        {t.labelBpjsKes}<span className="text-blue-500 ml-0.5">*</span>
-                      </label>
-                      <div className="sm:col-span-8">
-                        <div className="grid grid-cols-2 gap-2.5">
-                          {['No', 'Yes'].map((opt) => {
-                            const isSelected = statusForm.bpjsKes === opt;
-                            return (
-                              <button
-                                key={opt}
-                                type="button"
-                                onClick={() => setStatusForm({ ...statusForm, bpjsKes: opt })}
-                                className={`py-2.5 px-4 rounded-lg border text-xs sm:text-sm font-medium transition cursor-pointer ${
-                                  isSelected
-                                    ? 'bg-blue-50 border-blue-600 text-blue-700 font-semibold shadow-2xs'
-                                    : 'bg-white border-gray-300 text-gray-700 hover:bg-gray-50'
-                                }`}
-                              >
-                                {opt}
-                              </button>
-                            );
-                          })}
-                        </div>
-                        {statusTouched && !statusForm.bpjsKes && (
-                          <p className="mt-1.5 text-xs text-red-500 flex items-center gap-1.5">
-                            <span className="w-4 h-4 rounded-full border border-red-500 inline-flex items-center justify-center text-[10px] font-bold">!</span>
-                            <span>{t.reqEntry}</span>
-                          </p>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Row 4: Service Charge */}
-                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 sm:gap-4 items-start">
-                      <label className="sm:col-span-4 text-xs sm:text-sm font-medium text-gray-600 leading-snug pt-1">
-                        {t.labelServiceCharge}<span className="text-blue-500 ml-0.5">*</span>
-                      </label>
-                      <div className="sm:col-span-8">
-                        <div className="grid grid-cols-2 gap-2.5">
-                          {['No', 'Yes'].map((opt) => {
-                            const isSelected = statusForm.serviceCharge === opt;
-                            return (
-                              <button
-                                key={opt}
-                                type="button"
-                                onClick={() => setStatusForm({ ...statusForm, serviceCharge: opt })}
-                                className={`py-2.5 px-4 rounded-lg border text-xs sm:text-sm font-medium transition cursor-pointer ${
-                                  isSelected
-                                    ? 'bg-blue-50 border-blue-600 text-blue-700 font-semibold shadow-2xs'
-                                    : 'bg-white border-gray-300 text-gray-700 hover:bg-gray-50'
-                                }`}
-                              >
-                                {opt}
-                              </button>
-                            );
-                          })}
-                        </div>
-                        {statusTouched && !statusForm.serviceCharge && (
-                          <p className="mt-1.5 text-xs text-red-500 flex items-center gap-1.5">
-                            <span className="w-4 h-4 rounded-full border border-red-500 inline-flex items-center justify-center text-[10px] font-bold">!</span>
-                            <span>{t.reqEntry}</span>
-                          </p>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Row 5: Status* */}
-                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 sm:gap-4 items-start sm:items-center">
-                      <label className="sm:col-span-4 text-xs sm:text-sm font-medium text-gray-600">
-                        {t.labelStatus}<span className="text-blue-500 ml-0.5">*</span>
-                      </label>
-                      <div className="sm:col-span-8 relative">
-                        <div className="relative flex items-center">
-                          <span className="absolute left-3.5 text-gray-700 pointer-events-none">
-                            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636" />
-                            </svg>
-                          </span>
-                          <select
-                            value={statusForm.status}
-                            onChange={(e) => setStatusForm({ ...statusForm, status: e.target.value })}
-                            className="w-full pl-10 pr-8 py-2.5 bg-white border border-gray-300 rounded-lg text-xs sm:text-sm font-semibold text-sky-600 focus:ring-2 focus:ring-blue-500 outline-none cursor-pointer"
-                          >
-                            {ENUM_STATUS.map(st => (
-                              <option key={st} value={st}>{st}</option>
-                            ))}
-                          </select>
-                        </div>
-                      </div>
-                    </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1">
+                {yearlyIncreaseData.map((d) => (
+                  <div key={d.year} className="bg-slate-50 border border-slate-100 rounded-xl px-2.5 py-1.5 text-[11px]">
+                    <span className="font-bold text-gray-800">{d.year}: </span>
+                    <span className="text-gray-600">
+                      {d.avgNominalIncrease !== 0 ? formatRupiah(d.avgNominalIncrease) : `${d.avgPct}%`}
+                    </span>
                   </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
 
-                  {/* Footer Form Off-Boarding / Inactive */}
-                  <div className="flex items-center justify-end gap-2 px-5 py-3.5 border-t border-gray-100 bg-gray-50/50 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setStatusModalMode(null);
-                        setStatusTouched(false);
-                        setEditError('');
-                      }}
-                      disabled={isUpdating}
-                      className="px-4 py-2 bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 rounded-xl text-xs font-semibold transition cursor-pointer disabled:opacity-50"
-                    >
-                      {t.btnCancel}
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={isUpdating}
-                      className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold transition shadow-xs cursor-pointer disabled:opacity-50"
-                    >
-                      {isUpdating ? t.btnSaving : t.btnSave}
-                    </button>
-                  </div>
-                </form>
-              ) : isEditingDetail ? (() => {
-                // Helper untuk mencari key kolom asli di tabel database berdasarkan daftar kandidat nama
-                const rawKeys = Object.keys(selectedEmployee.raw || {});
-                const allAvailableCols = editableColumns.length > 0 ? editableColumns : rawKeys;
+        {/* Grafik Kenaikan UMK */}
+        <div className="border border-gray-200 rounded-2xl p-4 sm:p-5 bg-white flex flex-col justify-between">
+          <div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="text-sm sm:text-base font-bold text-gray-900">{t.umkChartTitle}</h4>
+              <div className="flex items-center gap-3 text-[11px] font-semibold">
+                <span className="inline-flex items-center gap-1.5 text-slate-600">
+                  <span className="w-2.5 h-2.5 rounded-xs bg-slate-400 inline-block" />
+                  {t.umkLastYearLabel}
+                </span>
+                <span className="inline-flex items-center gap-1.5 text-indigo-700">
+                  <span className="w-2.5 h-2.5 rounded-xs bg-indigo-600 inline-block" />
+                  {t.umkNowLabel}
+                </span>
+              </div>
+            </div>
+            <p className="text-xs text-gray-500 mt-0.5">{t.umkChartSub}</p>
+          </div>
 
-                const findColKey = (candidates) => {
-                  for (const cand of candidates) {
-                    const normCand = cand.toLowerCase().replace(/[^a-z0-9]/g, '');
-                    const found = allAvailableCols.find(k => k.toLowerCase().replace(/[^a-z0-9]/g, '') === normCand);
-                    if (found) return found;
-                  }
-                  return null;
-                };
-
-                const renderEditFieldByKey = (colKey, fallbackLabel = null) =>
-                  renderStructuredFormField({
-                    colKey,
-                    fallbackLabel,
-                    formState: editForm,
-                    setFormState: setEditForm,
-                    allCols: allAvailableCols,
-                    isEditMode: true
-                  });
-
-                                // Definisi field per grup sesuai susunan tab Detail
-                const personalMainDefs = [
-                  { label: 'Full Name', cands: ['name', 'nama', 'fullname', 'full_name'] },
-                  { label: 'Known As', cands: ['Known As', 'known_as', 'knownas', 'nickname'] },
-                  { label: 'Personal Email', cands: ['Personal Email', 'personal_email', 'email', 'Email'] },
-                  { label: 'Nationality', cands: ['Nationality', 'nationality', 'kewarganegaraan'] },
-                  { label: 'Phone Number', cands: ['Phone Number', 'phone_number', 'phone', 'telepon'] },
-                  { label: 'Gender', cands: ['Gender', 'gender', 'jenis_kelamin'] },
-                  { label: 'Date of Birth', cands: ['Date of Birth', 'date_of_birth', 'dob', 'birth_date'] },
-                  { label: 'Place of Birth', cands: ['Place of Birth', 'place_of_birth', 'birth_place'] },
-                  { label: 'Religion', cands: ['Religion', 'religion', 'agama'] },
-                  { label: 'Blood Type', cands: ['Blood Type', 'blood_type', 'golongan_darah'] },
-                  { label: 'Marital Status', cands: ['Marital Status', 'marital_status', 'maritalstatus'] },
-                  { label: 'Residential Address', cands: ['Residential Address', 'residential_address', 'address'] },
-                  { label: 'Size T-Shirt', cands: ['Size T-Shirt', 'size_t_shirt', 'tshirt_size', 'size_tshirt'] },
-                  { label: 'Size Shoes', cands: ['Size Shoes', 'size_shoes', 'shoe_size'] },
-                  { label: 'Education Level', cands: ['Education Level', 'education_level', 'education'] },
-                ];
-
-                const personalIdCardDefs = [
-                  { label: 'KTP Number', cands: ['KTP Number', 'ktp_number', 'nik', 'id_card_number'] },
-                  { label: 'KK Number', cands: ['KK Number', 'kk_number', 'family_card_number'] },
-                  { label: 'Citizen ID Address', cands: ['Citizen ID Address', 'citizen_id_address', 'ktp_address'] },
-                  { label: 'NPWP Number', cands: ['NPWP Number', 'npwp_number', 'npwp'] },
-                  { label: 'NPWP Address', cands: ['NPWP Address', 'npwp_address'] },
-                ];
-
-                const personalEmergencyDefs = [
-                  { label: 'Emergency Contact Name', cands: ['Emergency Contact Name', 'emergency_contact_name', 'emergency_name'] },
-                  { label: 'Emergency Relationship', cands: ['Emergency Relationship', 'emergency_relationship', 'relationship'] },
-                  { label: 'Emergency Contact Number', cands: ['Emergency Contact Number', 'emergency_contact_number', 'emergency_phone'] },
-                ];
-
-                const detailsMainDefs = [
-                  { label: 'Employee ID', cands: ['Employee ID', 'employee_id', 'employeeid', 'id'] },
-                  { label: 'Standart Working Day', cands: ['Standart Working Day', 'Standard Working Day', 'standart_working_day', 'standard_working_day', 'standartworkingday', 'standardworkingday'] },
-                  { label: 'Job Structure ID', cands: ['Job Structure ID', 'job_structure_id', 'jobstructureid', 'structure_id'] },
-                  { label: 'Department', cands: ['Department', 'department', 'dept'] },
-                  { label: 'Job Title', cands: ['Job Title', 'job_title', 'position'] },
-                  { label: 'Job Level', cands: ['Job Level', 'job_level', 'level'] },
-                  { label: 'Job Grade', cands: ['Job Grade', 'job_grade', 'grade'] },
-                  { label: 'Join Date', cands: ['Join Date', 'join_date', 'joindate', 'date_of_joining'] },
-                  { label: 'Employee Type', cands: ['Employee Type', 'employee_type', 'employeetype', 'type', 'employment_type'] },
-                  { label: 'Job Description', cands: ['Job Description', 'job_description', 'job_desc'] },
-                  { label: 'Qualification', cands: ['Qualification', 'qualification'] },
-                  { label: 'Status', cands: ['Status', 'status', 'STATUS'] },
-                  { label: 'Employee Work Email', cands: ['Employee work email', 'work_email', 'work email'] },
-                  { label: 'Direct Reporting Line', cands: ['Direct Reporting Line', 'direct_reporting_line', 'reporting_line'] },
-                  { label: 'Line Manager', cands: ['Line Manager', 'line_manager', 'manager'] },
-                  { label: 'Company', cands: ['Company', 'Company Name', 'companyuid', 'company_uid'] },
-                ];
-
-                const detailsLeaveDefs = [
-                  { label: 'Annual Leave Balance', cands: ['Annual Leave Balance', 'annual_leave_balance', 'Annual Leave', 'annual_leave', 'cuti_tahunan'] },
-                  { label: 'Day Off Payment Balance', cands: ['Day Off Payment Balance', 'day_off_payment_balance', 'Day Off Payment', 'day_off_payment', 'dp'] },
-                  { label: 'Extra Off Balance', cands: ['Extra Off Balance', 'extra_off_balance', 'Extra Off', 'extra_off'] },
-                ];
-
-                const bankInfoDefs = [
-                  { label: 'BANK_UID', cands: ['BANK_UID', 'bank_uid', 'bankuid'] },
-                  { label: 'Bank Name', cands: ['Bank Name', 'bank_name', 'bank'] },
-                  { label: 'Bank Code', cands: ['Bank Code', 'bank_code'] },
-                  { label: 'Bank Account Name', cands: ['Bank Account Name', 'bank_account_name', 'account_name'] },
-                  { label: 'Bank Account Number', cands: ['Bank Account Number', 'bank_account_number', 'account_number'] },
-                ];
-
-                const bankBpjsDefs = [
-                  { label: 'Bpjs Ketenagakerjaan Number', cands: ['Bpjs Ketenagakerjaan Number', 'bpjs_ketenagakerjaan_number', 'bpjs_tk'] },
-                  { label: 'BPJS Ketenagakerjaan Status', cands: ['BPJS Ketenagakerjaan Status', 'bpjs_ketenagakerjaan_status', 'bpjs_tk_status'] },
-                  { label: 'Bpjs Health Number', cands: ['Bpjs Health Number', 'bpjs_health_number', 'bpjs_kesehatan_number', 'bpjs_kesehatan'] },
-                  { label: 'BPJS Kesehatan Status', cands: ['BPJS Kesehatan Status', 'bpjs_kesehatan_status', 'bpjs_kes_status'] },
-                ];
-
-                const bankSalaryDefs = [
-                  { label: 'Basic Salary', cands: ['Basic Salary', 'basic_salary', 'gaji_pokok'] },
-                  { label: 'Position Allowance', cands: ['Position Allowance', 'position_allowance', 'tunjangan_jabatan'] },
-                  { label: 'Travel & Communication Allowance', cands: ['Travel & Communication Allowance', 'travel_communication_allowance', 'travel_allowance'] },
-                  { label: 'Meal Allowance', cands: ['Meal Allowance', 'meal_allowance', 'tunjangan_makan'] },
-                  { label: 'Other Allowance', cands: ['Other Allowance', 'other_allowance'] },
-                  { label: 'Eligible for Service Charge?', cands: ['Eligible for Service Charge?', 'Eligible for Service Charge', 'eligible_for_service_charge', 'service_charge_eligible'] },
-                ];
-
-                const bankTaxDefs = [
-                  { label: 'Ter', cands: ['Ter', 'TER', 'ter_category'] },
-                  { label: 'Description Code', cands: ['Description Code', 'description_code', 'ptkp', 'tax_code'] },
-                ];
-
-                const usedEditKeys = new Set();
-                const mapDefsToKeys = (defs) => {
-                  const mapped = [];
-                  defs.forEach(d => {
-                    const key = findColKey(d.cands);
-                    if (key && !usedEditKeys.has(key)) {
-                      usedEditKeys.add(key);
-                      mapped.push({ key, label: d.label });
-                    }
-                  });
-                  return mapped;
-                };
-
-                const editPersonalMain = mapDefsToKeys(personalMainDefs);
-                const editPersonalIdCard = mapDefsToKeys(personalIdCardDefs);
-                const editPersonalEmergency = mapDefsToKeys(personalEmergencyDefs);
-                const editDetailsMain = mapDefsToKeys(detailsMainDefs);
-                const editDetailsLeave = mapDefsToKeys(detailsLeaveDefs);
-                const editBankInfo = mapDefsToKeys(bankInfoDefs);
-                const editBankBpjs = mapDefsToKeys(bankBpjsDefs);
-                const editBankSalary = mapDefsToKeys(bankSalaryDefs);
-                const editBankTax = mapDefsToKeys(bankTaxDefs);
-
-                const extraEditPersonal = [];
-                const extraEditBank = [];
-                const extraEditDetails = [];
-
-                allAvailableCols.forEach(col => {
-                  if (usedEditKeys.has(col)) return;
-                  const norm = col.toLowerCase().replace(/[^a-z0-9]/g, '');
-                  if (
-                    norm.includes('bank') || norm.includes('salary') || norm.includes('allowance') ||
-                    norm.includes('bpjs') || norm.includes('tax') || norm.includes('ter') ||
-                    norm.includes('benefit') || norm.includes('ptkp') || norm.includes('npwp') ||
-                    norm.includes('servicecharge') || norm.includes('payroll') || norm.includes('wage') ||
-                    norm.includes('incentive') || norm.includes('bonus')
-                  ) {
-                    extraEditBank.push(col);
-                  } else if (
-                    norm.includes('ktp') || norm.includes('kk') || norm.includes('birth') ||
-                    norm.includes('address') || norm.includes('emergency') || norm.includes('religion') ||
-                    norm.includes('marital') || norm.includes('gender') || norm.includes('blood') ||
-                    norm.includes('education') || norm.includes('shirt') || norm.includes('shoe') ||
-                    norm.includes('personal') || norm.includes('phone') || norm.includes('family') ||
-                    norm.includes('spouse') || norm.includes('child') || norm.includes('nationality') ||
-                    norm.includes('citizen')
-                  ) {
-                    extraEditPersonal.push(col);
-                  } else {
-                    extraEditDetails.push(col);
-                  }
-                });
-
-                const reorderEditExtra = (arr, targetNorms, anchorNorms) => {
-                  const targetIdx = arr.findIndex(k => targetNorms.includes(k.toLowerCase().replace(/[^a-z0-9]/g, '')));
-                  if (targetIdx === -1) return;
-                  const [targetCol] = arr.splice(targetIdx, 1);
-                  const anchorIdx = arr.findIndex(k => anchorNorms.includes(k.toLowerCase().replace(/[^a-z0-9]/g, '')));
-                  if (anchorIdx !== -1) {
-                    arr.splice(anchorIdx + 1, 0, targetCol);
-                  } else {
-                    arr.push(targetCol);
-                  }
-                };
-                reorderEditExtra(extraEditDetails, ['refresh'], ['createddate', 'createdat']);
-                reorderEditExtra(extraEditDetails, ['eligibleforthr', 'eligiblethr'], ['superadmin', 'issuperadmin']);
-
-                const currentEditTab = ['personal', 'details', 'bank'].includes(activeDetailTab) ? activeDetailTab : 'personal';
-
-                return (
-                  <form onSubmit={handleUpdateEmployee} className="flex flex-col overflow-hidden flex-1">
-                    {/* Edit Mode Navigation Tabs (Personal Information | Employee Details | Bank & Benefit) */}
-                    <div className="flex items-center justify-between border-b border-gray-200 px-5 overflow-x-auto bg-white shrink-0">
-                      <div className="flex items-center">
-                        {[
-                          { id: 'personal', label: t.tabPersonalInfo },
-                          { id: 'details', label: t.tabEmpDetails },
-                          { id: 'bank', label: t.tabBankBenefit },
-                        ].map(tab => {
-                          const active = currentEditTab === tab.id;
-                          return (
-                            <button
-                              key={tab.id}
-                              type="button"
-                              onClick={() => setActiveDetailTab(tab.id)}
-                              className={`px-4 py-3 text-xs sm:text-sm whitespace-nowrap border-b-2 transition-colors cursor-pointer ${
-                                active
-                                  ? 'border-blue-600 text-blue-600 font-bold'
-                                  : 'border-transparent text-gray-600 font-semibold hover:text-gray-900'
-                              }`}
-                            >
-                              {tab.label}
-                            </button>
-                          );
-                        })}
-                      </div>
-                      <span className="text-[11px] font-bold uppercase tracking-wider text-blue-600 hidden sm:inline">
-                        {t.editModalTitle}
+          {umkTrendData.length === 0 ? (
+            <div className="py-10 text-center text-xs text-gray-400 italic">{t.noData}</div>
+          ) : (
+            <div className="mt-4 space-y-3">
+              <div className="h-48 flex items-end justify-around gap-3 pt-6 px-2 border-b border-gray-200">
+                {umkTrendData.map((item) => {
+                  const lastPct = Math.max(6, Math.round((item.umkLast / maxUmkValue) * 100));
+                  const nowPct = Math.max(6, Math.round((item.umkNow / maxUmkValue) * 100));
+                  return (
+                    <div key={item.year} className="flex-1 flex flex-col items-center justify-end h-full">
+                      <span className="text-[10px] font-bold text-indigo-700 mb-1">
+                        {item.growthPct > 0 ? `+${item.growthPct}%` : `${item.growthPct}%`}
                       </span>
-                    </div>
-
-                    {/* Edit Tab Content */}
-                    <div className="p-5 sm:p-6 overflow-y-auto flex-1 space-y-6">
-                      {editError && (
-                        <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-medium">
-                          {editError}
-                        </div>
-                      )}
-
-                      {currentEditTab === 'personal' && (
-                        <div className="space-y-6">
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                            {editPersonalMain.map(item => renderEditFieldByKey(item.key, item.label))}
-                          </div>
-
-                          {editPersonalIdCard.length > 0 && (
-                            <div>
-                              <h5 className="text-xs sm:text-sm font-bold text-blue-600 mb-3">
-                                {t.secIdCard}
-                              </h5>
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                                {editPersonalIdCard.map(item => renderEditFieldByKey(item.key, item.label))}
-                              </div>
-                            </div>
-                          )}
-
-                          {editPersonalEmergency.length > 0 && (
-                            <div>
-                              <h5 className="text-xs sm:text-sm font-bold text-blue-600 mb-3">
-                                {t.secEmergencyContact}
-                              </h5>
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                                {editPersonalEmergency.map(item => renderEditFieldByKey(item.key, item.label))}
-                              </div>
-                            </div>
-                          )}
-
-                          {extraEditPersonal.length > 0 && (
-                            <div>
-                              <h5 className="text-xs sm:text-sm font-bold text-blue-600 mb-3">
-                                Additional Personal Data
-                              </h5>
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                                {extraEditPersonal.map(col => renderEditFieldByKey(col))}
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      )}
-
-                      {currentEditTab === 'details' && (
-                        <div className="space-y-6">
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                            {editDetailsMain.map(item => renderEditFieldByKey(item.key, item.label))}
-                          </div>
-
-                          {editDetailsLeave.length > 0 && (
-                            <div>
-                              <h5 className="text-xs sm:text-sm font-bold text-blue-600 mb-3">
-                                {t.secLeaveBalance}
-                              </h5>
-                              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-                                {editDetailsLeave.map(item => renderEditFieldByKey(item.key, item.label))}
-                              </div>
-                            </div>
-                          )}
-
-                          {extraEditDetails.length > 0 && (
-                            <div>
-                              <h5 className="text-xs sm:text-sm font-bold text-blue-600 mb-3">
-                                Other Employee Records
-                              </h5>
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                                {extraEditDetails.map(col => renderEditFieldByKey(col))}
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      )}
-
-                      {currentEditTab === 'bank' && (
-                        <div className="space-y-6">
-                          {editBankInfo.length > 0 && (
-                            <div>
-                              <div className="bg-blue-50/90 border border-blue-100 rounded-lg px-3.5 py-2 mb-3">
-                                <h5 className="text-xs sm:text-sm font-bold text-gray-800">
-                                  {t.secBankInfo}
-                                </h5>
-                              </div>
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                                {editBankInfo.map(item => renderEditFieldByKey(item.key, item.label))}
-                              </div>
-                            </div>
-                          )}
-
-                          {editBankBpjs.length > 0 && (
-                            <div>
-                              <h5 className="text-xs sm:text-sm font-bold text-blue-600 mb-3">
-                                {t.secBpjs}
-                              </h5>
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                                {editBankBpjs.map(item => renderEditFieldByKey(item.key, item.label))}
-                              </div>
-                            </div>
-                          )}
-
-                          {editBankSalary.length > 0 && (
-                            <div>
-                              <h5 className="text-xs sm:text-sm font-bold text-blue-600 mb-3">
-                                {t.secSalary}
-                              </h5>
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                                {editBankSalary.map(item => renderEditFieldByKey(item.key, item.label))}
-                              </div>
-                            </div>
-                          )}
-
-                          {editBankTax.length > 0 && (
-                            <div>
-                              <h5 className="text-xs sm:text-sm font-bold text-blue-600 mb-3">
-                                {t.secIncomeTax}
-                              </h5>
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                                {editBankTax.map(item => renderEditFieldByKey(item.key, item.label))}
-                              </div>
-                            </div>
-                          )}
-
-                          {extraEditBank.length > 0 && (
-                            <div>
-                              <h5 className="text-xs sm:text-sm font-bold text-blue-600 mb-3">
-                                Additional Benefit & Payroll Data
-                              </h5>
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                                {extraEditBank.map(col => renderEditFieldByKey(col))}
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Edit Footer */}
-                    <div className="flex items-center justify-end gap-2 px-5 py-3.5 border-t border-gray-100 bg-gray-50/50 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIsEditingDetail(false);
-                          setEditError('');
-                        }}
-                        disabled={isUpdating}
-                        className="px-4 py-2 bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 rounded-xl text-xs font-semibold transition cursor-pointer disabled:opacity-50"
-                      >
-                        {t.btnCancel}
-                      </button>
-                      <button
-                        type="submit"
-                        disabled={isUpdating}
-                        className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold transition shadow-xs cursor-pointer disabled:opacity-50"
-                      >
-                        {isUpdating ? t.btnSaving : t.btnSaveChanges}
-                      </button>
-                    </div>
-                  </form>
-                );
-              })() : (
-                <>
-                  {/* Navigation Tabs (Personal Information | Employee Details | Bank & Benefit | Payslip) */}
-                  <div className="flex items-center border-b border-gray-200 px-5 overflow-x-auto bg-white shrink-0">
-                    {[
-                      { id: 'personal', label: t.tabPersonalInfo },
-                      { id: 'details', label: t.tabEmpDetails },
-                      { id: 'bank', label: t.tabBankBenefit },
-                      { id: 'payslip', label: t.tabPayslip },
-                    ].map(tab => {
-                      const active = activeDetailTab === tab.id;
-                      return (
-                        <button
-                          key={tab.id}
-                          type="button"
-                          onClick={() => setActiveDetailTab(tab.id)}
-                          className={`px-4 py-3 text-xs sm:text-sm whitespace-nowrap border-b-2 transition-colors cursor-pointer ${
-                            active
-                              ? 'border-blue-600 text-blue-600 font-bold'
-                              : 'border-transparent text-gray-600 font-semibold hover:text-gray-900'
-                          }`}
-                        >
-                          {tab.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {/* Tab Content Body */}
-                  <div className="p-5 sm:p-6 overflow-y-auto flex-1">
-                    {/* TAB 1, 2, 3: DYNAMIC + CATEGORIZED ALL COLUMNS FROM employee_directory */}
-                    {(['personal', 'details', 'bank'].includes(activeDetailTab)) && (() => {
-                      // Daftar kunci yang sudah di-mapping secara eksplisit agar tidak duplikat
-                      const explicitPersonalKeys = new Set([
-                        'name', 'nama', 'fullname', 'full_name',
-                        'knownas', 'nickname',
-                        'phonenumber', 'phone', 'telepon',
-                        'dateofbirth', 'dob', 'birthdate',
-                        'religion', 'agama',
-                        'maritalstatus',
-                        'sizetshirt', 'tshirtsize',
-                        'educationlevel', 'education',
-                        'personalemail', 'email',
-                        'gender', 'jeniskelamin',
-                        'placeofbirth', 'birthplace',
-                        'bloodtype', 'golongandarah',
-                        'residentialaddress', 'address',
-                        'sizeshoes', 'shoesize',
-                        'ktpnumber', 'nik', 'idcardnumber',
-                        'citizenidaddress', 'ktpaddress',
-                        'npwpaddress',
-                        'kknumber', 'familycardnumber',
-                        'npwpnumber', 'npwp',
-                        'emergencycontactname', 'emergencyname',
-                        'emergencycontactnumber', 'emergencyphone',
-                        'emergencyrelationship', 'relationship'
-                      ]);
-
-                      const explicitDetailsKeys = new Set([
-                        'employeeid', 'id',
-                        'jobstructureid', 'structureid',
-                        'jobtitle', 'position',
-                        'jobgrade', 'grade',
-                        'jobdescription', 'jobdesc',
-                        'qualification',
-                        'standartworkingday', 'standardworkingday',
-                        'directreportingline', 'reportingline',
-                        'department', 'dept',
-                        'joblevel', 'level',
-                        'joindate', 'dateofjoining',
-                        'monthssincejoindate',
-                        'noofdaysworkedon1stmonth', 'noofdaysworkedonfirstmonth',
-                        'employeeworkemail', 'workemail',
-                        'linemanager', 'manager',
-                        'employeetype', 'type', 'employmenttype',
-                        'status',
-                        'company', 'companyname', 'companyuid',
-                        'lastworkingdate', 'lastworkingday',
-                        'annualleave', 'annualleavebalance', 'cutitahunan',
-                        'extraoff', 'extraoffbalance',
-                        'dayoffpayment', 'dayoffpaymentbalance', 'dp'
-                      ]);
-
-                      const explicitBankKeys = new Set([
-                        'bankname', 'bank',
-                        'bankaccountname', 'accountname',
-                        'bankcode',
-                        'bankaccountnumber', 'accountnumber',
-                        'bpjsketenagakerjaannumber', 'bpjstk', 'bpjsketenagakerjaanstatus', 'haveyouoffboardedthemforbpjsketenagakerjaanstatus',
-                        'bpjshealthnumber', 'bpjskesehatannumber', 'bpjskesehatan', 'bpjskesehatanstatus', 'haveyouoffboardedthemforbpjskesehatanstatus',
-                        'haveyoupaidthelastservicecharge', 'paidlastservicecharge', 'servicechargepaid', 'lastservicecharge',
-                        'basicsalary', 'gajipokok',
-                        'travelcommunicationallowance', 'travelallowance',
-                        'otherallowance',
-                        'positionalowance', 'positionallowance', 'tunjanganjabatan',
-                        'mealallowance', 'tunjanganmakan',
-                        'ter', 'tercategory',
-                        'descriptioncode', 'ptkp', 'taxcode'
-                      ]);
-
-                      const ignoredSystemKeys = new Set([
-                        'barcodeurl', 'qrcode', 'qr_code', 'image', 'link', 'photo', 'picture', 'avatar', 'uuid'
-                      ]);
-
-                      const allExplicitAndIgnored = new Set([
-                        ...explicitPersonalKeys,
-                        ...explicitDetailsKeys,
-                        ...explicitBankKeys,
-                        ...ignoredSystemKeys
-                      ]);
-
-                      // Kelompokkan semua kolom tambahan/lainnya dari database agar 100% data muncul tanpa terlewat
-                      const unmappedPersonal = [];
-                      const unmappedBank = [];
-                      const unmappedDetails = [];
-
-                      Object.entries(raw).forEach(([k, v]) => {
-                        const norm = k.toLowerCase().replace(/[^a-z0-9]/g, '');
-                        if (allExplicitAndIgnored.has(norm)) return;
-
-                        const displayVal = v !== null && v !== undefined && String(v).trim() !== '' ? String(v).trim() : '-';
-                        const item = { key: k, label: formatColumnLabel(k), value: displayVal };
-
-                        if (
-                          norm.includes('bank') || norm.includes('salary') || norm.includes('allowance') ||
-                          norm.includes('bpjs') || norm.includes('tax') || norm.includes('ter') ||
-                          norm.includes('benefit') || norm.includes('ptkp') || norm.includes('npwp') ||
-                          norm.includes('servicecharge') || norm.includes('payroll') || norm.includes('wage') ||
-                          norm.includes('incentive') || norm.includes('bonus')
-                        ) {
-                          unmappedBank.push(item);
-                        } else if (
-                          norm.includes('ktp') || norm.includes('kk') || norm.includes('birth') ||
-                          norm.includes('address') || norm.includes('emergency') || norm.includes('religion') ||
-                          norm.includes('marital') || norm.includes('gender') || norm.includes('blood') ||
-                          norm.includes('education') || norm.includes('shirt') || norm.includes('shoe') ||
-                          norm.includes('personal') || norm.includes('phone') || norm.includes('family') ||
-                          norm.includes('spouse') || norm.includes('child') || norm.includes('nationality') ||
-                          norm.includes('citizen')
-                        ) {
-                          unmappedPersonal.push(item);
-                        } else {
-                          unmappedDetails.push(item);
-                        }
-                      });
-
-                      // Urutkan unmappedDetails agar Refresh di bawah CreatedDate dan Eligible For THR? di bawah Super Admin?
-                      if (unmappedDetails.length > 0) {
-                        const extractAndInsertAfter = (arr, targetNorms, anchorNorms) => {
-                          const targetIdx = arr.findIndex(it => targetNorms.includes(it.key.toLowerCase().replace(/[^a-z0-9]/g, '')));
-                          if (targetIdx === -1) return arr;
-                          const [targetItem] = arr.splice(targetIdx, 1);
-                          const anchorIdx = arr.findIndex(it => anchorNorms.includes(it.key.toLowerCase().replace(/[^a-z0-9]/g, '')));
-                          if (anchorIdx !== -1) {
-                            arr.splice(anchorIdx + 1, 0, targetItem);
-                          } else {
-                            arr.push(targetItem);
-                          }
-                          return arr;
-                        };
-                        extractAndInsertAfter(unmappedDetails, ['refresh'], ['createddate', 'createdat']);
-                        extractAndInsertAfter(unmappedDetails, ['eligibleforthr', 'eligiblethr'], ['superadmin', 'issuperadmin']);
-                      }
-
-                      const renderTwoColItems = (items) => {
-                        if (!items || items.length === 0) return null;
-                        const half = Math.ceil(items.length / 2);
-                        const left = items.slice(0, half);
-                        const right = items.slice(half);
-                        return (
-                          <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8">
-                            <div>
-                              {left.map(it => (
-                                <DetailRow key={it.key} label={it.label} value={it.value} />
-                              ))}
-                            </div>
-                            <div>
-                              {right.map(it => (
-                                <DetailRow key={it.key} label={it.label} value={it.value} />
-                              ))}
-                            </div>
-                          </div>
-                        );
-                      };
-
-                      if (activeDetailTab === 'personal') {
-                        return (
-                          <div className="space-y-6">
-                            {/* Centered Avatar with Blue Ring + Name */}
-                            <div className="flex flex-col items-center text-center pt-1 pb-2">
-                              <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-full p-1 border-[3px] border-blue-500 shadow-xs bg-white">
-                                <img
-                                  src={selectedEmployee.photo}
-                                  alt={selectedEmployee.name}
-                                  className="w-full h-full rounded-full object-cover bg-gray-50"
-                                  onError={(e) => {
-                                    e.target.src = 'https://cdn-icons-png.flaticon.com/128/1077/1077063.png';
-                                  }}
-                                />
-                              </div>
-                              <h3 className="text-base sm:text-lg font-bold text-gray-900 mt-3">
-                                {selectedEmployee.name}
-                              </h3>
-                            </div>
-
-                            {/* Personal Info 2-Column Grid */}
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8">
-                              <div>
-                                <DetailRow label="Known As" value={getField(['Known As', 'known_as', 'knownas', 'nickname'])} />
-                                <DetailRow label="Phone" value={getField(['Phone Number', 'phone_number', 'phone', 'telepon'])} />
-                                <DetailRow label="Date of Birth" value={getField(['Date of Birth', 'date_of_birth', 'dob', 'birth_date'])} />
-                                <DetailRow label="Religion" value={getField(['Religion', 'religion', 'agama'])} />
-                                <DetailRow label="Marital Status" value={getField(['Marital Status', 'marital_status', 'maritalstatus'])} />
-                                <DetailRow label="Size T-Shirt" value={getField(['Size T-Shirt', 'size_t_shirt', 'tshirt_size', 'size_tshirt'])} />
-                                <DetailRow label="Education Level" value={getField(['Education Level', 'education_level', 'education'])} />
-                              </div>
-
-                              <div>
-                                <DetailRow label="Personal Email" value={getField(['Personal Email', 'personal_email', 'email', 'Email'])} />
-                                <DetailRow label="Nationality" value={getField(['Nationality', 'nationality', 'kewarganegaraan'])} />
-                                <DetailRow label="Gender" value={getField(['Gender', 'gender', 'jenis_kelamin'])} />
-                                <DetailRow label="Place of Birth" value={getField(['Place of Birth', 'place_of_birth', 'birth_place'])} />
-                                <DetailRow label="Blood Type" value={getField(['Blood Type', 'blood_type', 'golongan_darah'])} />
-                                <DetailRow label="Residential Address" value={getField(['Residential Address', 'residential_address', 'address'])} />
-                                <DetailRow label="Size Shoes" value={getField(['Size Shoes', 'size_shoes', 'shoe_size'])} />
-                              </div>
-                            </div>
-
-                            {/* Section: ID Card */}
-                            <div>
-                              <h5 className="text-xs sm:text-sm font-bold text-blue-600 mb-2">
-                                {t.secIdCard}
-                              </h5>
-                              <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8">
-                                <div>
-                                  <DetailRow label="KTP Number" value={getField(['KTP Number', 'ktp_number', 'nik', 'id_card_number'])} />
-                                  <DetailRow label="Citizen ID Address" value={getField(['Citizen ID Address', 'citizen_id_address', 'ktp_address'])} />
-                                  <DetailRow label="NPWP Address" value={getField(['NPWP Address', 'npwp_address'])} />
-                                </div>
-                                <div>
-                                  <DetailRow label="KK Number" value={getField(['KK Number', 'kk_number', 'family_card_number'])} />
-                                  <DetailRow label="NPWP Number" value={getField(['NPWP Number', 'npwp_number', 'npwp'])} />
-                                </div>
-                              </div>
-                            </div>
-
-                            {/* Section: Emergency Contact */}
-                            <div>
-                              <h5 className="text-xs sm:text-sm font-bold text-blue-600 mb-2">
-                                {t.secEmergencyContact}
-                              </h5>
-                              <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8">
-                                <div>
-                                  <DetailRow label="Emergency Contact Name" value={getField(['Emergency Contact Name', 'emergency_contact_name', 'emergency_name'])} />
-                                  <DetailRow label="Emergency Contact Number" value={getField(['Emergency Contact Number', 'emergency_contact_number', 'emergency_phone'])} />
-                                </div>
-                                <div>
-                                  <DetailRow label="Emergency Relationship" value={getField(['Emergency Relationship', 'emergency_relationship', 'relationship'])} />
-                                </div>
-                              </div>
-                            </div>
-
-                            {/* Kolom Personal Tambahan dari employee_directory */}
-                            {unmappedPersonal.length > 0 && (
-                              <div>
-                                <h5 className="text-xs sm:text-sm font-bold text-blue-600 mb-2">
-                                  Additional Personal Data
-                                </h5>
-                                {renderTwoColItems(unmappedPersonal)}
-                              </div>
-                            )}
-                          </div>
-                        );
-                      }
-
-                      if (activeDetailTab === 'details') {
-                        return (
-                          <div className="space-y-6">
-                            {/* Employee Barcode Box */}
-                            <div className="border border-gray-200 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row items-center justify-between gap-4 bg-white">
-                              <div>
-                                <h5 className="text-sm font-bold text-gray-900">{t.barcodeTitle}</h5>
-                                <p className="text-xs text-gray-500 mt-0.5">{t.barcodeSub}</p>
-                              </div>
-
-                              <div
-                                onClick={() => setIsBarcodeEnlarged(true)}
-                                className="border border-gray-200 rounded-xl p-3 flex flex-col items-center justify-center cursor-pointer hover:border-blue-400 hover:shadow-xs transition bg-white shrink-0"
-                              >
-                                <img
-                                  src={qrSrc}
-                                  alt="Employee Barcode"
-                                  className="w-24 h-24 object-contain"
-                                />
-                                <span className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold text-blue-600">
-                                  <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0zM10 7v3m0 0v3m0-3h3m-3 0H7" />
-                                  </svg>
-                                  <span>{t.enlargeStr}</span>
-                                </span>
-                              </div>
-                            </div>
-
-                            {/* Employment Fields 2-Column Grid */}
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8">
-                              <div>
-                                <DetailRow label="Employee ID" value={selectedEmployee.empId} />
-                                <DetailRow label="Job Structure ID" value={getField(['Job Structure ID', 'job_structure_id', 'jobstructureid', 'structure_id'])} />
-                                <DetailRow label="Job Title" value={selectedEmployee.jobTitle} />
-                                <DetailRow label="Job Grade" value={getField(['Job Grade', 'job_grade', 'grade'])} />
-                                <DetailRow label="Employee Type" value={selectedEmployee.empType} />
-                                <DetailRow label="Job Description" value={getField(['Job Description', 'job_description', 'job_desc'])} />
-                                <DetailRow label="Qualification" value={getField(['Qualification', 'qualification'])} />
-                              </div>
-
-                              <div>
-                                <DetailRow label="Standart Working Day" value={getField(['Standart Working Day', 'Standard Working Day', 'standart_working_day', 'standard_working_day', 'standartworkingday', 'standardworkingday'])} />
-                                <DetailRow label="Department" value={selectedEmployee.dept} />
-                                <DetailRow label="Job Level" value={getField(['Job Level', 'job_level', 'level'])} />
-                                <DetailRow label="Join Date" value={getField(['Join Date', 'join_date', 'joindate', 'date_of_joining'])} />
-                                <DetailRow label="Months Since Join Date" value={getField(['Months Since Join Date', 'months_since_join_date', 'monthssincejoindate'])} />
-                                <DetailRow label="No Of Days Worked On 1st Month" value={getField(['No Of Days Worked On 1st Month', 'no_of_days_worked_on_1st_month', 'noofdaysworkedon1stmonth'])} />
-                                <DetailRow label="Status" value={selectedEmployee.status} />
-                                <DetailRow label="Employee Work Email" value={selectedEmployee.workEmail} />
-                                <DetailRow label="Direct Reporting Line" value={getField(['Direct Reporting Line', 'direct_reporting_line', 'reporting_line'])} />
-                                <DetailRow label="Line Manager" value={getField(['Line Manager', 'line_manager', 'manager'])} />
-                                <DetailRow label="Company" value={getField(['Company', 'Company Name', 'companyuid', 'company_uid'])} />
-                                <DetailRow label="Last Working Date" value={formatDisplayDate(selectedEmployee.lastWorkingDate)} />
-                              </div>
-                            </div>
-
-                            {/* Section: Leave Balance */}
-                            <div>
-                              <h5 className="text-xs sm:text-sm font-bold text-blue-600 mb-2">
-                                {t.secLeaveBalance}
-                              </h5>
-                              <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8">
-                                <div>
-                                  <DetailRow label="Annual Leave Balance" value={getField(['Annual Leave Balance', 'annual_leave_balance', 'Annual Leave', 'annual_leave', 'cuti_tahunan'])} />
-                                  <DetailRow label="Extra Off Balance" value={getField(['Extra Off Balance', 'extra_off_balance', 'Extra Off', 'extra_off'])} />
-                                </div>
-                                <div>
-                                  <DetailRow label="Day Off Payment Balance" value={getField(['Day Off Payment Balance', 'day_off_payment_balance', 'Day Off Payment', 'day_off_payment', 'dp'])} />
-                                </div>
-                              </div>
-                            </div>
-
-                            {/* Seluruh Kolom Lainnya dari employee_directory */}
-                            {unmappedDetails.length > 0 && (
-                              <div>
-                                <h5 className="text-xs sm:text-sm font-bold text-blue-600 mb-2">
-                                  Other Employee Records
-                                </h5>
-                                {renderTwoColItems(unmappedDetails)}
-                              </div>
-                            )}
-                          </div>
-                        );
-                      }
-
-                      if (activeDetailTab === 'bank') {
-                        return (
-                          <div className="space-y-6">
-                            {/* Bank Information Banner + Grid */}
-                            <div>
-                              <div className="bg-blue-50/90 border border-blue-100 rounded-lg px-3.5 py-2 mb-2">
-                                <h5 className="text-xs sm:text-sm font-bold text-gray-800">
-                                  {t.secBankInfo}
-                                </h5>
-                              </div>
-                              <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8">
-                                <div>
-                                  <DetailRow label="Bank Name" value={getField(['Bank Name', 'bank_name', 'bank'])} />
-                                  <DetailRow label="Bank Account Name" value={getField(['Bank Account Name', 'bank_account_name', 'account_name'])} />
-                                </div>
-                                <div>
-                                  <DetailRow label="Bank Code" value={getField(['Bank Code', 'bank_code'])} />
-                                  <DetailRow label="Bank Account Number" value={getField(['Bank Account Number', 'bank_account_number', 'account_number'])} />
-                                </div>
-                              </div>
-                            </div>
-
-                            {/* Section: Bpjs & Off-Boarding Checklist */}
-                            <div>
-                              <h5 className="text-xs sm:text-sm font-bold text-blue-600 mb-2">
-                                {t.secBpjs}
-                              </h5>
-                              <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8">
-                                <div>
-                                  <DetailRow label="Bpjs Ketenagakerjaan Number" value={getField(['Bpjs Ketenagakerjaan Number', 'bpjs_ketenagakerjaan_number', 'bpjs_tk'])} />
-                                  <DetailRow label="BPJS Ketenagakerjaan Off-Boarded" value={getField(['Have you off-boarded them for BPJS Ketenagakerjaan Status', 'bpjs_ketenagakerjaan_status', 'bpjs_tk_status'])} />
-                                </div>
-                                <div>
-                                  <DetailRow label="Bpjs Health Number" value={getField(['Bpjs Health Number', 'bpjs_health_number', 'bpjs_kesehatan_number', 'bpjs_kesehatan'])} />
-                                  <DetailRow label="BPJS Kesehatan Off-Boarded" value={getField(['Have you off-boarded them for BPJS Kesehatan Status', 'bpjs_kesehatan_status', 'bpjs_kes_status'])} />
-                                </div>
-                              </div>
-                            </div>
-
-                            {/* Section: Salary */}
-                            <div>
-                              <h5 className="text-xs sm:text-sm font-bold text-blue-600 mb-2">
-                                {t.secSalary}
-                              </h5>
-                              <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8">
-                                <div>
-                                  <DetailRow label="Basic Salary" value={formatRupiah(getField(['Basic Salary', 'basic_salary', 'gaji_pokok']))} />
-                                  <DetailRow label="Travel & Communication Allowance" value={formatRupiah(getField(['Travel & Communication Allowance', 'travel_communication_allowance', 'travel_allowance']))} />
-                                  <DetailRow label="Other Allowance" value={formatRupiah(getField(['Other Allowance', 'other_allowance']))} />
-                                </div>
-                                <div>
-                                  <DetailRow label="Position Allowance" value={formatRupiah(getField(['Position Allowance', 'position_allowance', 'tunjangan_jabatan']))} />
-                                  <DetailRow label="Meal Allowance" value={formatRupiah(getField(['Meal Allowance', 'meal_allowance', 'tunjangan_makan']))} />
-                                  <DetailRow label="Last Service Charge Paid" value={getField(['Have you paid the last Service charge?', 'Have you paid the last Service charge', 'paid_last_service_charge', 'service_charge_paid'])} />
-                                </div>
-                              </div>
-                            </div>
-
-                            {/* Section: Income Tax */}
-                            <div>
-                              <h5 className="text-xs sm:text-sm font-bold text-blue-600 mb-2">
-                                {t.secIncomeTax}
-                              </h5>
-                              <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8">
-                                <div>
-                                  <DetailRow label="Ter" value={getField(['Ter', 'TER', 'ter_category'])} />
-                                </div>
-                                <div>
-                                  <DetailRow label="Description Code" value={getField(['Description Code', 'description_code', 'ptkp', 'tax_code'])} />
-                                </div>
-                              </div>
-                            </div>
-
-                            {/* Kolom Benefit / Payroll Tambahan dari employee_directory */}
-                            {unmappedBank.length > 0 && (
-                              <div>
-                                <h5 className="text-xs sm:text-sm font-bold text-blue-600 mb-2">
-                                  Additional Benefit & Payroll Data
-                                </h5>
-                                {renderTwoColItems(unmappedBank)}
-                              </div>
-                            )}
-                          </div>
-                        );
-                      }
-
-                      return null;
-                    })()}
-
-                    {/* TAB 4: PAYSLIP */}
-                    {activeDetailTab === 'payslip' && (
-                      <div className="space-y-4">
-                        <h5 className="text-sm font-bold text-gray-900">
-                          {t.secPayslipList}
-                        </h5>
-
-                        {isLoadingPayslip ? (
-                          <div className="py-10 text-center text-xs text-gray-500">
-                            {t.loadingRec}
-                          </div>
-                        ) : payslipList.length === 0 ? (
-                          <div className="py-10 text-center text-xs text-gray-400 border border-dashed border-gray-200 rounded-xl italic">
-                            {t.noPayslip}
-                          </div>
-                        ) : (
-                          <div className="border border-gray-200 rounded-xl overflow-x-auto">
-                            <table className="w-full text-left border-collapse">
-                              <thead>
-                                <tr className="bg-slate-50 border-b border-gray-200 text-[11px] font-bold text-gray-600 uppercase tracking-wider">
-                                  <th className="py-3 px-4">NO</th>
-                                  <th className="py-3 px-4">PERIOD</th>
-                                  <th className="py-3 px-4">PAYROLL CUT OFF</th>
-                                  <th className="py-3 px-4">BASIC SALARY</th>
-                                  <th className="py-3 px-4">TOTAL EARNINGS</th>
-                                  <th className="py-3 px-4">TOTAL DEDUCTIONS</th>
-                                  <th className="py-3 px-4">TAKE HOME PAY</th>
-                                  <th className="py-3 px-4 text-center">ACTION</th>
-                                </tr>
-                              </thead>
-                              <tbody className="divide-y divide-gray-100 text-xs">
-                                {payslipList.map((ps, idx) => {
-                                  const period = getPropCaseInsensitive(ps, ['period', 'Period', 'payroll_period'], '-');
-                                  const cutOff = getPropCaseInsensitive(ps, ['payroll_cut_off', 'Payroll Cut Off', 'cut_off', 'cutoff_date'], '-');
-                                  const basic = formatRupiah(getPropCaseInsensitive(ps, ['basic_salary', 'Basic Salary'], '-'));
-                                  const earnings = formatRupiah(getPropCaseInsensitive(ps, ['total_earnings', 'Total Earnings', 'gross_salary'], '-'));
-                                  const deductions = formatRupiah(getPropCaseInsensitive(ps, ['total_deductions', 'Total Deductions', 'deductions'], '-'));
-                                  const thp = formatRupiah(getPropCaseInsensitive(ps, ['take_home_pay', 'Take Home Pay', 'net_salary'], '-'));
-
-                                  return (
-                                    <tr key={idx} className="hover:bg-slate-50/70 transition-colors">
-                                      <td className="py-3 px-4 text-gray-600">{idx + 1}</td>
-                                      <td className="py-3 px-4 font-bold text-gray-900 whitespace-nowrap">{period}</td>
-                                      <td className="py-3 px-4 text-gray-600 whitespace-nowrap">{cutOff}</td>
-                                      <td className="py-3 px-4 text-gray-800 whitespace-nowrap">{basic}</td>
-                                      <td className="py-3 px-4 font-semibold text-emerald-600 whitespace-nowrap">{earnings}</td>
-                                      <td className="py-3 px-4 font-semibold text-rose-600 whitespace-nowrap">{deductions}</td>
-                                      <td className="py-3 px-4 font-bold text-blue-600 whitespace-nowrap">{thp}</td>
-                                      <td className="py-3 px-4 text-center whitespace-nowrap">
-                                        <button
-                                          type="button"
-                                          onClick={() => setSelectedPayslipDetail(ps)}
-                                          className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-[11px] font-semibold transition cursor-pointer shadow-2xs"
-                                        >
-                                          {t.viewDetail}
-                                        </button>
-                                      </td>
-                                    </tr>
-                                  );
-                                })}
-                              </tbody>
-                            </table>
-                          </div>
-                        )}
-
-                        {/* Sub-card rincian payslip jika tombol View Detail diklik */}
-                        {selectedPayslipDetail && (
-                          <div className="mt-4 p-4 rounded-xl bg-slate-50 border border-blue-200 space-y-3">
-                            <div className="flex items-center justify-between">
-                              <span className="text-xs font-bold text-blue-700">
-                                Payslip Detail — {getPropCaseInsensitive(selectedPayslipDetail, ['period', 'Period'], '')}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => setSelectedPayslipDetail(null)}
-                                className="text-xs font-semibold text-gray-500 hover:text-gray-800 cursor-pointer"
-                              >
-                                {t.btnClose}
-                              </button>
-                            </div>
-                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                              {Object.entries(selectedPayslipDetail).map(([k, v]) => (
-                                <div key={k} className="bg-white p-2.5 rounded-lg border border-gray-100">
-                                  <p className="text-[10px] font-semibold text-gray-400">{formatColumnLabel(k)}</p>
-                                  <p className="text-xs font-bold text-gray-800 mt-0.5 break-words">
-                                    {v !== null && v !== undefined && String(v).trim() !== '' ? String(v) : '-'}
-                                  </p>
-                                </div>
-                              ))}
-                            </div>
-                          </div>
-                        )}
+                      <div className="w-full flex-1 flex items-end justify-center gap-1">
+                        <div
+                          style={{ height: `${lastPct}%` }}
+                          title={`${t.umkLastYearLabel} (${item.year}): ${formatRupiah(item.umkLast)}`}
+                          className="w-4 sm:w-5 bg-slate-400 hover:bg-slate-500 rounded-t-md transition-all"
+                        />
+                        <div
+                          style={{ height: `${nowPct}%` }}
+                          title={`${t.umkNowLabel} (${item.year}): ${formatRupiah(item.umkNow)}`}
+                          className="w-4 sm:w-5 bg-indigo-600 hover:bg-indigo-700 rounded-t-md transition-all"
+                        />
                       </div>
-                    )}
-                  </div>
-
-                  {/* Modal Footer */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5 border-t border-gray-100 bg-gray-50/50 shrink-0">
-                    {selectedEmployee.phone && selectedEmployee.phone !== '-' ? (
-                      <a
-                        href={formatWhatsappUrl(selectedEmployee.phone)}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-semibold transition inline-flex items-center gap-1.5 shadow-xs"
-                      >
-                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z" />
-                        </svg>
-                        <span>{t.chatWa} ({selectedEmployee.phone})</span>
-                      </a>
-                    ) : <div />}
-
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={handleCloseDetailModal}
-                        className="px-4 py-2 bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 rounded-xl text-xs font-semibold transition cursor-pointer"
-                      >
-                        {t.btnClose}
-                      </button>
+                      <span className="mt-2 text-xs font-bold text-gray-700">{item.year}</span>
                     </div>
-                  </div>
-                </>
-              )}
-            </div>
-
-            {/* Lightbox Enlarge Barcode */}
-            {isBarcodeEnlarged && (
-              <div
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setIsBarcodeEnlarged(false);
-                }}
-                className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4"
-              >
-                <div
-                  onClick={(e) => e.stopPropagation()}
-                  className="bg-white rounded-2xl p-6 max-w-sm w-full flex flex-col items-center shadow-2xl"
-                >
-                  <img src={qrSrc} alt="Enlarged Barcode" className="w-64 h-64 object-contain" />
-                  <p className="text-sm font-bold text-gray-900 mt-3">{selectedEmployee.name}</p>
-                  <p className="text-xs font-mono text-gray-500 mt-0.5">{selectedEmployee.empId}</p>
-                  <button
-                    type="button"
-                    onClick={() => setIsBarcodeEnlarged(false)}
-                    className="mt-4 px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold cursor-pointer"
-                  >
-                    {t.btnClose}
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        );
-      })()}
-
-      {/* Modal Add Employee - Menampilkan Semua Kolom dari employee_directory dalam 3 Tab */}
-      {isAddModalOpen && (() => {
-        const allAvailableCols = editableColumns;
-
-        const findAddColKey = (candidates) => {
-          for (const cand of candidates) {
-            const normCand = cand.toLowerCase().replace(/[^a-z0-9]/g, '');
-            const found = allAvailableCols.find(k => k.toLowerCase().replace(/[^a-z0-9]/g, '') === normCand);
-            if (found) return found;
-          }
-          return null;
-        };
-
-        const renderAddFieldByKey = (colKey, fallbackLabel = null) =>
-          renderStructuredFormField({
-            colKey,
-            fallbackLabel,
-            formState: dynamicForm,
-            setFormState: setDynamicForm,
-            allCols: allAvailableCols
-          });
-
-                const personalMainDefs = [
-          { label: 'Full Name', cands: ['name', 'nama', 'fullname', 'full_name'] },
-          { label: 'Known As', cands: ['Known As', 'known_as', 'knownas', 'nickname'] },
-          { label: 'Personal Email', cands: ['Personal Email', 'personal_email', 'email', 'Email'] },
-                  { label: 'Nationality', cands: ['Nationality', 'nationality', 'kewarganegaraan'] },
-          { label: 'Phone Number', cands: ['Phone Number', 'phone_number', 'phone', 'telepon'] },
-          { label: 'Gender', cands: ['Gender', 'gender', 'jenis_kelamin'] },
-          { label: 'Date of Birth', cands: ['Date of Birth', 'date_of_birth', 'dob', 'birth_date'] },
-          { label: 'Place of Birth', cands: ['Place of Birth', 'place_of_birth', 'birth_place'] },
-          { label: 'Religion', cands: ['Religion', 'religion', 'agama'] },
-          { label: 'Blood Type', cands: ['Blood Type', 'blood_type', 'golongan_darah'] },
-          { label: 'Marital Status', cands: ['Marital Status', 'marital_status', 'maritalstatus'] },
-          { label: 'Residential Address', cands: ['Residential Address', 'residential_address', 'address'] },
-          { label: 'Size T-Shirt', cands: ['Size T-Shirt', 'size_t_shirt', 'tshirt_size', 'size_tshirt'] },
-          { label: 'Size Shoes', cands: ['Size Shoes', 'size_shoes', 'shoe_size'] },
-          { label: 'Education Level', cands: ['Education Level', 'education_level', 'education'] },
-        ];
-
-        const personalIdCardDefs = [
-          { label: 'KTP Number', cands: ['KTP Number', 'ktp_number', 'nik', 'id_card_number'] },
-          { label: 'KK Number', cands: ['KK Number', 'kk_number', 'family_card_number'] },
-          { label: 'Citizen ID Address', cands: ['Citizen ID Address', 'citizen_id_address', 'ktp_address'] },
-          { label: 'NPWP Number', cands: ['NPWP Number', 'npwp_number', 'npwp'] },
-          { label: 'NPWP Address', cands: ['NPWP Address', 'npwp_address'] },
-        ];
-
-        const personalEmergencyDefs = [
-          { label: 'Emergency Contact Name', cands: ['Emergency Contact Name', 'emergency_contact_name', 'emergency_name'] },
-          { label: 'Emergency Relationship', cands: ['Emergency Relationship', 'emergency_relationship', 'relationship'] },
-          { label: 'Emergency Contact Number', cands: ['Emergency Contact Number', 'emergency_contact_number', 'emergency_phone'] },
-        ];
-
-        const detailsMainDefs = [
-          { label: 'Employee ID', cands: ['Employee ID', 'employee_id', 'employeeid', 'id'] },
-          { label: 'Standart Working Day', cands: ['Standart Working Day', 'Standard Working Day', 'standart_working_day', 'standard_working_day', 'standartworkingday', 'standardworkingday'] },
-          { label: 'Job Structure ID', cands: ['Job Structure ID', 'job_structure_id', 'jobstructureid', 'structure_id'] },
-          { label: 'Department', cands: ['Department', 'department', 'dept'] },
-          { label: 'Job Title', cands: ['Job Title', 'job_title', 'position'] },
-          { label: 'Job Level', cands: ['Job Level', 'job_level', 'level'] },
-          { label: 'Job Grade', cands: ['Job Grade', 'job_grade', 'grade'] },
-          { label: 'Join Date', cands: ['Join Date', 'join_date', 'joindate', 'date_of_joining'] },
-          { label: 'Employee Type', cands: ['Employee Type', 'employee_type', 'employeetype', 'type', 'employment_type'] },
-          { label: 'Months Since Join Date', cands: ['Months Since Join Date', 'months_since_join_date', 'monthssincejoindate'] },
-          { label: 'Job Description', cands: ['Job Description', 'job_description', 'job_desc'] },
-          { label: 'No Of Days Worked On 1st Month', cands: ['No Of Days Worked On 1st Month', 'no_of_days_worked_on_1st_month', 'noofdaysworkedon1stmonth'] },
-          { label: 'Qualification', cands: ['Qualification', 'qualification'] },
-          { label: 'Status', cands: ['Status', 'status', 'STATUS'] },
-          { label: 'Employee Work Email', cands: ['Employee work email', 'work_email', 'work email'] },
-          { label: 'Direct Reporting Line', cands: ['Direct Reporting Line', 'direct_reporting_line', 'reporting_line'] },
-          { label: 'Line Manager', cands: ['Line Manager', 'line_manager', 'manager'] },
-          { label: 'Company', cands: ['Company', 'Company Name', 'companyuid', 'company_uid'] },
-          { label: 'Last Working Date', cands: ['Last Working Date', 'last_working_date', 'last working date', 'lastworkingdate', 'Last Working Day'] },
-        ];
-
-        const detailsLeaveDefs = [
-          { label: 'Annual Leave Balance', cands: ['Annual Leave Balance', 'annual_leave_balance', 'Annual Leave', 'annual_leave', 'cuti_tahunan'] },
-          { label: 'Day Off Payment Balance', cands: ['Day Off Payment Balance', 'day_off_payment_balance', 'Day Off Payment', 'day_off_payment', 'dp'] },
-          { label: 'Extra Off Balance', cands: ['Extra Off Balance', 'extra_off_balance', 'Extra Off', 'extra_off'] },
-        ];
-
-        const bankInfoDefs = [
-          { label: 'Bank Name', cands: ['Bank Name', 'bank_name', 'bank'] },
-          { label: 'Bank Code', cands: ['Bank Code', 'bank_code'] },
-          { label: 'Bank Account Name', cands: ['Bank Account Name', 'bank_account_name', 'account_name'] },
-          { label: 'Bank Account Number', cands: ['Bank Account Number', 'bank_account_number', 'account_number'] },
-        ];
-
-        const bankBpjsDefs = [
-          { label: 'Bpjs Ketenagakerjaan Number', cands: ['Bpjs Ketenagakerjaan Number', 'bpjs_ketenagakerjaan_number', 'bpjs_tk'] },
-          { label: 'Bpjs Health Number', cands: ['Bpjs Health Number', 'bpjs_health_number', 'bpjs_kesehatan_number', 'bpjs_kesehatan'] },
-          { label: 'BPJS Ketenagakerjaan Off-Boarded', cands: ['Have you off-boarded them for BPJS Ketenagakerjaan Status', 'bpjs_ketenagakerjaan_status', 'bpjs_tk_status'] },
-          { label: 'BPJS Kesehatan Off-Boarded', cands: ['Have you off-boarded them for BPJS Kesehatan Status', 'bpjs_kesehatan_status', 'bpjs_kes_status'] },
-        ];
-
-        const bankSalaryDefs = [
-          { label: 'Basic Salary', cands: ['Basic Salary', 'basic_salary', 'gaji_pokok'] },
-          { label: 'Position Allowance', cands: ['Position Allowance', 'position_allowance', 'tunjangan_jabatan'] },
-          { label: 'Travel & Communication Allowance', cands: ['Travel & Communication Allowance', 'travel_communication_allowance', 'travel_allowance'] },
-          { label: 'Meal Allowance', cands: ['Meal Allowance', 'meal_allowance', 'tunjangan_makan'] },
-          { label: 'Other Allowance', cands: ['Other Allowance', 'other_allowance'] },
-          { label: 'Last Service Charge Paid', cands: ['Have you paid the last Service charge?', 'Have you paid the last Service charge', 'paid_last_service_charge', 'service_charge_paid'] },
-        ];
-
-        const bankTaxDefs = [
-          { label: 'Ter', cands: ['Ter', 'TER', 'ter_category'] },
-          { label: 'Description Code', cands: ['Description Code', 'description_code', 'ptkp', 'tax_code'] },
-        ];
-
-        const usedAddKeys = new Set();
-        const mapAddDefsToKeys = (defs) => {
-          const mapped = [];
-          defs.forEach(d => {
-            const key = findAddColKey(d.cands);
-            if (key && !usedAddKeys.has(key)) {
-              usedAddKeys.add(key);
-              mapped.push({ key, label: d.label });
-            }
-          });
-          return mapped;
-        };
-
-        const addPersonalMain = mapAddDefsToKeys(personalMainDefs);
-        const addPersonalIdCard = mapAddDefsToKeys(personalIdCardDefs);
-        const addPersonalEmergency = mapAddDefsToKeys(personalEmergencyDefs);
-        const addDetailsMain = mapAddDefsToKeys(detailsMainDefs);
-        const addDetailsLeave = mapAddDefsToKeys(detailsLeaveDefs);
-        const addBankInfo = mapAddDefsToKeys(bankInfoDefs);
-        const addBankBpjs = mapAddDefsToKeys(bankBpjsDefs);
-        const addBankSalary = mapAddDefsToKeys(bankSalaryDefs);
-        const addBankTax = mapAddDefsToKeys(bankTaxDefs);
-
-        const extraAddPersonal = [];
-        const extraAddBank = [];
-        const extraAddDetails = [];
-
-        allAvailableCols.forEach(col => {
-          if (usedAddKeys.has(col)) return;
-          const norm = col.toLowerCase().replace(/[^a-z0-9]/g, '');
-          if (
-            norm.includes('bank') || norm.includes('salary') || norm.includes('allowance') ||
-            norm.includes('bpjs') || norm.includes('tax') || norm.includes('ter') ||
-            norm.includes('benefit') || norm.includes('ptkp') || norm.includes('npwp') ||
-            norm.includes('servicecharge') || norm.includes('payroll') || norm.includes('wage') ||
-            norm.includes('incentive') || norm.includes('bonus')
-          ) {
-            extraAddBank.push(col);
-          } else if (
-            norm.includes('ktp') || norm.includes('kk') || norm.includes('birth') ||
-            norm.includes('address') || norm.includes('emergency') || norm.includes('religion') ||
-            norm.includes('marital') || norm.includes('gender') || norm.includes('blood') ||
-            norm.includes('education') || norm.includes('shirt') || norm.includes('shoe') ||
-            norm.includes('personal') || norm.includes('phone') || norm.includes('family') ||
-            norm.includes('spouse') || norm.includes('child') || norm.includes('nationality') ||
-            norm.includes('citizen')
-          ) {
-            extraAddPersonal.push(col);
-          } else {
-            extraAddDetails.push(col);
-          }
-        });
-
-        const reorderAddExtra = (arr, targetNorms, anchorNorms) => {
-          const targetIdx = arr.findIndex(k => targetNorms.includes(k.toLowerCase().replace(/[^a-z0-9]/g, '')));
-          if (targetIdx === -1) return;
-          const [targetCol] = arr.splice(targetIdx, 1);
-          const anchorIdx = arr.findIndex(k => anchorNorms.includes(k.toLowerCase().replace(/[^a-z0-9]/g, '')));
-          if (anchorIdx !== -1) {
-            arr.splice(anchorIdx + 1, 0, targetCol);
-          } else {
-            arr.push(targetCol);
-          }
-        };
-        reorderAddExtra(extraAddDetails, ['refresh'], ['createddate', 'createdat']);
-        reorderAddExtra(extraAddDetails, ['eligibleforthr', 'eligiblethr'], ['superadmin', 'issuperadmin']);
-
-        return (
-          <div 
-            onClick={() => !isSaving && setIsAddModalOpen(false)}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-3 sm:p-4"
-          >
-            <div 
-              onClick={(e) => e.stopPropagation()}
-              className="bg-white rounded-2xl shadow-xl border border-gray-200 w-full max-w-4xl overflow-hidden flex flex-col max-h-[90vh]"
-            >
-              {/* Modal Header */}
-              <div className="flex items-center justify-between px-5 py-3.5 border-b border-gray-100 bg-slate-50/70 shrink-0">
-                <div>
-                  <h4 className="text-base font-bold text-gray-900">{t.modalTitle}</h4>
-                  <p className="text-[11px] text-gray-500 mt-0.5">
-                    {t.modalSubtitle} <span className="font-mono font-semibold text-gray-700">{activeTableName}</span> ({allAvailableCols.length} kolom)
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setIsAddModalOpen(false)}
-                  disabled={isSaving}
-                  className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition cursor-pointer disabled:opacity-50"
-                >
-                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12" />
-                  </svg>
-                </button>
+                  );
+                })}
               </div>
 
-              <form onSubmit={handleSaveEmployee} className="flex flex-col overflow-hidden flex-1">
-                {/* Add Mode Navigation Tabs (Personal Information | Employee Details | Bank & Benefit) */}
-                <div className="flex items-center border-b border-gray-200 px-5 overflow-x-auto bg-white shrink-0">
-                  {[
-                    { id: 'personal', label: t.tabPersonalInfo },
-                    { id: 'details', label: t.tabEmpDetails },
-                    { id: 'bank', label: t.tabBankBenefit },
-                  ].map(tab => {
-                    const active = activeAddTab === tab.id;
-                    return (
-                      <button
-                        key={tab.id}
-                        type="button"
-                        onClick={() => setActiveAddTab(tab.id)}
-                        className={`px-4 py-3 text-xs sm:text-sm whitespace-nowrap border-b-2 transition-colors cursor-pointer ${
-                          active
-                            ? 'border-blue-600 text-blue-600 font-bold'
-                            : 'border-transparent text-gray-600 font-semibold hover:text-gray-900'
-                        }`}
-                      >
-                        {tab.label}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {/* Add Tab Content */}
-                <div className="p-5 sm:p-6 overflow-y-auto flex-1 space-y-6">
-                  {formError && (
-                    <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-medium">
-                      {formError}
-                    </div>
-                  )}
-
-                  {activeAddTab === 'personal' && (
-                    <div className="space-y-6">
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                        {addPersonalMain.map(item => renderAddFieldByKey(item.key, item.label))}
-                      </div>
-
-                      {addPersonalIdCard.length > 0 && (
-                        <div>
-                          <h5 className="text-xs sm:text-sm font-bold text-blue-600 mb-3">
-                            {t.secIdCard}
-                          </h5>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                            {addPersonalIdCard.map(item => renderAddFieldByKey(item.key, item.label))}
-                          </div>
-                        </div>
-                      )}
-
-                      {addPersonalEmergency.length > 0 && (
-                        <div>
-                          <h5 className="text-xs sm:text-sm font-bold text-blue-600 mb-3">
-                            {t.secEmergencyContact}
-                          </h5>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                            {addPersonalEmergency.map(item => renderAddFieldByKey(item.key, item.label))}
-                          </div>
-                        </div>
-                      )}
-
-                      {extraAddPersonal.length > 0 && (
-                        <div>
-                          <h5 className="text-xs sm:text-sm font-bold text-blue-600 mb-3">
-                            Additional Personal Data
-                          </h5>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                            {extraAddPersonal.map(col => renderAddFieldByKey(col))}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {activeAddTab === 'details' && (
-                    <div className="space-y-6">
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                        {addDetailsMain.map(item => renderAddFieldByKey(item.key, item.label))}
-                      </div>
-
-                      {addDetailsLeave.length > 0 && (
-                        <div>
-                          <h5 className="text-xs sm:text-sm font-bold text-blue-600 mb-3">
-                            {t.secLeaveBalance}
-                          </h5>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-                            {addDetailsLeave.map(item => renderAddFieldByKey(item.key, item.label))}
-                          </div>
-                        </div>
-                      )}
-
-                      {extraAddDetails.length > 0 && (
-                        <div>
-                          <h5 className="text-xs sm:text-sm font-bold text-blue-600 mb-3">
-                            Other Employee Records
-                          </h5>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                            {extraAddDetails.map(col => renderAddFieldByKey(col))}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {activeAddTab === 'bank' && (
-                    <div className="space-y-6">
-                      {addBankInfo.length > 0 && (
-                        <div>
-                          <div className="bg-blue-50/90 border border-blue-100 rounded-lg px-3.5 py-2 mb-3">
-                            <h5 className="text-xs sm:text-sm font-bold text-gray-800">
-                              {t.secBankInfo}
-                            </h5>
-                          </div>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                            {addBankInfo.map(item => renderAddFieldByKey(item.key, item.label))}
-                          </div>
-                        </div>
-                      )}
-
-                      {addBankBpjs.length > 0 && (
-                        <div>
-                          <h5 className="text-xs sm:text-sm font-bold text-blue-600 mb-3">
-                            {t.secBpjs}
-                          </h5>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                            {addBankBpjs.map(item => renderAddFieldByKey(item.key, item.label))}
-                          </div>
-                        </div>
-                      )}
-
-                      {addBankSalary.length > 0 && (
-                        <div>
-                          <h5 className="text-xs sm:text-sm font-bold text-blue-600 mb-3">
-                            {t.secSalary}
-                          </h5>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                            {addBankSalary.map(item => renderAddFieldByKey(item.key, item.label))}
-                          </div>
-                        </div>
-                      )}
-
-                      {addBankTax.length > 0 && (
-                        <div>
-                          <h5 className="text-xs sm:text-sm font-bold text-blue-600 mb-3">
-                            {t.secIncomeTax}
-                          </h5>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                            {addBankTax.map(item => renderAddFieldByKey(item.key, item.label))}
-                          </div>
-                        </div>
-                      )}
-
-                      {extraAddBank.length > 0 && (
-                        <div>
-                          <h5 className="text-xs sm:text-sm font-bold text-blue-600 mb-3">
-                            Additional Benefit & Payroll Data
-                          </h5>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                            {extraAddBank.map(col => renderAddFieldByKey(col))}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                {/* Add Footer */}
-                <div className="flex justify-end gap-2 px-5 py-3.5 border-t border-gray-100 bg-gray-50/50 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setIsAddModalOpen(false)}
-                    disabled={isSaving}
-                    className="px-4 py-2 bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 rounded-xl text-xs font-semibold transition cursor-pointer disabled:opacity-50"
-                  >
-                    {t.btnCancel}
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={isSaving}
-                    className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold transition shadow-xs cursor-pointer disabled:opacity-50"
-                  >
-                    {isSaving ? t.btnSaving : t.btnSave}
-                  </button>
-                </div>
-              </form>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                {umkTrendData.slice(-4).map((item) => (
+                  <div key={item.year} className="bg-indigo-50/50 border border-indigo-100 rounded-xl px-2.5 py-1.5 text-[11px] flex items-center justify-between gap-2">
+                    <span className="font-bold text-gray-800">{item.year}</span>
+                    <span className="text-gray-700 truncate">
+                      {formatRupiah(item.umkLast)} → <strong className="text-indigo-700">{formatRupiah(item.umkNow)}</strong>
+                    </span>
+                  </div>
+                ))}
+              </div>
             </div>
+          )}
+        </div>
+      </div>
+
+      {/* 4. List Semua Structure Salary dari Database salary_structure */}
+      <div className="border border-gray-200 rounded-2xl overflow-hidden bg-white">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 bg-slate-50 border-b border-gray-200">
+          <h4 className="text-sm font-bold text-gray-900">{t.listTitle}</h4>
+          <span className="text-xs text-gray-600 font-medium">
+            {t.totalRows} <strong className="text-gray-900">{filteredSalaries.length}</strong>
+          </span>
+        </div>
+
+        {filteredSalaries.length === 0 ? (
+          <div className="p-8 text-center text-xs sm:text-sm text-gray-400 italic">{t.noData}</div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-slate-100/80 border-b border-gray-200 text-[11px] font-bold text-gray-700 uppercase tracking-wider">
+                  <th className="py-3 px-3 whitespace-nowrap">{t.colSalaryId}</th>
+                  <th className="py-3 px-3 whitespace-nowrap">{t.colCompany}</th>
+                  <th className="py-3 px-3 whitespace-nowrap">{t.colYear}</th>
+                  <th className="py-3 px-3 whitespace-nowrap">{t.colJobLevel}</th>
+                  <th className="py-3 px-3 whitespace-nowrap">{t.colJobGrade}</th>
+                  <th className="py-3 px-3 whitespace-nowrap text-right">{t.colMin}</th>
+                  <th className="py-3 px-3 whitespace-nowrap text-right">{t.colMedium}</th>
+                  <th className="py-3 px-3 whitespace-nowrap text-right">{t.colMax}</th>
+                  <th className="py-3 px-3 whitespace-nowrap text-right">{t.colTravelComm}</th>
+                  <th className="py-3 px-3 whitespace-nowrap text-right">{t.colMeal}</th>
+                  <th className="py-3 px-3 whitespace-nowrap text-right">{t.colUmkLast}</th>
+                  <th className="py-3 px-3 whitespace-nowrap text-right">{t.colUmkNow}</th>
+                  <th className="py-3 px-3 whitespace-nowrap text-right">{t.colPctUp}</th>
+                  <th className="py-3 px-3 whitespace-nowrap text-right">{t.colLastMin}</th>
+                  <th className="py-3 px-3 whitespace-nowrap text-right">{t.colLastMedium}</th>
+                  <th className="py-3 px-3 whitespace-nowrap text-right">{t.colLastMax}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100 text-xs">
+                {filteredSalaries.map((row) => (
+                  <tr key={row._key} className="hover:bg-blue-50/40 transition-colors">
+                    <td className="py-2.5 px-3 font-mono text-[11px] font-semibold text-gray-800 whitespace-nowrap">{row.salaryId}</td>
+                    <td className="py-2.5 px-3 text-gray-700 whitespace-nowrap">{row.company}</td>
+                    <td className="py-2.5 px-3 font-semibold text-gray-800 whitespace-nowrap">{row.year}</td>
+                    <td className="py-2.5 px-3 text-gray-700 whitespace-nowrap">{row.jobLevel}</td>
+                    <td className="py-2.5 px-3 whitespace-nowrap">
+                      <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-700 font-semibold border border-blue-100 text-[11px]">
+                        {row.jobGrade}
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-medium text-gray-800 whitespace-nowrap">{formatRupiah(row.min)}</td>
+                    <td className="py-2.5 px-3 text-right font-bold text-gray-900 whitespace-nowrap">{formatRupiah(row.medium)}</td>
+                    <td className="py-2.5 px-3 text-right font-medium text-gray-800 whitespace-nowrap">{formatRupiah(row.max)}</td>
+                    <td className="py-2.5 px-3 text-right text-gray-700 whitespace-nowrap">{formatRupiah(row.travelComm)}</td>
+                    <td className="py-2.5 px-3 text-right text-gray-700 whitespace-nowrap">{formatRupiah(row.mealAllowance)}</td>
+                    <td className="py-2.5 px-3 text-right text-gray-600 whitespace-nowrap">{formatRupiah(row.umkLastYear)}</td>
+                    <td className="py-2.5 px-3 text-right font-semibold text-indigo-700 whitespace-nowrap">{formatRupiah(row.umkNow)}</td>
+                    <td className="py-2.5 px-3 text-right font-bold text-emerald-600 whitespace-nowrap">{formatPercent(row.prosentaseUp)}</td>
+                    <td className="py-2.5 px-3 text-right text-gray-600 whitespace-nowrap">{formatRupiah(row.lastMin)}</td>
+                    <td className="py-2.5 px-3 text-right text-gray-600 whitespace-nowrap">{formatRupiah(row.lastMedium)}</td>
+                    <td className="py-2.5 px-3 text-right text-gray-600 whitespace-nowrap">{formatRupiah(row.lastMax)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
-        );
-      })()}
+        )}
+      </div>
     </div>
   );
 }
