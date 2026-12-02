@@ -21,6 +21,7 @@ import {
 import { supabase } from '../lib/supabase';
 
 const TABLE_EMPLOYEES = ['employee_directory', 'employee directory', 'Employee Directory', 'employees'];
+const TABLE_CONTRACTS = ['contracts', 'Contracts', 'contract', 'Contract', 'employee_contracts', 'employee_contract'];
 
 const formatWhatsappUrl = (phone) => {
   if (!phone || phone === '-') return '#';
@@ -73,6 +74,9 @@ export default function HumanResourcesDashboard() {
     clickToView: 'Klik untuk lihat daftar',
     offBoardingTitle: 'Resign / Off-Boarding',
     lastWorkingDay: 'Hari Kerja Terakhir',
+    expContractTitle: 'Kontrak Berakhir (< 3 Bulan)',
+    contractEndDate: 'Tanggal Berakhir',
+    noExpContract: 'Tidak ada kontrak yang berakhir dalam kurang dari 3 bulan.',
     chatWa: 'Chat via WhatsApp',
     genderTitle: 'Komposisi Gender (Karyawan Aktif)',
     maleLabel: 'Laki-laki (Male)',
@@ -95,6 +99,9 @@ export default function HumanResourcesDashboard() {
     clickToView: 'Click to view list',
     offBoardingTitle: 'Resign / Off-Boarding',
     lastWorkingDay: 'Last Working Day',
+    expContractTitle: 'Expiring Contracts (< 3 Months)',
+    contractEndDate: 'End Date',
+    noExpContract: 'No contracts expiring in less than 3 months.',
     chatWa: 'Chat via WhatsApp',
     genderTitle: 'Gender Composition (Active)',
     maleLabel: 'Male',
@@ -106,6 +113,7 @@ export default function HumanResourcesDashboard() {
   };
 
   const [employees, setEmployees] = useState([]);
+  const [contractsList, setContractsList] = useState([]);
   const [leaveRequests, setLeaveRequests] = useState([]);
   const [publicHolidays, setPublicHolidays] = useState([]);
   const [calDate, setCalDate] = useState(new Date());
@@ -285,6 +293,24 @@ export default function HumanResourcesDashboard() {
 
         setLeaveRequests(companyLeaves);
       }
+
+      // 4. Ambil data kontrak dari tabel contracts (sesuai company user login)
+      let rawContracts = [];
+      for (const cTbl of TABLE_CONTRACTS) {
+        const { data: cData, error: cErr } = await supabase.from(cTbl).select('*').limit(5000);
+        if (!cErr && Array.isArray(cData)) {
+          rawContracts = cData;
+          break;
+        }
+      }
+
+      const filteredContracts = rawContracts.filter(item => {
+        const cComp = normalizeText(
+          getCleanProp(item, ['company', 'Company', 'Company Name', 'company_name', 'companyuid', 'company_uid', 'company_id'])
+        );
+        return userCompany !== '' && cComp === userCompany;
+      });
+      setContractsList(filteredContracts);
     } catch (err) {
       console.warn('Gagal mengambil data analitik HR:', err);
     } finally {
@@ -315,6 +341,178 @@ export default function HumanResourcesDashboard() {
       return pDate && pDate.getMonth() === curMonth && pDate.getFullYear() === curYear;
     });
   }, [employees]);
+
+  // Daftar Kontrak yang [End Date] < 3 bulan dari sekarang (company sama dengan user login)
+  const expiringContracts = useMemo(() => {
+    if (!contractsList || contractsList.length === 0) return [];
+
+    const parseContractDate = (val) => {
+      if (!val || val === '-') return null;
+      const str = String(val).trim();
+      if (!str) return null;
+
+      const mIso = str.match(/^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})/);
+      if (mIso) {
+        return new Date(parseInt(mIso[1], 10), parseInt(mIso[2], 10) - 1, parseInt(mIso[3], 10));
+      }
+
+      const mMon = str.match(/^(\d{1,2})[-\/\s]([A-Za-z]{3,})[-\/\s](\d{4})/);
+      if (mMon) {
+        const monthNames = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+        const mIdx = monthNames.indexOf(mMon[2].slice(0, 3).toLowerCase());
+        if (mIdx !== -1) {
+          return new Date(parseInt(mMon[3], 10), mIdx, parseInt(mMon[1], 10));
+        }
+      }
+
+      const mSlash = str.match(/^(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})/);
+      if (mSlash) {
+        const p1 = parseInt(mSlash[1], 10);
+        const p2 = parseInt(mSlash[2], 10);
+        const y = parseInt(mSlash[3], 10);
+        if (p2 > 12 && p1 <= 12) {
+          return new Date(y, p1 - 1, p2);
+        }
+        return new Date(y, p2 - 1, p1);
+      }
+
+      const parsed = new Date(str);
+      if (!isNaN(parsed.getTime())) {
+        return new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate());
+      }
+      return null;
+    };
+
+    const formatContractDate = (dateVal) => {
+      if (!dateVal || dateVal === '-') return '-';
+      const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+      const dObj = parseContractDate(dateVal);
+      if (dObj && !isNaN(dObj.getTime())) {
+        const day = String(dObj.getDate()).padStart(2, '0');
+        const month = months[dObj.getMonth()];
+        const year = dObj.getFullYear();
+        return `${day}/${month}/${year}`;
+      }
+      return String(dateVal).trim();
+    };
+
+    const userCompany = normalizeText(
+      getCleanProp(currentUser, ['company', 'Company Name', 'companyuid', 'company_uid', 'company_id'])
+    );
+    if (!userCompany) return [];
+
+    const now = new Date();
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const threeMonthsFromNow = new Date(now.getFullYear(), now.getMonth() + 3, now.getDate());
+    const defaultAvatar = 'https://cdn-icons-png.flaticon.com/128/1077/1077063.png';
+    const closedStatuses = ['expired', 'end contract', 'inactive', 'renewed', 'completed', 'terminated', 'cancelled', 'canceled', 'tidak aktif', 'selesai'];
+
+    const latestByEmpKey = new Map();
+
+    contractsList.forEach((contract, idx) => {
+      const cComp = normalizeText(
+        getCleanProp(contract, ['company', 'Company', 'Company Name', 'company_name', 'companyuid', 'company_uid', 'company_id'])
+      );
+      if (cComp !== userCompany) return;
+
+      const cStatus = getCleanProp(contract, ['Status', 'status', 'Contract Status', 'contract_status'], '').toLowerCase();
+      if (cStatus && closedStatuses.includes(cStatus)) return;
+
+      const cEmpId = getCleanProp(contract, ['Employee ID', 'employee_id', 'employeeid', 'emp_id', 'employee_uid', 'Employee', 'employee', 'user_uid'], '');
+      const cEmail = getCleanProp(contract, ['Email', 'email', 'Personal Email', 'personal_email', 'Employee work email', 'work_email', 'work email', 'employee_email'], '');
+      const cName = getCleanProp(contract, ['Employee Name', 'employee_name', 'Full Name', 'fullname', 'full_name', 'Name', 'name', 'nama'], '');
+
+      const matchedEmp = employees.find(emp => {
+        const eId = normalizeText(emp.empId);
+        const eMail = normalizeText(emp.email);
+        const eWorkMail = normalizeText(emp.workEmail);
+        const eName = normalizeText(emp.name);
+
+        const tId = normalizeText(cEmpId);
+        const tEmail = normalizeText(cEmail);
+        const tName = normalizeText(cName);
+
+        if (tId && tId !== '-' && (eId === tId || eMail === tId || eWorkMail === tId || eName === tId)) {
+          return true;
+        }
+        if (tEmail && (eMail === tEmail || eWorkMail === tEmail)) {
+          return true;
+        }
+        if (tName && eName === tName) {
+          return true;
+        }
+        return false;
+      });
+
+      if (matchedEmp) {
+        const empStatusClean = matchedEmp.status.toLowerCase().replace(/[\s_-]/g, '');
+        if (empStatusClean === 'inactive' || empStatusClean === 'offboarding') {
+          return;
+        }
+      }
+
+      const endDateRaw = getCleanProp(
+        contract,
+        ['End Date', 'end_date', 'enddate', 'Contract End Date', 'contract_end_date', 'end date', 'tanggal_berakhir', 'tgl_berakhir'],
+        ''
+      );
+      const startDateRaw = getCleanProp(
+        contract,
+        ['Start Date', 'start_date', 'startdate', 'Contract Start Date', 'contract_start_date', 'start date'],
+        ''
+      );
+      const parsedEnd = parseContractDate(endDateRaw);
+      const parsedStart = parseContractDate(startDateRaw);
+
+      const groupKey = matchedEmp
+        ? `emp_${matchedEmp.empId !== '-' ? matchedEmp.empId : matchedEmp.name}`
+        : `raw_${normalizeText(cEmpId || cEmail || cName || String(idx))}`;
+
+      const candidate = {
+        contract,
+        matchedEmp,
+        endDateFormatted: formatContractDate(endDateRaw),
+        parsedEnd,
+        parsedStart,
+        cName
+      };
+
+      const existing = latestByEmpKey.get(groupKey);
+      if (!existing) {
+        latestByEmpKey.set(groupKey, candidate);
+      } else {
+        const candEndTime = parsedEnd ? parsedEnd.getTime() : (parsedStart ? parsedStart.getTime() + 315360000000 : 0);
+        const existEndTime = existing.parsedEnd ? existing.parsedEnd.getTime() : (existing.parsedStart ? existing.parsedStart.getTime() + 315360000000 : 0);
+        if (candEndTime >= existEndTime) {
+          latestByEmpKey.set(groupKey, candidate);
+        }
+      }
+    });
+
+    const results = [];
+    latestByEmpKey.forEach(({ contract, matchedEmp, endDateFormatted, parsedEnd, cName }) => {
+      if (!parsedEnd || isNaN(parsedEnd.getTime())) return;
+      if (parsedEnd < threeMonthsFromNow) {
+        const name = matchedEmp?.name || cName || getCleanProp(contract, ['Employee ID', 'employee_id'], 'Employee');
+        const jobTitle = matchedEmp?.jobTitle && matchedEmp.jobTitle !== '-'
+          ? matchedEmp.jobTitle
+          : getCleanProp(contract, ['Job Title', 'job_title', 'position', 'jabatan'], '-');
+        const photo = matchedEmp?.photo || getCleanProp(contract, ['link', 'Link', 'photo', 'avatar'], defaultAvatar);
+        const phone = matchedEmp?.phone || getCleanProp(contract, ['Phone Number', 'phone_number', 'phone', 'telepon', 'no hp'], '-');
+
+        results.push({
+          name,
+          jobTitle,
+          photo,
+          phone,
+          endDate: endDateFormatted,
+          endDateObj: parsedEnd
+        });
+      }
+    });
+
+    return results.sort((a, b) => a.endDateObj - b.endDateObj);
+  }, [contractsList, employees, currentUser]);
 
   // Kalkulasi KPI Utama: Active, Off-Boarding, Male, Female
   const summaryStats = useMemo(() => {
@@ -710,59 +908,121 @@ export default function HumanResourcesDashboard() {
             </div>
           )}
 
-          {/* ROW 2: Grafik Donut Male & Female */}
-          <div className="bg-white rounded-3xl p-5 border border-gray-100 shadow-xs flex flex-col justify-between">
-            <div className="flex items-center justify-between mb-3">
-              <h3 className="text-xs font-bold text-gray-800 flex items-center gap-1.5">
-                <PieChart className="w-4 h-4 text-[#5558E3]" />
-                <span>{t.genderTitle}</span>
-              </h3>
-              <span className="text-[11px] font-bold text-gray-400">
-                Total: {summaryStats.maleCount + summaryStats.femaleCount}
-              </span>
+          {/* ROW 2: Gender Composition & Expiring Contracts (< 3 Months) */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
+            {/* Grafik Donut Male & Female */}
+            <div className="bg-white rounded-3xl p-5 border border-gray-100 shadow-xs flex flex-col justify-between min-w-0">
+              <div className="flex items-center justify-between mb-3">
+                <h3 className="text-xs font-bold text-gray-800 flex items-center gap-1.5">
+                  <PieChart className="w-4 h-4 text-[#5558E3]" />
+                  <span>{t.genderTitle}</span>
+                </h3>
+                <span className="text-[11px] font-bold text-gray-400">
+                  Total: {summaryStats.maleCount + summaryStats.femaleCount}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-5">
+                <div
+                  className="w-24 h-24 rounded-full shrink-0 flex items-center justify-center relative shadow-inner"
+                  style={{
+                    background:
+                      summaryStats.maleCount + summaryStats.femaleCount > 0
+                        ? `conic-gradient(#5558E3 0% ${summaryStats.malePct}%, #EC4899 ${summaryStats.malePct}% 100%)`
+                        : '#E5E7EB'
+                  }}
+                >
+                  <div className="w-14 h-14 bg-white rounded-full flex flex-col items-center justify-center shadow-xs">
+                    <span className="text-[11px] font-extrabold text-gray-800">
+                      {summaryStats.malePct}%
+                    </span>
+                    <span className="text-[8px] text-gray-400 uppercase font-bold">Male</span>
+                  </div>
+                </div>
+
+                <div className="flex-1 space-y-2.5 min-w-0">
+                  <div className="flex items-center justify-between p-2 rounded-xl bg-[#F8F9FC]">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="w-3 h-3 rounded-full bg-[#5558E3] shrink-0" />
+                      <span className="text-xs font-semibold text-gray-700 truncate">{t.maleLabel}</span>
+                    </div>
+                    <div className="text-right shrink-0 ml-2">
+                      <span className="text-sm font-extrabold text-gray-900">{summaryStats.maleCount}</span>
+                      <span className="text-[10px] text-gray-400 ml-1">({summaryStats.malePct}%)</span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between p-2 rounded-xl bg-[#F8F9FC]">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="w-3 h-3 rounded-full bg-[#EC4899] shrink-0" />
+                      <span className="text-xs font-semibold text-gray-700 truncate">{t.femaleLabel}</span>
+                    </div>
+                    <div className="text-right shrink-0 ml-2">
+                      <span className="text-sm font-extrabold text-gray-900">{summaryStats.femaleCount}</span>
+                      <span className="text-[10px] text-gray-400 ml-1">({summaryStats.femalePct}%)</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
 
-            <div className="flex items-center gap-6">
-              <div
-                className="w-24 h-24 rounded-full shrink-0 flex items-center justify-center relative shadow-inner"
-                style={{
-                  background:
-                    summaryStats.maleCount + summaryStats.femaleCount > 0
-                      ? `conic-gradient(#5558E3 0% ${summaryStats.malePct}%, #EC4899 ${summaryStats.malePct}% 100%)`
-                      : '#E5E7EB'
-                }}
-              >
-                <div className="w-14 h-14 bg-white rounded-full flex flex-col items-center justify-center shadow-xs">
-                  <span className="text-[11px] font-extrabold text-gray-800">
-                    {summaryStats.malePct}%
-                  </span>
-                  <span className="text-[8px] text-gray-400 uppercase font-bold">Male</span>
-                </div>
+            {/* List Contract Expired / Ending < 3 Months (Tampilan seperti Off-Boarding) */}
+            <div className="bg-white rounded-3xl p-5 border border-gray-100 shadow-xs flex flex-col justify-between min-w-0">
+              <div className="flex items-center justify-between mb-3">
+                <h3 className="text-xs font-bold text-gray-800 flex items-center gap-1.5 min-w-0">
+                  <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0" />
+                  <span className="truncate">{t.expContractTitle}</span>
+                </h3>
+                <span className="bg-amber-100 text-amber-800 text-[10px] font-black px-2 py-0.5 rounded-full shrink-0 ml-2">
+                  {expiringContracts.length}
+                </span>
               </div>
 
-              <div className="flex-1 space-y-2.5">
-                <div className="flex items-center justify-between p-2 rounded-xl bg-[#F8F9FC]">
-                  <div className="flex items-center gap-2">
-                    <span className="w-3 h-3 rounded-full bg-[#5558E3]" />
-                    <span className="text-xs font-semibold text-gray-700">{t.maleLabel}</span>
-                  </div>
-                  <div className="text-right">
-                    <span className="text-sm font-extrabold text-gray-900">{summaryStats.maleCount}</span>
-                    <span className="text-[10px] text-gray-400 ml-1">({summaryStats.malePct}%)</span>
-                  </div>
-                </div>
+              {expiringContracts.length > 0 ? (
+                <div className="space-y-2.5 max-h-[210px] overflow-y-auto pr-0.5">
+                  {expiringContracts.map((item, idx) => (
+                    <div
+                      key={idx}
+                      className="bg-[#F8F9FC] border border-amber-100/90 rounded-2xl p-2.5 flex items-center justify-between gap-2.5"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <img
+                          src={item.photo}
+                          alt={item.name}
+                          className="w-10 h-10 rounded-full object-cover border border-gray-200 bg-white shrink-0"
+                          onError={(e) => {
+                            e.target.src = 'https://cdn-icons-png.flaticon.com/128/1077/1077063.png';
+                          }}
+                        />
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-gray-900 truncate">{item.name}</p>
+                          <p className="text-[11px] text-gray-500 truncate">{item.jobTitle}</p>
+                          <div className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200/70 text-[10px] font-semibold">
+                            <Clock className="w-3 h-3 shrink-0" />
+                            <span>
+                              {t.contractEndDate}: <strong>{item.endDate}</strong>
+                            </span>
+                          </div>
+                        </div>
+                      </div>
 
-                <div className="flex items-center justify-between p-2 rounded-xl bg-[#F8F9FC]">
-                  <div className="flex items-center gap-2">
-                    <span className="w-3 h-3 rounded-full bg-[#EC4899]" />
-                    <span className="text-xs font-semibold text-gray-700">{t.femaleLabel}</span>
-                  </div>
-                  <div className="text-right">
-                    <span className="text-sm font-extrabold text-gray-900">{summaryStats.femaleCount}</span>
-                    <span className="text-[10px] text-gray-400 ml-1">({summaryStats.femalePct}%)</span>
-                  </div>
+                      <a
+                        href={formatWhatsappUrl(item.phone)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="w-8 h-8 rounded-full bg-green-50 flex items-center justify-center text-green-600 hover:bg-green-100 transition shrink-0"
+                        title={t.chatWa}
+                      >
+                        <Phone className="w-4 h-4" />
+                      </a>
+                    </div>
+                  ))}
                 </div>
-              </div>
+              ) : (
+                <div className="flex-1 flex items-center justify-center p-4 rounded-2xl bg-[#F8F9FC] border border-dashed border-gray-200 text-center">
+                  <p className="text-[11px] text-gray-400 italic">{t.noExpContract}</p>
+                </div>
+              )}
             </div>
           </div>
 
