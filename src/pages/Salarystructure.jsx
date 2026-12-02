@@ -1321,9 +1321,7 @@ export default function SalaryStructure() {
                   <th className="py-2.5 px-3 whitespace-nowrap text-right">{t.colMax}</th>
                   <th className="py-2.5 px-3 whitespace-nowrap text-right">{t.colTravelComm}</th>
                   <th className="py-2.5 px-3 whitespace-nowrap text-right">{t.colMeal}</th>
-                  <th className="py-2.5 px-3 whitespace-nowrap text-right">{t.colUmkLast}</th>
                   <th className="py-2.5 px-3 whitespace-nowrap text-right">{t.colUmkNow}</th>
-                  <th className="py-2.5 px-3 whitespace-nowrap text-right">{t.colPctUp}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100 text-xs">
@@ -1354,14 +1352,12 @@ export default function SalaryStructure() {
                         <td className="py-2 px-3 text-right font-medium text-gray-800 whitespace-nowrap">{formatRupiah(row.max)}</td>
                         <td className="py-2 px-3 text-right text-gray-700 whitespace-nowrap">{formatRupiah(row.travelComm)}</td>
                         <td className="py-2 px-3 text-right text-gray-700 whitespace-nowrap">{formatRupiah(row.mealAllowance)}</td>
-                        <td className="py-2 px-3 text-right text-gray-600 whitespace-nowrap">{formatRupiah(row.umkLastYear)}</td>
                         <td className="py-2 px-3 text-right font-semibold text-indigo-700 whitespace-nowrap">{formatRupiah(row.umkNow)}</td>
-                        <td className="py-2 px-3 text-right font-bold text-emerald-600 whitespace-nowrap">{formatPercent(row.prosentaseUp)}</td>
                       </tr>
 
                       {isRowSelected && (
                         <tr className="bg-slate-50/80">
-                          <td colSpan={13} className="p-3.5 border-t border-b border-indigo-200">
+                          <td colSpan={11} className="p-3.5 border-t border-b border-indigo-200">
                             <div className="border border-indigo-200 rounded-2xl bg-white p-4 space-y-4 shadow-2xs">
                               <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-indigo-100">
                                 <div>
