@@ -33,8 +33,8 @@ const TRANSLATIONS = {
     btnLoading: 'Memuat...',
     scheduleHolidays: 'Schedule & Holidays',
     publicHolidaySub: 'Public Holiday',
-    seeAll: 'See All',
-    showMonth: 'Show Month',
+    thisMonthTab: 'This Month',
+    thisYearTab: 'This Year',
     clearDate: 'Reset Tanggal',
     noHoliday: 'Tidak ada jadwal hari libur pada periode ini.',
     tableNotFound: 'Tabel hari libur (public_holiday / public_holidays) tidak ditemukan atau belum diizinkan (RLS/Grant) di Supabase.',
@@ -89,8 +89,8 @@ const TRANSLATIONS = {
     btnLoading: 'Loading...',
     scheduleHolidays: 'Schedule & Holidays',
     publicHolidaySub: 'Public Holiday',
-    seeAll: 'See All',
-    showMonth: 'Show Month',
+    thisMonthTab: 'This Month',
+    thisYearTab: 'This Year',
     clearDate: 'Clear Date',
     noHoliday: 'No public holiday records for this period.',
     tableNotFound: 'Public holiday table (public_holiday / public_holidays) was not found or is not exposed/permitted in Supabase.',
@@ -176,7 +176,6 @@ const matchExistingColKey = (existingKeys, candidates, defaultName) => {
   return null;
 };
 
-// Format waktu Now() -> YYYY-MM-DD HH:mm:ss sesuai waktu lokal pengguna
 const getNowTimestamp = () => {
   const now = new Date();
   const y = now.getFullYear();
@@ -188,7 +187,6 @@ const getNowTimestamp = () => {
   return `${y}-${m}-${d} ${hh}:${mm}:${ss}`;
 };
 
-// Parser CSV & TSV (mendukung koma ',', titik koma ';' Excel, maupun Tab '\t')
 const parseCsvText = (text) => {
   const cleanText = String(text || '').replace(/^\uFEFF/, '');
   const firstLineEnd = cleanText.search(/\r?\n/);
@@ -265,7 +263,6 @@ const parseCsvText = (text) => {
   });
 };
 
-// Auto-deteksi nama tabel asli dari skema OpenAPI Supabase agar tidak memicu error 404 di Console
 const discoverHolidayTable = async () => {
   try {
     const cached = sessionStorage.getItem(TABLE_CACHE_KEY);
@@ -337,7 +334,7 @@ const discoverHolidayTable = async () => {
 const makeDateKey = (year, monthIndex, day) => {
   const d = new Date(year, monthIndex, day);
   const y = d.getFullYear();
-  const m = d.getMonth() + 1; // 1..12 -> hasil MONTH([Date])
+  const m = d.getMonth() + 1;
   const dt = d.getDate();
   return {
     year: y,
@@ -439,47 +436,239 @@ const escapeHtml = (val) =>
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
 
-// Sel Tanggal Minimalis persis sesuai gambar referensi
-const MinimalDayCell = memo(function MinimalDayCell({
-  cell,
-  hasHoliday,
-  holidayTooltip,
-  isToday,
-  isSelected,
-  onSelectCell,
+// Generator sel tanggal untuk satu bulan tertentu (dipakai oleh panel tengah, kiri, dan kanan)
+const buildMonthCells = (year, month) => {
+  const firstDayOfMonth = new Date(year, month, 1).getDay();
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const cells = [];
+
+  for (let i = 0; i < firstDayOfMonth; i++) {
+    cells.push({ isEmpty: true, key: `empty-start-${i}` });
+  }
+
+  const curM = month + 1;
+  const curMStr = curM < 10 ? '0' + curM : String(curM);
+  for (let d = 1; d <= daysInMonth; d++) {
+    const dateKey = `${year}-${curMStr}-${d < 10 ? '0' + d : d}`;
+    cells.push({
+      isEmpty: false,
+      key: dateKey,
+      day: d,
+      month,
+      year,
+      dayOfWeek: (firstDayOfMonth + d - 1) % 7,
+      dateKey,
+    });
+  }
+
+  // Pad hingga 42 sel (6 baris) agar tinggi semua kartu bulan di 3D carousel seragam & stabil
+  while (cells.length < 42) {
+    cells.push({ isEmpty: true, key: `empty-end-${cells.length}` });
+  }
+
+  return cells;
+};
+
+// Panel Kalender Bulanan (Digunakan di dalam 3D Rotating Carousel untuk Previous, Active, dan Next Month)
+const MonthCalendarPanel = memo(function MonthCalendarPanel({
+  serial,
+  diff, // -2, -1, 0, +1, +2
+  monthsLabel,
+  daysInitial,
+  holidaysByDate,
+  todayKey,
+  selectedDateKey,
+  onPrevMonth,
+  onNextMonth,
+  onGoToday,
+  onSelectDate,
+  onActivateSideMonth,
 }) {
-  if (cell.isEmpty) {
-    return <div className="h-10 sm:h-11" />;
-  }
+  const year = Math.floor(serial / 12);
+  const month = ((serial % 12) + 12) % 12;
+  const isCenter = diff === 0;
+  const isSide = diff === -1 || diff === 1;
 
-  const isSunday = cell.dayOfWeek === 0;
+  const cells = useMemo(() => buildMonthCells(year, month), [year, month]);
 
-  let circleClass = 'text-slate-700 hover:bg-slate-100 font-semibold';
-  if (isToday) {
-    circleClass = 'bg-[#5850ec] text-white font-bold shadow-xs';
-  } else if (hasHoliday) {
-    circleClass = 'bg-[#fde8e8] text-red-600 font-semibold hover:bg-red-100';
-  } else if (isSunday) {
-    circleClass = 'text-red-500 font-medium hover:bg-red-50/60';
-  }
-
-  const selectedRing = isSelected && !isToday ? 'ring-2 ring-[#5850ec] ring-offset-1' : '';
+  // Gaya posisi 3D Carousel:
+  // diff === 0  -> Tengah penuh & tajam
+  // diff === -1 -> Kiri (bulan sebelumnya), diperkecil, miring 3D & agak transparan
+  // diff === 1  -> Kanan (bulan sesudahnya), diperkecil, miring 3D & agak transparan
+  // diff === ±2 -> Posisi masuk/keluar tersembunyi agar efek putar mulus tanpa patah
+  const getCarouselStyle = () => {
+    if (diff === 0) {
+      return {
+        transform: 'translate3d(0%, 0px, 0px) scale(1) rotateY(0deg)',
+        opacity: 1,
+        zIndex: 30,
+        pointerEvents: 'auto',
+      };
+    }
+    if (diff === -1) {
+      return {
+        transform: 'translate3d(-78%, 6px, -90px) scale(0.76) rotateY(26deg)',
+        opacity: 0.42,
+        zIndex: 20,
+        pointerEvents: 'auto',
+      };
+    }
+    if (diff === 1) {
+      return {
+        transform: 'translate3d(78%, 6px, -90px) scale(0.76) rotateY(-26deg)',
+        opacity: 0.42,
+        zIndex: 20,
+        pointerEvents: 'auto',
+      };
+    }
+    if (diff < -1) {
+      return {
+        transform: 'translate3d(-130%, 14px, -190px) scale(0.56) rotateY(42deg)',
+        opacity: 0,
+        zIndex: 5,
+        pointerEvents: 'none',
+      };
+    }
+    return {
+      transform: 'translate3d(130%, 14px, -190px) scale(0.56) rotateY(-42deg)',
+      opacity: 0,
+      zIndex: 5,
+      pointerEvents: 'none',
+    };
+  };
 
   return (
-    <div className="h-10 sm:h-11 flex items-center justify-center">
-      <button
-        type="button"
-        onClick={() => onSelectCell(cell)}
-        title={holidayTooltip || undefined}
-        className={`w-9 h-9 sm:w-10 sm:h-10 rounded-full flex items-center justify-center text-sm transition cursor-pointer select-none ${circleClass} ${selectedRing}`}
-      >
-        {cell.day}
-      </button>
+    <div
+      style={{
+        gridArea: '1 / 1',
+        transition:
+          'transform 540ms cubic-bezier(0.22, 1, 0.36, 1), opacity 540ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 540ms ease',
+        willChange: 'transform, opacity',
+        backfaceVisibility: 'hidden',
+        ...getCarouselStyle(),
+      }}
+      onClick={!isCenter && isSide ? () => onActivateSideMonth(serial) : undefined}
+      title={!isCenter && isSide ? `${monthsLabel[month]} ${year}` : undefined}
+      className={`w-full max-w-[360px] sm:max-w-[400px] mx-auto rounded-3xl bg-white px-4 sm:px-6 py-4 select-none ${
+        isCenter
+          ? 'shadow-[0_10px_35px_-10px_rgba(15,23,42,0.12)] border border-slate-100'
+          : 'border border-slate-200/70 shadow-xs cursor-pointer hover:opacity-65'
+      }`}
+    >
+      {/* Header Bulan & Tahun */}
+      <div className="flex items-center justify-between px-1 mb-5">
+        {isCenter ? (
+          <button
+            type="button"
+            onClick={onPrevMonth}
+            className="w-8 h-8 rounded-full flex items-center justify-center text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition cursor-pointer"
+            title="Previous Month"
+          >
+            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 19l-7-7 7-7" />
+            </svg>
+          </button>
+        ) : (
+          <div className="w-8 h-8" />
+        )}
+
+        <button
+          type="button"
+          disabled={!isCenter}
+          onClick={isCenter ? onGoToday : undefined}
+          className={`text-base sm:text-lg font-bold text-slate-800 transition ${
+            isCenter ? 'hover:text-[#5850ec] cursor-pointer' : 'pointer-events-none'
+          }`}
+        >
+          {monthsLabel[month]} {year}
+        </button>
+
+        {isCenter ? (
+          <button
+            type="button"
+            onClick={onNextMonth}
+            className="w-8 h-8 rounded-full flex items-center justify-center text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition cursor-pointer"
+            title="Next Month"
+          >
+            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5l7 7-7 7" />
+            </svg>
+          </button>
+        ) : (
+          <div className="w-8 h-8" />
+        )}
+      </div>
+
+      {/* Baris Inisial Hari: S M T W T F S */}
+      <div className="grid grid-cols-7 mb-2">
+        {daysInitial.map((dChar, idx) => (
+          <div
+            key={`d-init-${idx}`}
+            className="text-center text-xs font-bold text-slate-400 py-1"
+          >
+            {dChar}
+          </div>
+        ))}
+      </div>
+
+      {/* Grid Tanggal */}
+      <div className="grid grid-cols-7 gap-y-1">
+        {cells.map((cell) => {
+          if (cell.isEmpty) {
+            return <div key={cell.key} className="h-9 sm:h-10" />;
+          }
+
+          const dayHolidays = holidaysByDate[cell.dateKey];
+          const hasHoliday = Boolean(dayHolidays && dayHolidays.length > 0);
+          const isToday = cell.dateKey === todayKey;
+          const isSelected = isCenter && cell.dateKey === selectedDateKey;
+          const isSunday = cell.dayOfWeek === 0;
+
+          let circleClass = 'text-slate-700 font-semibold';
+          if (isToday) {
+            circleClass = 'bg-[#5850ec] text-white font-bold shadow-xs';
+          } else if (hasHoliday) {
+            circleClass = 'bg-[#fde8e8] text-red-600 font-semibold';
+            if (isCenter) circleClass += ' hover:bg-red-100';
+          } else if (isSunday) {
+            circleClass = 'text-red-500 font-medium';
+            if (isCenter) circleClass += ' hover:bg-red-50/60';
+          } else if (isCenter) {
+            circleClass += ' hover:bg-slate-100';
+          }
+
+          const selectedRing = isSelected && !isToday ? 'ring-2 ring-[#5850ec] ring-offset-1' : '';
+          const tooltip = isCenter && hasHoliday ? dayHolidays.map((h) => h.remarks).join(', ') : undefined;
+
+          return (
+            <div key={cell.key} className="h-9 sm:h-10 flex items-center justify-center">
+              <button
+                type="button"
+                tabIndex={isCenter ? 0 : -1}
+                onClick={
+                  isCenter
+                    ? (e) => {
+                        e.stopPropagation();
+                        onSelectDate(cell);
+                      }
+                    : undefined
+                }
+                title={tooltip}
+                className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center text-xs sm:text-sm transition ${circleClass} ${selectedRing} ${
+                  isCenter ? 'cursor-pointer' : 'pointer-events-none'
+                }`}
+              >
+                {cell.day}
+              </button>
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 });
 
-// Kartu Hari Libur di bawah kalender ("Schedule & Holidays") persis sesuai gambar referensi
+// Kartu Hari Libur di bawah kalender ("Schedule & Holidays")
 const ScheduleHolidayCard = memo(function ScheduleHolidayCard({
   h,
   rowKey,
@@ -497,7 +686,6 @@ const ScheduleHolidayCard = memo(function ScheduleHolidayCard({
     >
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-3.5 min-w-0">
-          {/* Lingkaran Merah Muda + Ikon Kalender Merah */}
           <div className="w-10 h-10 rounded-full bg-[#fde8e8] flex items-center justify-center shrink-0">
             <svg className="w-5 h-5 text-red-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <rect x="3" y="4" width="18" height="18" rx="2.5" ry="2.5" strokeWidth="1.8" />
@@ -512,7 +700,6 @@ const ScheduleHolidayCard = memo(function ScheduleHolidayCard({
             </svg>
           </div>
 
-          {/* Remarks & Subtitle Public Holiday */}
           <div className="min-w-0">
             <h5 className="text-sm font-bold text-slate-800 leading-snug break-words">
               {h.remarks}
@@ -523,13 +710,11 @@ const ScheduleHolidayCard = memo(function ScheduleHolidayCard({
           </div>
         </div>
 
-        {/* Tanggal DD/MM/YYYY di kanan */}
         <span className="text-xs font-medium text-slate-500 shrink-0 tabular-nums">
           {slashDate}
         </span>
       </div>
 
-      {/* Info tambahan saat kartu diklik */}
       {isExpanded && (
         <div className="mt-3 pt-3 border-t border-slate-200/70 grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs text-slate-600">
           <div>
@@ -582,14 +767,12 @@ export default function PublicHoliday() {
   const currentLang = context.currentLang === 'id' ? 'id' : 'en';
   const t = TRANSLATIONS[currentLang];
 
-  // [company] sesuai dengan user login company
   const userCompanyDisplay = useMemo(
     () => getPropCaseInsensitive(currentUser, ['company', 'Company Name', 'companyuid', 'company_uid'], ''),
     [currentUser]
   );
   const userCompanyLower = userCompanyDisplay.trim().toLowerCase();
 
-  // [Created By] & [Last Edit By] = User login name
   const userLoginName = useMemo(
     () => getPropCaseInsensitive(currentUser, ['name', 'nama', 'fullname', 'full_name', 'username', 'email'], 'User'),
     [currentUser]
@@ -601,10 +784,13 @@ export default function PublicHoliday() {
     return makeDateKey(now.getFullYear(), now.getMonth(), now.getDate());
   }, []);
 
-  const [currentMonth, setCurrentMonth] = useState(todayInfo.month);
-  const [currentYear, setCurrentYear] = useState(todayInfo.year);
+  // Gunakan serial bulan tunggal (year * 12 + month) agar rotasi carousel mulus melintasi pergantian tahun
+  const [activeSerial, setActiveSerial] = useState(() => todayInfo.year * 12 + todayInfo.month);
+  const currentYear = Math.floor(activeSerial / 12);
+  const currentMonth = ((activeSerial % 12) + 12) % 12;
+
   const [selectedDateKey, setSelectedDateKey] = useState(null);
-  const [seeAllYear, setSeeAllYear] = useState(false);
+  const [listScope, setListScope] = useState('month'); // 'month' | 'year'
 
   const [holidays, setHolidays] = useState([]);
   const [allExistingIds, setAllExistingIds] = useState(() => new Set());
@@ -615,7 +801,7 @@ export default function PublicHoliday() {
 
   const resolvedTableRef = useRef('public_holiday');
   const sampleColumnsRef = useRef([]);
-  const sampleDayLangRef = useRef('en'); // Deteksi bahasa kolom Day jika sudah ada data
+  const sampleDayLangRef = useRef('en');
   const csvFileInputRef = useRef(null);
 
   // State Dropdown Import & Export
@@ -795,12 +981,15 @@ export default function PublicHoliday() {
   const yearList = indexedData.byYear[currentYear] || [];
   const monthList = indexedData.byYearMonth[`${currentYear}-${currentMonth}`] || [];
 
+  const monthHolidaysCount = monthList.length;
+  const yearHolidaysCount = yearList.length;
+
   const displayedList = useMemo(() => {
     if (selectedDateKey) {
       return indexedData.byDate[selectedDateKey] || [];
     }
-    return seeAllYear ? yearList : monthList;
-  }, [indexedData, selectedDateKey, seeAllYear, yearList, monthList]);
+    return listScope === 'year' ? yearList : monthList;
+  }, [indexedData, selectedDateKey, listScope, yearList, monthList]);
 
   // Generator Public Holiday ID otomatis bebas bentrok
   const generateSequentialHolidayIds = useCallback(
@@ -836,18 +1025,6 @@ export default function PublicHoliday() {
     [allExistingIds, currentYear]
   );
 
-  // Builder Payload Database sesuai rumus:
-  // [Public Holiday ID] otomatis terisi
-  // [company] = user login company
-  // [Religions] = sesuai csv / input
-  // [Date] = sesuai csv / input
-  // [Month] = MONTH([Date]) (1..12)
-  // [Day] = Nama hari [Date]
-  // [Remarks] = sesuai template / input
-  // [Created On] = Now()
-  // [Created By] = User login name
-  // [Lasted Edit On] = Now()
-  // [Last Edit By] = User login Name
   const buildDbRecord = useCallback(
     ({ holidayId, dateValue, monthNumber, dayName, religions, remarks, nowTimestamp }, useSnakeFallback = false) => {
       const cols = sampleColumnsRef.current;
@@ -909,7 +1086,6 @@ export default function PublicHoliday() {
   const getDayNameForDb = useCallback(
     (dayOfWeek) => {
       const daysArr = sampleDayLangRef.current === 'id' || currentLang === 'id' ? ID_DAYS : EN_DAYS;
-      // Jika sudah ada baris di DB, ikuti bahasa kolom Day di DB agar konsisten
       if (sampleColumnsRef.current.length > 0) {
         return sampleDayLangRef.current === 'id' ? ID_DAYS[dayOfWeek] : EN_DAYS[dayOfWeek];
       }
@@ -965,8 +1141,8 @@ export default function PublicHoliday() {
       const recordInput = {
         holidayId: finalId,
         dateValue: dateInfo.dateKey,
-        monthNumber: dateInfo.monthNumber, // MONTH([Date]) -> 1..12
-        dayName: getDayNameForDb(dateInfo.dayOfWeek), // Nama hari [Date]
+        monthNumber: dateInfo.monthNumber,
+        dayName: getDayNameForDb(dateInfo.dayOfWeek),
         religions: religionsStr,
         remarks: formData.remarks.trim(),
         nowTimestamp,
@@ -986,8 +1162,7 @@ export default function PublicHoliday() {
       }
 
       setShowAddModal(false);
-      setCurrentYear(dateInfo.year);
-      setCurrentMonth(dateInfo.month);
+      setActiveSerial(dateInfo.year * 12 + dateInfo.month);
       await fetchHolidays();
     } catch (err) {
       setFormError(err?.message || 'Unexpected error occurred.');
@@ -1022,7 +1197,6 @@ export default function PublicHoliday() {
     URL.revokeObjectURL(url);
   }, [currentYear]);
 
-  // Klik Upload CSV -> pilih file -> buka modal pratinjau dengan tombol Submit
   const handleTriggerUploadCsv = useCallback(() => {
     setShowImportMenu(false);
     setImportFeedback(null);
@@ -1032,7 +1206,6 @@ export default function PublicHoliday() {
     }
   }, []);
 
-  // Baca isi template CSV lalu siapkan pratinjau sebelum user menekan tombol Submit
   const handleCsvFileChange = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -1077,10 +1250,10 @@ export default function PublicHoliday() {
         if (!parsedDate || !remarksRaw) continue;
 
         validItems.push({
-          religions: religionsRaw, // Sesuai dengan CSV yang di-upload
+          religions: religionsRaw,
           dateOriginal: dateRaw,
           parsedDate,
-          remarks: remarksRaw, // Sesuai dengan template yang di-upload
+          remarks: remarksRaw,
         });
       }
 
@@ -1092,7 +1265,6 @@ export default function PublicHoliday() {
         return;
       }
 
-      // Generate [Public Holiday ID] otomatis berurutan untuk masing-masing baris
       const usedSet = new Set(allExistingIds);
       const maxPerYear = {};
 
@@ -1129,8 +1301,8 @@ export default function PublicHoliday() {
           religions: item.religions,
           dateValue: item.parsedDate.dateKey,
           dateDisplay: item.dateOriginal,
-          monthNumber: item.parsedDate.monthNumber, // MONTH([Date])
-          dayName: getDayNameForDb(item.parsedDate.dayOfWeek), // Nama hari [Date]
+          monthNumber: item.parsedDate.monthNumber,
+          dayName: getDayNameForDb(item.parsedDate.dayOfWeek),
           remarks: item.remarks,
           parsedDate: item.parsedDate,
         };
@@ -1149,7 +1321,6 @@ export default function PublicHoliday() {
     }
   };
 
-  // Tombol Submit di Modal Upload CSV -> Insert semua baris ke database
   const handleConfirmSubmitCsv = async () => {
     if (pendingUploadRows.length === 0) return;
 
@@ -1157,7 +1328,7 @@ export default function PublicHoliday() {
     setUploadModalError('');
 
     try {
-      const nowTimestamp = getNowTimestamp(); // Now() untuk [Created On] & [Lasted Edit On]
+      const nowTimestamp = getNowTimestamp();
       const targetTable = resolvedTableRef.current || 'public_holiday';
 
       const payloadPrimary = pendingUploadRows.map((row) =>
@@ -1206,8 +1377,7 @@ export default function PublicHoliday() {
 
       setShowUploadModal(false);
       setPendingUploadRows([]);
-      setCurrentYear(firstImported.year);
-      setCurrentMonth(firstImported.month);
+      setActiveSerial(firstImported.year * 12 + firstImported.month);
       setSelectedDateKey(null);
 
       await fetchHolidays();
@@ -1448,27 +1618,26 @@ export default function PublicHoliday() {
     printWin.document.close();
   }, [getExportRows, userCompanyDisplay, currentYear, t.title]);
 
+  // Navigasi 3D Carousel Kalender
   const handlePrevMonth = useCallback(() => {
     setSelectedDateKey(null);
-    setCurrentMonth((prevM) => {
-      if (prevM === 0) {
-        setCurrentYear((y) => y - 1);
-        return 11;
-      }
-      return prevM - 1;
-    });
+    setActiveSerial((s) => s - 1);
   }, []);
 
   const handleNextMonth = useCallback(() => {
     setSelectedDateKey(null);
-    setCurrentMonth((prevM) => {
-      if (prevM === 11) {
-        setCurrentYear((y) => y + 1);
-        return 0;
-      }
-      return prevM + 1;
-    });
+    setActiveSerial((s) => s + 1);
   }, []);
+
+  const handleActivateSideMonth = useCallback((targetSerial) => {
+    setSelectedDateKey(null);
+    setActiveSerial(targetSerial);
+  }, []);
+
+  const handleGoToday = useCallback(() => {
+    setSelectedDateKey(null);
+    setActiveSerial(todayInfo.year * 12 + todayInfo.month);
+  }, [todayInfo.year, todayInfo.month]);
 
   const handleSelectCell = useCallback((cell) => {
     setSelectedDateKey((prev) => (prev === cell.dateKey ? null : cell.dateKey));
@@ -1486,47 +1655,21 @@ export default function PublicHoliday() {
     return `Month = ${info.monthNumber} • Day = ${getDayNameForDb(info.dayOfWeek)}`;
   }, [formData.date, getDayNameForDb]);
 
-  // Pembentukan Sel Kalender Minimalis (kosong di awal & akhir bulan persis seperti gambar)
-  const calendarCells = useMemo(() => {
-    const firstDayOfMonth = new Date(currentYear, currentMonth, 1).getDay();
-    const daysInMonth = new Date(currentYear, currentMonth + 1, 0).getDate();
-
-    const cells = [];
-
-    for (let i = 0; i < firstDayOfMonth; i++) {
-      cells.push({
-        isEmpty: true,
-        key: `empty-start-${i}`,
-      });
-    }
-
-    const curM = currentMonth + 1;
-    const curMStr = curM < 10 ? '0' + curM : String(curM);
-    for (let d = 1; d <= daysInMonth; d++) {
-      const dateKey = `${currentYear}-${curMStr}-${d < 10 ? '0' + d : d}`;
-      cells.push({
-        isEmpty: false,
-        key: dateKey,
-        day: d,
-        month: currentMonth,
-        year: currentYear,
-        dayOfWeek: (firstDayOfMonth + d - 1) % 7,
-        dateKey,
-      });
-    }
-
-    const remaining = (7 - (cells.length % 7)) % 7;
-    for (let i = 0; i < remaining; i++) {
-      cells.push({
-        isEmpty: true,
-        key: `empty-end-${i}`,
-      });
-    }
-
-    return cells;
-  }, [currentYear, currentMonth]);
+  // 5 slot serial bulan (-2, -1, 0, +1, +2) yang di-mount bersamaan agar animasi rotasi 3D mulus
+  const carouselSerials = useMemo(
+    () => [
+      activeSerial - 2,
+      activeSerial - 1,
+      activeSerial,
+      activeSerial + 1,
+      activeSerial + 2,
+    ],
+    [activeSerial]
+  );
 
   const allReligionsSelected = formData.selectedReligions.length === RELIGION_ENUM_OPTIONS.length;
+  const isMonthFilterActive = !selectedDateKey && listScope === 'month';
+  const isYearFilterActive = !selectedDateKey && listScope === 'year';
 
   return (
     <div className="space-y-4">
@@ -1568,7 +1711,7 @@ export default function PublicHoliday() {
             <span>{t.btnAdd}</span>
           </button>
 
-          {/* 2. Import Data Dropdown (Download Template CSV & Upload CSV) */}
+          {/* 2. Import Data Dropdown */}
           <div className="relative" ref={importMenuRef}>
             <button
               type="button"
@@ -1593,7 +1736,7 @@ export default function PublicHoliday() {
             </button>
 
             {showImportMenu && (
-              <div className="absolute right-0 mt-2 w-64 bg-white rounded-2xl shadow-lg border border-gray-200 py-2 z-30">
+              <div className="absolute right-0 mt-2 w-64 bg-white rounded-2xl shadow-lg border border-gray-200 py-2 z-40">
                 <button
                   type="button"
                   onClick={handleDownloadCsvTemplate}
@@ -1639,7 +1782,7 @@ export default function PublicHoliday() {
             </button>
 
             {showExportMenu && (
-              <div className="absolute right-0 mt-2 w-56 bg-white rounded-2xl shadow-lg border border-gray-200 py-2 z-30">
+              <div className="absolute right-0 mt-2 w-56 bg-white rounded-2xl shadow-lg border border-gray-200 py-2 z-40">
                 <button
                   type="button"
                   onClick={handleExportPdf}
@@ -1726,10 +1869,10 @@ export default function PublicHoliday() {
         </div>
       )}
 
-      {/* KARTU TUNGGAL KALENDER & SCHEDULE & HOLIDAYS PERSIS SEPERTI GAMBAR */}
-      <div className="bg-white rounded-[28px] shadow-xs border border-slate-100 p-6 sm:p-8 max-w-xl mx-auto relative">
+      {/* KARTU UTAMA MENYATU: 3D ROTATING CALENDAR CAROUSEL + SUMMARY FILTER + SCHEDULE & HOLIDAYS LIST */}
+      <div className="bg-white rounded-[28px] shadow-xs border border-slate-100 p-5 sm:p-8 relative overflow-hidden">
         {isLoading && (
-          <div className="absolute inset-0 bg-white/80 z-20 flex flex-col items-center justify-center rounded-[28px]">
+          <div className="absolute inset-0 bg-white/80 z-40 flex flex-col items-center justify-center rounded-[28px]">
             <svg className="animate-spin h-8 w-8 text-[#5850ec] mb-2" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
               <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
               <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
@@ -1738,138 +1881,117 @@ export default function PublicHoliday() {
           </div>
         )}
 
-        {/* Header Bulan & Tahun: <  December 2026  > */}
-        <div className="flex items-center justify-between px-1 mb-6">
-          <button
-            type="button"
-            onClick={handlePrevMonth}
-            className="w-8 h-8 rounded-full flex items-center justify-center text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition cursor-pointer"
-            title="Previous Month"
+        {/* STAGE 3D CAROUSEL: Kalender Sebelum (Kiri) - Kalender Aktif (Tengah) - Kalender Sesudah (Kanan) */}
+        <div
+          className="relative w-full py-2 overflow-hidden"
+          style={{ perspective: '1300px' }}
+        >
+          <div
+            className="grid place-items-center w-full"
+            style={{ transformStyle: 'preserve-3d' }}
           >
-            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 19l-7-7 7-7" />
-            </svg>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setCurrentMonth(todayInfo.month);
-              setCurrentYear(todayInfo.year);
-              setSelectedDateKey(null);
-            }}
-            className="text-base sm:text-lg font-bold text-slate-800 hover:text-[#5850ec] transition cursor-pointer"
-            title="Today"
-          >
-            {t.months[currentMonth]} {currentYear}
-          </button>
-
-          <button
-            type="button"
-            onClick={handleNextMonth}
-            className="w-8 h-8 rounded-full flex items-center justify-center text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition cursor-pointer"
-            title="Next Month"
-          >
-            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5l7 7-7 7" />
-            </svg>
-          </button>
-        </div>
-
-        {/* Baris Nama Hari: S M T W T F S */}
-        <div className="grid grid-cols-7 mb-2">
-          {t.daysInitial.map((dChar, idx) => (
-            <div
-              key={`day-init-${idx}`}
-              className="text-center text-xs font-bold text-slate-400 py-1.5 select-none"
-            >
-              {dChar}
-            </div>
-          ))}
-        </div>
-
-        {/* Grid Tanggal Tanpa Border */}
-        <div className="grid grid-cols-7 gap-y-1.5">
-          {calendarCells.map((cell) => {
-            const dayHolidays = !cell.isEmpty ? indexedData.byDate[cell.dateKey] : null;
-            const hasHoliday = Boolean(dayHolidays && dayHolidays.length > 0);
-            const holidayTooltip = hasHoliday
-              ? dayHolidays.map((h) => h.remarks).join(', ')
-              : '';
-
-            return (
-              <MinimalDayCell
-                key={cell.key}
-                cell={cell}
-                hasHoliday={hasHoliday}
-                holidayTooltip={holidayTooltip}
-                isToday={!cell.isEmpty && cell.dateKey === todayInfo.dateKey}
-                isSelected={!cell.isEmpty && cell.dateKey === selectedDateKey}
-                onSelectCell={handleSelectCell}
+            {carouselSerials.map((serial) => (
+              <MonthCalendarPanel
+                key={serial}
+                serial={serial}
+                diff={serial - activeSerial}
+                monthsLabel={t.months}
+                daysInitial={t.daysInitial}
+                holidaysByDate={indexedData.byDate}
+                todayKey={todayInfo.dateKey}
+                selectedDateKey={selectedDateKey}
+                onPrevMonth={handlePrevMonth}
+                onNextMonth={handleNextMonth}
+                onGoToday={handleGoToday}
+                onSelectDate={handleSelectCell}
+                onActivateSideMonth={handleActivateSideMonth}
               />
-            );
-          })}
+            ))}
+          </div>
         </div>
 
         {/* Garis Pemisah Halus */}
-        <div className="border-t border-slate-100 my-6" />
+        <div className="max-w-2xl mx-auto">
+          <div className="border-t border-slate-100 my-6" />
 
-        {/* Judul Bawah: Schedule & Holidays (2)  ----  See All */}
-        <div className="flex items-center justify-between mb-4">
-          <div className="flex items-center gap-2.5">
-            <h4 className="text-sm sm:text-base font-bold text-slate-800">
-              {t.scheduleHolidays}
-            </h4>
-            <span className="min-w-[24px] h-6 px-2 rounded-full bg-[#fde8e8] text-red-500 text-xs font-bold inline-flex items-center justify-center">
-              {displayedList.length}
-            </span>
-          </div>
+          {/* Header Schedule & Holidays + Clickable Summary Filter Pills (This Month & This Year) */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <h4 className="text-sm sm:text-base font-bold text-slate-800">
+                {t.scheduleHolidays}
+              </h4>
+              <span className="min-w-[24px] h-6 px-2 rounded-full bg-[#fde8e8] text-red-500 text-xs font-bold inline-flex items-center justify-center">
+                {displayedList.length}
+              </span>
 
-          <div className="flex items-center gap-3">
-            {selectedDateKey && (
+              {selectedDateKey && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedDateKey(null)}
+                  className="text-xs font-semibold text-red-500 hover:text-red-600 bg-red-50 px-2.5 py-1 rounded-full transition cursor-pointer"
+                >
+                  {t.clearDate} ({selectedDateKey})
+                </button>
+              )}
+            </div>
+
+            {/* Summary Filter Tabs yang bisa diklik: This Month (count) & This Year 2026 (count) */}
+            <div className="flex bg-slate-100 rounded-xl p-1 w-full sm:w-fit gap-1">
               <button
                 type="button"
-                onClick={() => setSelectedDateKey(null)}
-                className="text-xs font-semibold text-red-500 hover:text-red-600 cursor-pointer"
+                onClick={() => {
+                  setSelectedDateKey(null);
+                  setListScope('month');
+                }}
+                className={`flex-1 sm:flex-none whitespace-nowrap px-3.5 py-1.5 rounded-lg text-xs transition cursor-pointer ${
+                  isMonthFilterActive
+                    ? 'bg-white text-slate-900 font-bold shadow-xs'
+                    : 'text-[#5850ec] font-semibold hover:bg-white/60'
+                }`}
               >
-                {t.clearDate}
+                {t.thisMonthTab} ({monthHolidaysCount})
               </button>
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedDateKey(null);
-                setSeeAllYear((prev) => !prev);
-              }}
-              className="text-xs sm:text-sm font-bold text-[#5850ec] hover:text-indigo-700 transition cursor-pointer"
-            >
-              {seeAllYear ? t.showMonth : t.seeAll}
-            </button>
-          </div>
-        </div>
 
-        {/* List Kartu Hari Libur Menyatu di Dalam Card */}
-        {displayedList.length === 0 ? (
-          <div className="py-8 px-4 text-center text-slate-400 text-xs sm:text-sm bg-[#f8f9fb] rounded-2xl">
-            {t.noHoliday}
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedDateKey(null);
+                  setListScope('year');
+                }}
+                className={`flex-1 sm:flex-none whitespace-nowrap px-3.5 py-1.5 rounded-lg text-xs transition cursor-pointer ${
+                  isYearFilterActive
+                    ? 'bg-white text-slate-900 font-bold shadow-xs'
+                    : 'text-[#5850ec] font-semibold hover:bg-white/60'
+                }`}
+              >
+                {t.thisYearTab} {currentYear} ({yearHolidaysCount})
+              </button>
+            </div>
           </div>
-        ) : (
-          <div className="space-y-3">
-            {displayedList.map((h, idx) => {
-              const rowKey = `${h.holidayId}-${idx}`;
-              return (
-                <ScheduleHolidayCard
-                  key={rowKey}
-                  h={h}
-                  rowKey={rowKey}
-                  isExpanded={expandedId === rowKey}
-                  onToggle={handleToggleExpand}
-                  t={t}
-                />
-              );
-            })}
-          </div>
-        )}
+
+          {/* List Kartu Hari Libur Menyatu di Dalam Card */}
+          {displayedList.length === 0 ? (
+            <div className="py-8 px-4 text-center text-slate-400 text-xs sm:text-sm bg-[#f8f9fb] rounded-2xl">
+              {t.noHoliday}
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {displayedList.map((h, idx) => {
+                const rowKey = `${h.holidayId}-${idx}`;
+                return (
+                  <ScheduleHolidayCard
+                    key={rowKey}
+                    h={h}
+                    rowKey={rowKey}
+                    isExpanded={expandedId === rowKey}
+                    onToggle={handleToggleExpand}
+                    t={t}
+                  />
+                );
+              })}
+            </div>
+          )}
+        </div>
       </div>
 
       {/* MODAL KONFIRMASI UPLOAD TEMPLATE CSV + TOMBOL SUBMIT */}
@@ -1882,7 +2004,6 @@ export default function PublicHoliday() {
             className="bg-white rounded-2xl shadow-xl border border-gray-200 w-full max-w-3xl overflow-hidden flex flex-col max-h-[88vh]"
             onClick={(e) => e.stopPropagation()}
           >
-            {/* Modal Header */}
             <div className="flex items-start justify-between px-5 py-4 border-b border-gray-100">
               <div>
                 <h4 className="text-base font-bold text-gray-900">{t.uploadModalTitle}</h4>
@@ -1899,7 +2020,6 @@ export default function PublicHoliday() {
               </button>
             </div>
 
-            {/* Modal Body: Info File & Tabel Pratinjau Hasil Pemetaan */}
             <div className="p-5 overflow-y-auto space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 border border-slate-200/80 rounded-xl px-3.5 py-2.5 text-xs">
                 <div className="flex items-center gap-2 flex-wrap">
@@ -1979,7 +2099,6 @@ export default function PublicHoliday() {
               )}
             </div>
 
-            {/* Modal Footer: Cancel & Tombol Submit */}
             <div className="flex items-center justify-end gap-2.5 px-5 py-3.5 border-t border-gray-100 bg-gray-50/60">
               <button
                 type="button"
