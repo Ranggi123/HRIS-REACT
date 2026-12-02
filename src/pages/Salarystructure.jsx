@@ -705,20 +705,22 @@ export default function SalaryStructure() {
     const count = umkTrendData.length;
     if (count === 0) return null;
 
-    const width = Math.max(360, count * 78);
-    const height = 165;
-    const padLeft = 20;
-    const padRight = 38;
-    const padTop = 22;
+    const width = Math.max(360, count * 84);
+    const height = 175;
+    const padLeft = 24;
+    const padRight = 24;
+    const padTop = 32;
     const padBottom = 24;
     const plotW = width - padLeft - padRight;
     const plotH = height - padTop - padBottom;
     const slotW = plotW / count;
     const barW = Math.min(28, Math.max(14, slotW * 0.42));
 
+    const maxUmkNowVal = Math.max(1, ...umkTrendData.map((d) => d.umkNow || 0));
     const points = umkTrendData.map((d, idx) => {
       const cx = padLeft + idx * slotW + slotW / 2;
-      const barH = Math.max(4, (d.increaseMagnitude / maxUmkMagnitude) * plotH);
+      const umkVal = d.umkNow || 0;
+      const barH = Math.max(4, (umkVal / maxUmkNowVal) * plotH);
       const barY = padTop + plotH - barH;
       const lineY = padTop + plotH - (d.cumulativePct / 100) * plotH;
       return {
@@ -1024,7 +1026,7 @@ export default function SalaryStructure() {
             </div>
             <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-rose-700 shrink-0">
               <span className="w-2 h-2 rounded-2xs bg-rose-700 inline-block" />
-              UMK Trend (Rp)
+              UMK Now & Increase %
             </span>
           </div>
 
@@ -1063,34 +1065,45 @@ export default function SalaryStructure() {
 
 
 
-                  {umkParetoSvg.points.map((pt) => (
-                    <g key={pt.year}>
-                      <rect
-                        x={pt.barX}
-                        y={pt.barY}
-                        width={umkParetoSvg.barW}
-                        height={pt.barH}
-                        rx="2"
-                        fill="#3b82f6"
-                      />
-                      <text
-                        x={pt.cx}
-                        y={pt.barY - 4}
-                        textAnchor="middle"
-                        className="fill-gray-800 text-[8.5px] font-bold"
-                      >
-                        {formatRupiah(pt.diff > 0 ? pt.diff : pt.umkNow)}
-                      </text>
-                      <text
-                        x={pt.cx}
-                        y={umkParetoSvg.padTop + umkParetoSvg.plotH + 13}
-                        textAnchor="middle"
-                        className="fill-gray-700 text-[9.5px] font-bold"
-                      >
-                        {pt.year}
-                      </text>
-                    </g>
-                  ))}
+                  {umkParetoSvg.points.map((pt) => {
+                    const pctLabel = pt.growthPct > 0 ? `+${pt.growthPct}%` : `${pt.growthPct}%`;
+                    return (
+                      <g key={pt.year}>
+                        <rect
+                          x={pt.barX}
+                          y={pt.barY}
+                          width={umkParetoSvg.barW}
+                          height={pt.barH}
+                          rx="2"
+                          fill="#3b82f6"
+                        />
+                        <text
+                          x={pt.cx}
+                          y={pt.barY - 14}
+                          textAnchor="middle"
+                          className="fill-emerald-700 text-[8.5px] font-bold"
+                        >
+                          {pctLabel}
+                        </text>
+                        <text
+                          x={pt.cx}
+                          y={pt.barY - 4}
+                          textAnchor="middle"
+                          className="fill-gray-800 text-[8.5px] font-bold"
+                        >
+                          {formatRupiah(pt.umkNow)}
+                        </text>
+                        <text
+                          x={pt.cx}
+                          y={umkParetoSvg.padTop + umkParetoSvg.plotH + 13}
+                          textAnchor="middle"
+                          className="fill-gray-700 text-[9.5px] font-bold"
+                        >
+                          {pt.year}
+                        </text>
+                      </g>
+                    );
+                  })}
 
                   {umkParetoSvg.points.length > 1 && (
                     <polyline
@@ -1109,7 +1122,7 @@ export default function SalaryStructure() {
                         height="6"
                         fill="#b91c1c"
                       />
-                      <title>{`${pt.year}: ${formatRupiah(pt.umkLast)} -> ${formatRupiah(pt.umkNow)} (${formatRupiah(pt.diff)})`}</title>
+                      <title>{`${pt.year}: UMK Now ${formatRupiah(pt.umkNow)} (${pt.growthPct > 0 ? `+${pt.growthPct}%` : `${pt.growthPct}%`})`}</title>
                     </g>
                   ))}
                 </svg>
