@@ -64,10 +64,13 @@ export default function SalaryStructure() {
     allGrades: 'All Job Grades',
     searchPh: 'Search Salary ID, Job Level, Grade, Company...',
     headcountChartTitle: 'Employees per Job Grade',
-    headcountChartSub: 'Employee headcount distribution across each grade',
+    headcountChartSub: 'Click a grade bar to view the employee list for that grade',
     empUnit: 'employees',
+    selectedGradeEmpTitle: 'Employees in Grade',
+    closeGradeList: 'Close',
+    noEmpInGrade: 'No active employees in this grade.',
     yearlyIncreaseTitle: 'Annual Salary Increase (Last 5 Years)',
-    yearlyIncreaseSub: 'Average percentage & nominal increase over the last 5 years',
+    yearlyIncreaseSub: 'Pareto / cumulative salary increase trend over the last 5 years',
     umkChartTitle: 'UMK Increase Trend',
     umkChartSub: 'Comparison of UMK Last Year vs UMK Now',
     umkLastYearLabel: 'UMK Last Year',
@@ -102,10 +105,13 @@ export default function SalaryStructure() {
     allGrades: 'Semua Job Grade',
     searchPh: 'Cari Salary ID, Job Level, Grade, Company...',
     headcountChartTitle: 'Jumlah Karyawan per Grade',
-    headcountChartSub: 'Distribusi jumlah karyawan pada setiap JOB GRADE',
+    headcountChartSub: 'Klik batang grade untuk melihat daftar nama employee pada grade tersebut',
     empUnit: 'karyawan',
+    selectedGradeEmpTitle: 'Daftar Employee pada Grade',
+    closeGradeList: 'Tutup',
+    noEmpInGrade: 'Tidak ada data employee aktif pada grade ini.',
     yearlyIncreaseTitle: 'Grafik Kenaikan Setiap Tahun (Maks. 5 Tahun Terakhir)',
-    yearlyIncreaseSub: 'Rata-rata persentase kenaikan & selisih gaji pada 5 tahun terakhir',
+    yearlyIncreaseSub: 'Grafik kenaikan setiap tahun (maksimal 5 tahun terakhir) dengan garis kumulatif',
     umkChartTitle: 'Grafik Kenaikan UMK',
     umkChartSub: 'Perbandingan UMK LAST YEAR dan UMK NOW',
     umkLastYearLabel: 'UMK Last Year',
@@ -138,6 +144,7 @@ export default function SalaryStructure() {
   const [companyFilter, setCompanyFilter] = useState('');
   const [yearFilter, setYearFilter] = useState('');
   const [gradeFilter, setGradeFilter] = useState('');
+  const [clickedGrade, setClickedGrade] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
 
   const fetchData = useCallback(async () => {
@@ -242,7 +249,11 @@ export default function SalaryStructure() {
       for (const empTbl of TABLE_EMPLOYEES) {
         const { data: empData, error: empErr } = await supabase.from(empTbl).select('*').limit(3000);
         if (!empErr && Array.isArray(empData) && empData.length > 0) {
-          const mappedEmp = empData.map((emp) => ({
+          const mappedEmp = empData.map((emp, idx) => ({
+            _id: getPropCaseInsensitive(emp, ['Employee ID', 'employee_id', 'employeeid', 'id'], `EMP-${idx + 1}`),
+            name: getPropCaseInsensitive(emp, ['Name', 'name', 'Full Name', 'full_name', 'nama'], 'Employee'),
+            jobTitle: getPropCaseInsensitive(emp, ['Job Title', 'job_title', 'jobtitle', 'position'], '-'),
+            department: getPropCaseInsensitive(emp, ['Department', 'department', 'dept'], '-'),
             grade: getPropCaseInsensitive(emp, ['Job Grade', 'job_grade', 'jobgrade', 'grade'], 'Unassigned'),
             company: getPropCaseInsensitive(emp, ['Company', 'Company Name', 'companyuid', 'company_uid'], ''),
             status: getPropCaseInsensitive(emp, ['Status', 'status', 'STATUS'], 'Active'),
@@ -298,6 +309,7 @@ export default function SalaryStructure() {
     });
   }, [salaryRows, companyFilter, yearFilter, gradeFilter, searchQuery]);
 
+  // 1. Diagram Batang Jumlah Karyawan per Grade
   const gradeHeadcountData = useMemo(() => {
     const counts = {};
 
@@ -335,6 +347,34 @@ export default function SalaryStructure() {
     return Math.max(1, ...gradeHeadcountData.map((d) => d.count));
   }, [gradeHeadcountData]);
 
+  // Daftar nama employee yang muncul saat salah satu batang grade diklik
+  const clickedGradeEmployees = useMemo(() => {
+    if (!clickedGrade) return [];
+    const targetGrade = clickedGrade.toLowerCase();
+    return employees
+      .filter((emp) => {
+        const s = (emp.status || '').toLowerCase();
+        if (s.includes('inactive') || s.includes('resign') || s.includes('off')) return false;
+
+        if ((emp.grade || 'Unassigned').toLowerCase() !== targetGrade) return false;
+
+        if (companyFilter) {
+          const empComp = (emp.company || '').toLowerCase();
+          const targetComp = companyFilter.toLowerCase();
+          if (empComp && empComp !== targetComp && !empComp.includes(targetComp) && !targetComp.includes(empComp)) {
+            return false;
+          }
+        }
+        return true;
+      })
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [clickedGrade, employees, companyFilter]);
+
+  const handleGradeBarClick = (gradeName) => {
+    setClickedGrade((prev) => (prev.toLowerCase() === gradeName.toLowerCase() ? '' : gradeName));
+  };
+
+  // 2. Grafik Kenaikan Setiap Tahun (Maksimal 5 Tahun Terakhir) dengan gaya Pareto / Bar + Cumulative Line
   const yearlyIncreaseData = useMemo(() => {
     const baseRows = salaryRows.filter((r) => {
       if (companyFilter && r.company.toLowerCase() !== companyFilter.toLowerCase()) return false;
@@ -378,16 +418,90 @@ export default function SalaryStructure() {
       .slice(0, 5)
       .sort((a, b) => a.year - b.year);
 
-    return latestFiveYears.map((item) => ({
-      year: item.year,
-      avgPct: item.pctCount > 0 ? Number((item.pctSum / item.pctCount).toFixed(2)) : 0,
-      avgNominalIncrease: item.nominalCount > 0 ? Math.round(item.nominalDiffSum / item.nominalCount) : 0,
-    }));
+    const mapped = latestFiveYears.map((item) => {
+      const avgPct = item.pctCount > 0 ? Number((item.pctSum / item.pctCount).toFixed(2)) : 0;
+      const avgNominalIncrease = item.nominalCount > 0 ? Math.round(item.nominalDiffSum / item.nominalCount) : 0;
+      const metricValue = Math.max(0, Number((avgNominalIncrease > 0 ? avgNominalIncrease : Math.abs(avgPct)).toFixed(2)));
+      return {
+        year: item.year,
+        avgPct,
+        avgNominalIncrease,
+        metricValue,
+      };
+    });
+
+    const totalMetric = mapped.reduce((acc, d) => acc + d.metricValue, 0);
+    let runningMetric = 0;
+
+    return mapped.map((d) => {
+      runningMetric += d.metricValue;
+      const cumulativePct = totalMetric > 0 ? Math.round((runningMetric / totalMetric) * 100) : 0;
+      return {
+        ...d,
+        cumulativePct,
+      };
+    });
   }, [salaryRows, companyFilter, gradeFilter]);
 
-  const maxYearlyPct = useMemo(() => {
-    return Math.max(5, ...yearlyIncreaseData.map((d) => Math.abs(d.avgPct)));
+  const maxYearlyMetric = useMemo(() => {
+    return Math.max(1, ...yearlyIncreaseData.map((d) => d.metricValue));
   }, [yearlyIncreaseData]);
+
+  const yearlyParetoSvg = useMemo(() => {
+    const count = yearlyIncreaseData.length;
+    if (count === 0) return null;
+
+    const width = Math.max(460, count * 92);
+    const height = 235;
+    const padLeft = 44;
+    const padRight = 48;
+    const padTop = 28;
+    const padBottom = 34;
+    const plotW = width - padLeft - padRight;
+    const plotH = height - padTop - padBottom;
+    const slotW = plotW / count;
+    const barW = Math.min(42, Math.max(18, slotW * 0.46));
+
+    const points = yearlyIncreaseData.map((d, idx) => {
+      const cx = padLeft + idx * slotW + slotW / 2;
+      const barH = Math.max(4, (d.metricValue / maxYearlyMetric) * plotH);
+      const barY = padTop + plotH - barH;
+      const lineY = padTop + plotH - (d.cumulativePct / 100) * plotH;
+      return {
+        ...d,
+        cx,
+        barX: cx - barW / 2,
+        barY,
+        barH,
+        lineY,
+      };
+    });
+
+    const polylineStr = points.map((p) => `${p.cx},${p.lineY}`).join(' ');
+    const cutoff80Y = padTop + plotH - 0.8 * plotH;
+
+    const yTicks = [0, 0.25, 0.5, 0.75, 1].map((ratio) => ({
+      ratio,
+      y: padTop + plotH - ratio * plotH,
+      rightVal: `${Math.round(100 * ratio)}%`,
+    }));
+
+    return {
+      width,
+      height,
+      padLeft,
+      padRight,
+      padTop,
+      padBottom,
+      plotW,
+      plotH,
+      barW,
+      cutoff80Y,
+      yTicks,
+      points,
+      polylineStr,
+    };
+  }, [yearlyIncreaseData, maxYearlyMetric]);
 
   const umkTrendData = useMemo(() => {
     const baseRows = salaryRows.filter((r) => {
@@ -520,20 +634,23 @@ export default function SalaryStructure() {
         />
       </div>
 
-      {/* 1. Diagram Batang Jumlah Karyawan Setiap Grade (Di atas list) */}
-      <div className="border border-gray-200 rounded-2xl p-4 sm:p-5 bg-slate-50/40">
-        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+      {/* 1. Diagram Batang Jumlah Karyawan Setiap Grade (Klik batang untuk memunculkan daftar nama employee) */}
+      <div className="border border-gray-200 rounded-2xl p-4 sm:p-5 bg-slate-50/40 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h4 className="text-sm sm:text-base font-bold text-gray-900">{t.headcountChartTitle}</h4>
             <p className="text-xs text-gray-500">{t.headcountChartSub}</p>
           </div>
-          {gradeFilter && (
+          {(gradeFilter || clickedGrade) && (
             <button
               type="button"
-              onClick={() => setGradeFilter('')}
+              onClick={() => {
+                setGradeFilter('');
+                setClickedGrade('');
+              }}
               className="text-xs font-semibold text-blue-600 hover:underline cursor-pointer"
             >
-              Reset Grade ({gradeFilter})
+              Reset Grade ({clickedGrade || gradeFilter})
             </button>
           )}
         </div>
@@ -545,12 +662,12 @@ export default function SalaryStructure() {
             <div className="min-w-[420px] h-56 flex items-end justify-around gap-3 pt-6 px-3 border-b border-gray-200">
               {gradeHeadcountData.map((item) => {
                 const heightPct = Math.max(6, Math.round((item.count / maxHeadcount) * 100));
-                const isSelected = gradeFilter && gradeFilter.toLowerCase() === item.grade.toLowerCase();
+                const isSelected = clickedGrade && clickedGrade.toLowerCase() === item.grade.toLowerCase();
                 return (
                   <button
                     key={item.grade}
                     type="button"
-                    onClick={() => setGradeFilter(isSelected ? '' : item.grade)}
+                    onClick={() => handleGradeBarClick(item.grade)}
                     className="flex-1 max-w-[90px] h-full flex flex-col items-center justify-end group cursor-pointer focus:outline-none"
                     title={`${item.grade}: ${item.count} ${t.empUnit}`}
                   >
@@ -560,12 +677,16 @@ export default function SalaryStructure() {
                         style={{ height: `${heightPct}%` }}
                         className={`w-9 sm:w-11 rounded-t-xl transition-all duration-300 ${
                           isSelected
-                            ? 'bg-indigo-600 shadow-md'
+                            ? 'bg-indigo-600 shadow-md ring-2 ring-indigo-300'
                             : 'bg-blue-500 group-hover:bg-blue-600'
                         }`}
                       />
                     </div>
-                    <span className="mt-2 text-[11px] font-bold text-gray-700 truncate max-w-full">
+                    <span
+                      className={`mt-2 text-[11px] font-bold truncate max-w-full ${
+                        isSelected ? 'text-indigo-700 underline' : 'text-gray-700'
+                      }`}
+                    >
                       {item.grade}
                     </span>
                   </button>
@@ -574,45 +695,172 @@ export default function SalaryStructure() {
             </div>
           </div>
         )}
+
+        {/* Panel Daftar Nama Employee Saat Batang Grade Diklik */}
+        {clickedGrade && (
+          <div className="border border-indigo-200 bg-white rounded-xl p-3.5 sm:p-4 shadow-2xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 mb-3 border-b border-gray-100">
+              <div className="flex items-center gap-2">
+                <span className="text-xs sm:text-sm font-bold text-gray-900">
+                  {t.selectedGradeEmpTitle} <span className="text-indigo-600">{clickedGrade}</span>
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 text-[11px] font-bold border border-indigo-100">
+                  {clickedGradeEmployees.length} {t.empUnit}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setClickedGrade('')}
+                className="text-xs font-semibold text-gray-500 hover:text-gray-800 cursor-pointer"
+              >
+                {t.closeGradeList}
+              </button>
+            </div>
+
+            {clickedGradeEmployees.length === 0 ? (
+              <p className="text-xs text-gray-400 italic py-2">{t.noEmpInGrade}</p>
+            ) : (
+              <ul className="divide-y divide-gray-100 text-xs">
+                {clickedGradeEmployees.map((emp, idx) => (
+                  <li key={`${emp._id}-${idx}`} className="py-2 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5">
+                      <span className="text-[11px] font-mono text-gray-400 w-6">{idx + 1}.</span>
+                      <span className="font-bold text-gray-900">{emp.name}</span>
+                    </div>
+                    <div className="flex items-center gap-2 text-[11px] text-gray-500">
+                      {emp.jobTitle && emp.jobTitle !== '-' && <span>{emp.jobTitle}</span>}
+                      {emp.department && emp.department !== '-' && (
+                        <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-medium">
+                          {emp.department}
+                        </span>
+                      )}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
       </div>
 
-      {/* 2 & 3. Grafik Kenaikan Setiap Tahun (Maks. 5 Tahun Terakhir) & Grafik Kenaikan UMK */}
+      {/* 2 & 3. Grafik Kenaikan Setiap Tahun (Maks. 5 Tahun Terakhir - Gaya Gambar 2) & Grafik Kenaikan UMK */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {/* Grafik Kenaikan Setiap Tahun (Maksimal 5 Tahun Terakhir) */}
+        {/* Grafik Kenaikan Setiap Tahun (Maksimal 5 Tahun Terakhir - Gaya Gambar 2) */}
         <div className="border border-gray-200 rounded-2xl p-4 sm:p-5 bg-white flex flex-col justify-between">
           <div>
-            <h4 className="text-sm sm:text-base font-bold text-gray-900">{t.yearlyIncreaseTitle}</h4>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="text-sm sm:text-base font-bold text-gray-900">{t.yearlyIncreaseTitle}</h4>
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-rose-700">
+                <span className="w-2.5 h-2.5 rounded-xs bg-rose-700 inline-block" />
+                Cumulative %
+              </span>
+            </div>
             <p className="text-xs text-gray-500 mt-0.5">{t.yearlyIncreaseSub}</p>
           </div>
 
-          {yearlyIncreaseData.length === 0 ? (
+          {!yearlyParetoSvg || yearlyParetoSvg.points.length === 0 ? (
             <div className="py-10 text-center text-xs text-gray-400 italic">{t.noData}</div>
           ) : (
-            <div className="mt-4 space-y-3">
-              <div className="h-48 flex items-end justify-around gap-2.5 pt-6 px-2 border-b border-gray-200">
-                {yearlyIncreaseData.map((d) => {
-                  const pctHeight = Math.max(8, Math.round((Math.abs(d.avgPct) / maxYearlyPct) * 100));
-                  const isPositive = d.avgPct >= 0;
-                  return (
-                    <div key={d.year} className="flex-1 flex flex-col items-center justify-end h-full">
-                      <span className={`text-[11px] font-bold mb-1 ${isPositive ? 'text-emerald-600' : 'text-rose-600'}`}>
-                        {isPositive ? `+${d.avgPct}%` : `${d.avgPct}%`}
-                      </span>
-                      <div className="w-full flex-1 flex items-end justify-center">
-                        <div
-                          style={{ height: `${pctHeight}%` }}
-                          className={`w-8 sm:w-10 rounded-t-lg transition-all duration-300 ${
-                            isPositive ? 'bg-emerald-500 hover:bg-emerald-600' : 'bg-rose-500 hover:bg-rose-600'
-                          }`}
-                        />
-                      </div>
-                      <span className="mt-2 text-xs font-bold text-gray-700">{d.year}</span>
-                    </div>
-                  );
-                })}
+            <div className="mt-3 space-y-2.5">
+              <div className="overflow-x-auto">
+                <svg
+                  viewBox={`0 0 ${yearlyParetoSvg.width} ${yearlyParetoSvg.height}`}
+                  className="w-full min-w-[440px] h-56 select-none"
+                  role="img"
+                  aria-label={t.yearlyIncreaseTitle}
+                >
+                  {yearlyParetoSvg.yTicks.map((tick) => (
+                    <g key={tick.ratio}>
+                      <line
+                        x1={yearlyParetoSvg.padLeft}
+                        y1={tick.y}
+                        x2={yearlyParetoSvg.width - yearlyParetoSvg.padRight}
+                        y2={tick.y}
+                        stroke="#e5e7eb"
+                        strokeDasharray={tick.ratio === 0 ? undefined : '3 3'}
+                        strokeWidth="1"
+                      />
+                      <text
+                        x={yearlyParetoSvg.width - yearlyParetoSvg.padRight + 6}
+                        y={tick.y + 4}
+                        textAnchor="start"
+                        className="fill-gray-600 text-[10px] font-semibold"
+                      >
+                        {tick.rightVal}
+                      </text>
+                    </g>
+                  ))}
+
+                  <line
+                    x1={yearlyParetoSvg.padLeft}
+                    y1={yearlyParetoSvg.cutoff80Y}
+                    x2={yearlyParetoSvg.width - yearlyParetoSvg.padRight}
+                    y2={yearlyParetoSvg.cutoff80Y}
+                    stroke="#84cc16"
+                    strokeWidth="1.6"
+                  />
+                  <text
+                    x={yearlyParetoSvg.width - yearlyParetoSvg.padRight - 4}
+                    y={yearlyParetoSvg.cutoff80Y - 4}
+                    textAnchor="end"
+                    className="fill-lime-600 text-[9px] font-bold"
+                  >
+                    80% Cut off
+                  </text>
+
+                  {yearlyParetoSvg.points.map((pt) => (
+                    <g key={pt.year}>
+                      <rect
+                        x={pt.barX}
+                        y={pt.barY}
+                        width={yearlyParetoSvg.barW}
+                        height={pt.barH}
+                        rx="2"
+                        fill="#3b82f6"
+                      />
+                      <text
+                        x={pt.cx}
+                        y={pt.barY - 5}
+                        textAnchor="middle"
+                        className="fill-gray-800 text-[10px] font-bold"
+                      >
+                        {pt.avgPct >= 0 ? `+${pt.avgPct}%` : `${pt.avgPct}%`}
+                      </text>
+                      <text
+                        x={pt.cx}
+                        y={yearlyParetoSvg.padTop + yearlyParetoSvg.plotH + 15}
+                        textAnchor="middle"
+                        className="fill-gray-700 text-[10px] font-bold"
+                      >
+                        {pt.year}
+                      </text>
+                    </g>
+                  ))}
+
+                  {yearlyParetoSvg.points.length > 1 && (
+                    <polyline
+                      fill="none"
+                      stroke="#b91c1c"
+                      strokeWidth="2"
+                      points={yearlyParetoSvg.polylineStr}
+                    />
+                  )}
+                  {yearlyParetoSvg.points.map((pt) => (
+                    <g key={`${pt.year}-cum`}>
+                      <rect
+                        x={pt.cx - 3.5}
+                        y={pt.lineY - 3.5}
+                        width="7"
+                        height="7"
+                        fill="#b91c1c"
+                      />
+                      <title>{`${pt.year}: ${pt.avgPct}% (${pt.cumulativePct}% cumulative)`}</title>
+                    </g>
+                  ))}
+                </svg>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                 {yearlyIncreaseData.map((d) => (
                   <div key={d.year} className="bg-slate-50 border border-slate-100 rounded-xl px-2.5 py-1.5 text-[11px]">
                     <span className="font-bold text-gray-800">{d.year}: </span>
