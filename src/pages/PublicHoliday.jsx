@@ -2,7 +2,15 @@ import React, { useState, useEffect, useCallback, useMemo, memo } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 
-const TABLE_HOLIDAYS = ['public_holiday', 'public holiday', 'Public Holiday', 'public_holidays'];
+const FALLBACK_TABLES = [
+  'public_holidays',
+  'public_holiday',
+  'Public_Holiday',
+  'Public_Holidays',
+  'holidays',
+];
+
+const TABLE_CACHE_KEY = 'supabase_resolved_holiday_table_v1';
 const LIST_PAGE_SIZE = 20;
 
 const TRANSLATIONS = {
@@ -13,14 +21,11 @@ const TRANSLATIONS = {
     btnRefresh: 'Muat Ulang',
     btnLoading: 'Memuat...',
     todayBtn: 'Hari Ini',
-    allReligions: 'Semua Agama / Kategori',
-    searchPh: 'Cari keterangan hari libur, agama, atau ID...',
     listTitle: 'Daftar Hari Libur',
     tabYear: 'Semua di Tahun',
-    tabMonth: 'Bulan Ini Saja',
-    noHoliday: 'Tidak ada data hari libur yang cocok.',
-    totalYear: 'Total Libur Tahun',
-    totalMonth: 'Libur Bulan Ini',
+    tabMonth: 'Bulan Terpilih',
+    noHoliday: 'Tidak ada data hari libur pada periode ini.',
+    tableNotFound: 'Tabel hari libur (public_holiday / public_holidays) tidak ditemukan atau belum diizinkan (RLS/Grant) di Supabase.',
     selectedDateTitle: 'Hari Libur pada Tanggal Terpilih',
     clearDate: 'Reset Tanggal',
     createdBy: 'Dibuat Oleh',
@@ -47,14 +52,11 @@ const TRANSLATIONS = {
     btnRefresh: 'Refresh',
     btnLoading: 'Loading...',
     todayBtn: 'Today',
-    allReligions: 'All Religions / Categories',
-    searchPh: 'Search holiday remarks, religion, or ID...',
     listTitle: 'Public Holiday List',
     tabYear: 'All in Year',
     tabMonth: 'Selected Month',
-    noHoliday: 'No public holiday records matched.',
-    totalYear: 'Total in Year',
-    totalMonth: 'This Month',
+    noHoliday: 'No public holiday records for this period.',
+    tableNotFound: 'Public holiday table (public_holiday / public_holidays) was not found or is not exposed/permitted in Supabase.',
     selectedDateTitle: 'Holidays on Selected Date',
     clearDate: 'Clear Date',
     createdBy: 'Created By',
@@ -97,13 +99,12 @@ const getReligionBadgeClass = (religion = '') => {
   if (r.includes('hindu')) return 'bg-orange-50 text-orange-700 border-orange-200';
   if (r.includes('kristen') || r.includes('christian') || r.includes('protestan')) return 'bg-sky-50 text-sky-700 border-sky-200';
   if (r.includes('katolik') || r.includes('catholic')) return 'bg-indigo-50 text-indigo-700 border-indigo-200';
-  if (r.includes('buddha') || r.includes('budha') || r.includes('buddhist')) return 'bg-amber-50 text-amber-700 border-amber-200';
+  if (r.includes('buddha') || r.includes('budha') || r.includes('buddhist') || r.includes('buddist')) return 'bg-amber-50 text-amber-700 border-amber-200';
   if (r.includes('konghucu') || r.includes('confucian')) return 'bg-rose-50 text-rose-700 border-rose-200';
   if (r.includes('national') || r.includes('nasional') || r.includes('all') || r.includes('umum')) return 'bg-red-50 text-red-700 border-red-200';
   return 'bg-purple-50 text-purple-700 border-purple-200';
 };
 
-// Helper murni di luar komponen agar tidak dibuat ulang saat render
 const getPropCaseInsensitive = (obj, candidateNames, fallback = '') => {
   if (!obj) return fallback;
   const keys = Object.keys(obj);
@@ -117,7 +118,75 @@ const getPropCaseInsensitive = (obj, candidateNames, fallback = '') => {
   return fallback;
 };
 
-// Format YYYY-MM-DD cepat secara matematis tanpa alokasi objek Date baru saat ganti bulan
+// Auto-deteksi nama tabel asli dari skema OpenAPI Supabase agar tidak memicu error 404 di Console
+const discoverHolidayTable = async () => {
+  try {
+    const cached = sessionStorage.getItem(TABLE_CACHE_KEY);
+    if (cached) return { tableName: cached, fromSchema: false };
+
+    const baseUrl = supabase?.supabaseUrl || supabase?.rest?.url?.replace(/\/rest\/v1\/?$/, '');
+    const anonKey = supabase?.supabaseKey || supabase?.rest?.headers?.apikey;
+
+    let accessToken = anonKey;
+    if (supabase?.auth?.getSession) {
+      const { data } = await supabase.auth.getSession();
+      if (data?.session?.access_token) {
+        accessToken = data.session.access_token;
+      }
+    }
+
+    if (baseUrl && anonKey) {
+      const res = await fetch(`${baseUrl}/rest/v1/`, {
+        method: 'GET',
+        headers: {
+          apikey: anonKey,
+          Authorization: `Bearer ${accessToken}`,
+          Accept: 'application/openapi+json',
+        },
+      });
+
+      if (res.ok) {
+        const spec = await res.json();
+        const availableTables = Object.keys(spec?.paths || {})
+          .map((p) => decodeURIComponent(p.replace(/^\//, '')))
+          .filter((p) => p && !p.startsWith('rpc/'));
+
+        const exactPriority = [
+          'public_holiday',
+          'public_holidays',
+          'public holiday',
+          'Public Holiday',
+          'Public_Holiday',
+          'Public_Holidays',
+          'publicholiday',
+          'publicholidays',
+          'holidays',
+          'holiday',
+        ];
+
+        for (const cand of exactPriority) {
+          const found = availableTables.find((t) => t.toLowerCase() === cand.toLowerCase());
+          if (found) {
+            sessionStorage.setItem(TABLE_CACHE_KEY, found);
+            return { tableName: found, fromSchema: true, availableTables };
+          }
+        }
+
+        const fuzzy = availableTables.find((t) => /holiday|libur/i.test(t));
+        if (fuzzy) {
+          sessionStorage.setItem(TABLE_CACHE_KEY, fuzzy);
+          return { tableName: fuzzy, fromSchema: true, availableTables };
+        }
+
+        return { tableName: null, fromSchema: true, availableTables };
+      }
+    }
+  } catch (_) {
+    // Fallback jika endpoint OpenAPI tidak tersedia
+  }
+  return { tableName: null, fromSchema: false, availableTables: null };
+};
+
 const makeDateKey = (year, monthIndex, day) => {
   const d = new Date(year, monthIndex, day);
   const y = d.getFullYear();
@@ -144,7 +213,7 @@ const parseMonthValue = (monthStr) => {
   return null;
 };
 
-const parseHolidayDate = (dateRaw, monthRaw, createdOnRaw, fallbackYear) => {
+const parseHolidayDate = (dateRaw, monthRaw, dayRaw, createdOnRaw, fallbackYear) => {
   const str = String(dateRaw || '').trim();
   const parsedMonthIdx = parseMonthValue(monthRaw);
 
@@ -174,6 +243,15 @@ const parseHolidayDate = (dateRaw, monthRaw, createdOnRaw, fallbackYear) => {
     return makeDateKey(yearToUse, parsedMonthIdx, dayNum);
   }
 
+  // Jika Date kosong tapi kolom Day berisi angka tanggal (1-31) dan Month ada
+  if ((!str || str === '-') && /^\d{1,2}$/.test(String(dayRaw || '').trim()) && parsedMonthIdx !== null) {
+    const dayNum = parseInt(String(dayRaw).trim(), 10);
+    let yearToUse = fallbackYear;
+    const yearMatch = String(monthRaw || '').match(/(\d{4})/) || String(createdOnRaw || '').match(/(\d{4})/);
+    if (yearMatch) yearToUse = parseInt(yearMatch[1], 10);
+    return makeDateKey(yearToUse, parsedMonthIdx, dayNum);
+  }
+
   const mText = str.match(/^(\d{1,2})\s+([a-zA-Z]+)\s+(\d{4})/);
   if (mText) {
     const d = parseInt(mText[1], 10);
@@ -192,7 +270,61 @@ const parseHolidayDate = (dateRaw, monthRaw, createdOnRaw, fallbackYear) => {
   return null;
 };
 
-// Komponen Sel Kalender di-memoize agar tidak re-render berat jika prop tidak berubah
+// Resolver Nama Hari: selalu mengembalikan nama hari (Senin, Selasa / Monday, Tuesday), bukan angka
+const resolveDayName = (h, daysFull) => {
+  if (h.parsed) {
+    return daysFull[h.parsed.dayOfWeek];
+  }
+  const raw = String(h.dayRaw || '').trim();
+  if (raw && raw !== '-' && !/^\d+$/.test(raw)) {
+    return raw;
+  }
+  return '-';
+};
+
+// Komponen Tab Switcher (Selected Month / All in Year) yang dipakai seragam di atas & bawah
+const ScopeTabs = memo(function ScopeTabs({
+  listScope,
+  selectedDateKey,
+  monthLabel,
+  yearLabel,
+  monthCount,
+  yearCount,
+  currentYear,
+  onSelectScope,
+  containerBg = 'bg-slate-100',
+}) {
+  const isMonthActive = !selectedDateKey && listScope === 'month';
+  const isYearActive = !selectedDateKey && listScope === 'year';
+
+  return (
+    <div className={`flex ${containerBg} rounded-xl p-1 w-full sm:w-fit gap-1`}>
+      <button
+        type="button"
+        onClick={() => onSelectScope('month')}
+        className={`flex-1 sm:flex-none whitespace-nowrap px-3 py-1.5 rounded-lg text-xs cursor-pointer transition-colors ${
+          isMonthActive
+            ? 'bg-white text-slate-900 font-bold shadow-xs'
+            : 'text-blue-700 font-semibold hover:bg-white/60'
+        }`}
+      >
+        {monthLabel} ({monthCount})
+      </button>
+      <button
+        type="button"
+        onClick={() => onSelectScope('year')}
+        className={`flex-1 sm:flex-none whitespace-nowrap px-3 py-1.5 rounded-lg text-xs cursor-pointer transition-colors ${
+          isYearActive
+            ? 'bg-white text-slate-900 font-bold shadow-xs'
+            : 'text-blue-700 font-semibold hover:bg-white/60'
+        }`}
+      >
+        {yearLabel} {currentYear} ({yearCount})
+      </button>
+    </div>
+  );
+});
+
 const CalendarCell = memo(function CalendarCell({
   cell,
   dayHolidays,
@@ -256,7 +388,6 @@ const CalendarCell = memo(function CalendarCell({
   );
 });
 
-// Komponen Baris List di-memoize agar daftar panjang tidak memperlambat ganti bulan
 const HolidayRow = memo(function HolidayRow({
   h,
   rowKey,
@@ -264,9 +395,9 @@ const HolidayRow = memo(function HolidayRow({
   onToggle,
   t,
 }) {
-  const dayNum = h.parsed ? (h.parsed.day < 10 ? `0${h.parsed.day}` : String(h.parsed.day)) : h.dateRaw || '?';
+  const dayNum = h.parsed ? (h.parsed.day < 10 ? `0${h.parsed.day}` : String(h.parsed.day)) : '?';
   const shortMon = h.parsed ? t.shortMonths[h.parsed.month] : (h.monthRaw || '').slice(0, 3);
-  const displayDay = h.dayRaw && h.dayRaw !== '-' ? h.dayRaw : h.parsed ? t.daysFull[h.parsed.dayOfWeek] : '-';
+  const displayDayName = resolveDayName(h, t.daysFull);
   const displayDate = h.parsed
     ? `${dayNum} ${t.months[h.parsed.month]} ${h.parsed.year}`
     : [h.dateRaw, h.monthRaw].filter(Boolean).join(' ') || '-';
@@ -297,7 +428,7 @@ const HolidayRow = memo(function HolidayRow({
               </span>
             </div>
             <div className="flex items-center gap-2 text-xs text-gray-500 mt-1 flex-wrap">
-              <span className="font-medium text-gray-700">{displayDay}</span>
+              <span className="font-semibold text-gray-700">{displayDayName}</span>
               <span>•</span>
               <span>{displayDate}</span>
             </div>
@@ -346,7 +477,6 @@ const HolidayRow = memo(function HolidayRow({
 });
 
 export default function PublicHoliday() {
-  // Disable klik kanan, F12, dan shortcut Inspect Element / View Source
   useEffect(() => {
     const handleContextMenu = (e) => e.preventDefault();
     const handleKeyDown = (e) => {
@@ -374,7 +504,6 @@ export default function PublicHoliday() {
   const currentLang = context.currentLang === 'id' ? 'id' : 'en';
   const t = TRANSLATIONS[currentLang];
 
-  // Ekstrak string primitif company agar tidak memicu fetch ulang setiap parent re-render!
   const userCompanyDisplay = useMemo(
     () => getPropCaseInsensitive(currentUser, ['company', 'Company Name', 'companyuid', 'company_uid'], ''),
     [currentUser]
@@ -393,51 +522,44 @@ export default function PublicHoliday() {
 
   const [holidays, setHolidays] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
-  const [religionFilter, setReligionFilter] = useState('');
-  const [searchInput, setSearchInput] = useState('');
-  const [debouncedSearch, setDebouncedSearch] = useState('');
-  const [listScope, setListScope] = useState('month'); // Default 'month' agar ringan & sinkron saat ganti bulan
+  const [tableMissingError, setTableMissingError] = useState(false);
+  const [listScope, setListScope] = useState('month');
   const [listPage, setListPage] = useState(1);
   const [expandedId, setExpandedId] = useState(null);
 
-  // Debounce input pencarian agar mengetik juga tidak lag
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setDebouncedSearch(searchInput.trim().toLowerCase());
-      setListPage(1);
-    }, 180);
-    return () => clearTimeout(timer);
-  }, [searchInput]);
-
-  // Fetch ke Supabase dengan filter server-side jika memungkinkan + caching nama tabel
   const fetchHolidays = useCallback(async () => {
     if (!hasUser) return;
     setIsLoading(true);
+    setTableMissingError(false);
 
     try {
-      let rawData = [];
+      let rawData = null;
+      const discovery = await discoverHolidayTable();
 
-      for (const tbl of TABLE_HOLIDAYS) {
-        // Coba filter langsung di query Supabase jika kolom 'company' ada agar payload jauh lebih kecil & cepat
-        if (userCompanyDisplay) {
-          const { data: filteredRes, error: filteredErr } = await supabase
-            .from(tbl)
-            .select('*')
-            .ilike('company', userCompanyDisplay)
-            .limit(2000);
+      if (discovery.tableName) {
+        const { data, error } = await supabase.from(discovery.tableName).select('*').limit(3000);
+        if (!error && data) {
+          rawData = data;
+        } else {
+          sessionStorage.removeItem(TABLE_CACHE_KEY);
+        }
+      }
 
-          if (!filteredErr && filteredRes) {
-            rawData = filteredRes;
+      if (rawData === null && !discovery.fromSchema) {
+        for (const tbl of FALLBACK_TABLES) {
+          const { data, error } = await supabase.from(tbl).select('*').limit(3000);
+          if (!error && data) {
+            rawData = data;
+            sessionStorage.setItem(TABLE_CACHE_KEY, tbl);
             break;
           }
         }
+      }
 
-        // Fallback jika nama kolom company di DB berbeda kapitalisasi
-        const { data: resData, error } = await supabase.from(tbl).select('*').limit(3000);
-        if (!error && resData) {
-          rawData = resData;
-          if (resData.length > 0) break;
-        }
+      if (rawData === null) {
+        setTableMissingError(true);
+        setHolidays([]);
+        return;
       }
 
       if (rawData.length > 0) {
@@ -449,7 +571,6 @@ export default function PublicHoliday() {
           const company = getPropCaseInsensitive(row, ['company', 'Company', 'Company Name', 'company_uid'], '');
           const companyLower = company.trim().toLowerCase();
 
-          // Filter ketat company = user login company sejak awal sebelum parsing tanggal
           if (userCompanyLower && companyLower !== userCompanyLower) continue;
 
           const holidayId = getPropCaseInsensitive(row, ['Public Holiday ID', 'public_holiday_id', 'publicholidayid', 'id'], `PH-${index + 1}`);
@@ -463,7 +584,7 @@ export default function PublicHoliday() {
           const lastedEditOn = getPropCaseInsensitive(row, ['Lasted Edit On', 'lasted_edit_on', 'Last Edit On', 'last_edit_on', 'updated_at'], '-');
           const lastEditBy = getPropCaseInsensitive(row, ['Last Edit By', 'last_edit_by', 'lasteditby', 'updated_by'], '-');
 
-          const parsed = parseHolidayDate(dateRaw, monthRaw, createdOn, defaultYear);
+          const parsed = parseHolidayDate(dateRaw, monthRaw, dayRaw, createdOn, defaultYear);
           const sortTime = parsed ? parsed.year * 10000 + parsed.month * 100 + parsed.day : 99999999;
 
           mapped.push({
@@ -482,8 +603,6 @@ export default function PublicHoliday() {
             parsed,
             dateKey: parsed ? parsed.dateKey : '',
             sortTime,
-            // Pre-computed string untuk pencarian super cepat
-            searchBlob: `${remarks} ${religions} ${holidayId} ${dayRaw} ${dateRaw}`.toLowerCase(),
           });
         }
 
@@ -493,21 +612,15 @@ export default function PublicHoliday() {
         setHolidays([]);
       }
     } catch (err) {
-      console.warn('Gagal mengambil data public_holiday:', err);
+      console.warn('Gagal mengambil data hari libur:', err);
     } finally {
       setIsLoading(false);
     }
-  }, [hasUser, userCompanyDisplay, userCompanyLower]);
+  }, [hasUser, userCompanyLower]);
 
   useEffect(() => {
     fetchHolidays();
   }, [fetchHolidays]);
-
-  const religionOptions = useMemo(() => {
-    return [...new Set(holidays.map((h) => h.religions))]
-      .filter((r) => r && r !== '-')
-      .sort((a, b) => a.localeCompare(b));
-  }, [holidays]);
 
   const availableYears = useMemo(() => {
     const yearsSet = new Set([todayInfo.year - 1, todayInfo.year, todayInfo.year + 1]);
@@ -517,25 +630,14 @@ export default function PublicHoliday() {
     return [...yearsSet].sort((a, b) => a - b);
   }, [holidays, todayInfo.year]);
 
-  // Filter dasar hanya berjalan saat data / filter berubah, TIDAK berjalan saat ganti bulan!
-  const baseFilteredHolidays = useMemo(() => {
-    if (!religionFilter && !debouncedSearch) return holidays;
-    return holidays.filter((h) => {
-      if (religionFilter && h.religions !== religionFilter) return false;
-      if (debouncedSearch && !h.searchBlob.includes(debouncedSearch)) return false;
-      return true;
-    });
-  }, [holidays, religionFilter, debouncedSearch]);
-
-  // Pre-index berdasarkan DateKey, Year, dan Year-Month dalam 1x loop O(N)
-  // Saat ganti bulan, lookup langsung O(1) tanpa memfilter ulang array!
+  // Pre-index O(1) berdasarkan DateKey, Year, dan Year-Month
   const indexedData = useMemo(() => {
     const byDate = {};
     const byYear = {};
     const byYearMonth = {};
 
-    for (let i = 0; i < baseFilteredHolidays.length; i++) {
-      const h = baseFilteredHolidays[i];
+    for (let i = 0; i < holidays.length; i++) {
+      const h = holidays[i];
       if (h.dateKey) {
         if (!byDate[h.dateKey]) byDate[h.dateKey] = [];
         byDate[h.dateKey].push(h);
@@ -552,7 +654,7 @@ export default function PublicHoliday() {
     }
 
     return { byDate, byYear, byYearMonth };
-  }, [baseFilteredHolidays]);
+  }, [holidays]);
 
   const yearList = indexedData.byYear[currentYear] || [];
   const monthList = indexedData.byYearMonth[`${currentYear}-${currentMonth}`] || [];
@@ -567,14 +669,18 @@ export default function PublicHoliday() {
     return listScope === 'month' ? monthList : yearList;
   }, [indexedData, selectedDateKey, listScope, monthList, yearList]);
 
-  // Pagination pada List agar DOM tetap ringan meski data ratusan baris
   const totalListPages = Math.max(1, Math.ceil(fullDisplayedList.length / LIST_PAGE_SIZE));
   const paginatedList = useMemo(() => {
     const start = (listPage - 1) * LIST_PAGE_SIZE;
     return fullDisplayedList.slice(start, start + LIST_PAGE_SIZE);
   }, [fullDisplayedList, listPage]);
 
-  // Navigasi Bulan Instan
+  const handleSelectScope = useCallback((scope) => {
+    setSelectedDateKey(null);
+    setListScope(scope);
+    setListPage(1);
+  }, []);
+
   const handlePrevMonth = useCallback(() => {
     setSelectedDateKey(null);
     setListPage(1);
@@ -620,7 +726,6 @@ export default function PublicHoliday() {
     setExpandedId((prev) => (prev === rowKey ? null : rowKey));
   }, []);
 
-  // Kalkulasi 35/42 sel kalender secara ringan tanpa membuat puluhan objek berat
   const calendarCells = useMemo(() => {
     const firstDayOfMonth = new Date(currentYear, currentMonth, 1).getDay();
     const daysInMonth = new Date(currentYear, currentMonth + 1, 0).getDate();
@@ -679,7 +784,7 @@ export default function PublicHoliday() {
 
   return (
     <div className="space-y-5">
-      {/* CARD UTAMA: HEADER, FILTER, DAN KALENDER */}
+      {/* CARD UTAMA: HEADER DAN KALENDER */}
       <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-3.5 sm:p-6 relative">
         {isLoading && (
           <div className="absolute inset-0 bg-white/80 z-20 flex flex-col items-center justify-center rounded-2xl">
@@ -729,36 +834,17 @@ export default function PublicHoliday() {
           </div>
         </div>
 
-        {/* Filter Bar */}
-        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 sm:gap-3 mb-5">
-          <div className="sm:col-span-4">
-            <select
-              value={religionFilter}
-              onChange={(e) => {
-                setReligionFilter(e.target.value);
-                setListPage(1);
-              }}
-              className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none text-gray-700 cursor-pointer"
-            >
-              <option value="">{t.allReligions}</option>
-              {religionOptions.map((rel) => (
-                <option key={rel} value={rel}>{rel}</option>
-              ))}
-            </select>
+        {/* Peringatan jika tabel belum ada / belum di-expose di Supabase */}
+        {tableMissingError && (
+          <div className="mb-4 p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-medium flex items-center gap-2.5">
+            <svg className="w-5 h-5 text-amber-600 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+            </svg>
+            <span>{t.tableNotFound}</span>
           </div>
+        )}
 
-          <div className="sm:col-span-8">
-            <input
-              type="text"
-              value={searchInput}
-              onChange={(e) => setSearchInput(e.target.value)}
-              placeholder={t.searchPh}
-              className="w-full px-3.5 py-2 border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none"
-            />
-          </div>
-        </div>
-
-        {/* Navigasi Bulan & Tahun + Summary */}
+        {/* Navigasi Bulan & Tahun + Tab Selected Month / All in Year */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4 bg-slate-50 p-3 rounded-xl border border-slate-200/70">
           <div className="flex items-center justify-between sm:justify-start gap-2">
             <button
@@ -814,14 +900,18 @@ export default function PublicHoliday() {
             </button>
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-white border border-gray-200 text-gray-700">
-              {t.totalMonth}: <strong className="text-red-600">{monthHolidaysCount}</strong>
-            </span>
-            <span className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-white border border-gray-200 text-gray-700">
-              {t.totalYear} {currentYear}: <strong className="text-blue-600">{yearHolidaysCount}</strong>
-            </span>
-          </div>
+          {/* Disamakan persis dengan tab Selected Month & All in Year di bawah */}
+          <ScopeTabs
+            listScope={listScope}
+            selectedDateKey={selectedDateKey}
+            monthLabel={t.tabMonth}
+            yearLabel={t.tabYear}
+            monthCount={monthHolidaysCount}
+            yearCount={yearHolidaysCount}
+            currentYear={currentYear}
+            onSelectScope={handleSelectScope}
+            containerBg="bg-slate-200/70"
+          />
         </div>
 
         {/* Grid Kalender */}
@@ -879,38 +969,17 @@ export default function PublicHoliday() {
             )}
           </div>
 
-          {!selectedDateKey && (
-            <div className="flex bg-slate-100 rounded-xl p-1 w-full sm:w-fit gap-1">
-              <button
-                type="button"
-                onClick={() => {
-                  setListScope('month');
-                  setListPage(1);
-                }}
-                className={`flex-1 sm:flex-none px-3 py-1.5 rounded-lg text-xs cursor-pointer ${
-                  listScope === 'month'
-                    ? 'bg-white text-slate-900 font-bold shadow-xs'
-                    : 'text-blue-700 font-semibold hover:bg-slate-200/60'
-                }`}
-              >
-                {t.tabMonth} ({monthHolidaysCount})
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setListScope('year');
-                  setListPage(1);
-                }}
-                className={`flex-1 sm:flex-none px-3 py-1.5 rounded-lg text-xs cursor-pointer ${
-                  listScope === 'year'
-                    ? 'bg-white text-slate-900 font-bold shadow-xs'
-                    : 'text-blue-700 font-semibold hover:bg-slate-200/60'
-                }`}
-              >
-                {t.tabYear} {currentYear} ({yearHolidaysCount})
-              </button>
-            </div>
-          )}
+          <ScopeTabs
+            listScope={listScope}
+            selectedDateKey={selectedDateKey}
+            monthLabel={t.tabMonth}
+            yearLabel={t.tabYear}
+            monthCount={monthHolidaysCount}
+            yearCount={yearHolidaysCount}
+            currentYear={currentYear}
+            onSelectScope={handleSelectScope}
+            containerBg="bg-slate-100"
+          />
         </div>
 
         {/* Daftar Item Libur */}
@@ -936,7 +1005,6 @@ export default function PublicHoliday() {
           </div>
         )}
 
-        {/* Pagination untuk List jika memilih Semua di Tahun dan datanya banyak */}
         {fullDisplayedList.length > LIST_PAGE_SIZE && (
           <div className="flex items-center justify-between border-t border-gray-100 pt-4 mt-4 text-xs text-gray-500">
             <span>
