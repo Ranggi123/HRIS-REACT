@@ -90,10 +90,14 @@ const findActualKey = (obj, candidateNames) => {
   return null;
 };
 
-const applyIncreasePct = (baseVal, pct) => {
+// Increases base value by percentage and enforces a minimum floor (e.g., new UMK NOW)
+const applyIncreasePctWithFloor = (baseVal, pct, minFloor = 0) => {
   const num = parseNumeric(baseVal);
-  if (num <= 0) return baseVal || 0;
-  return Math.round(num * (1 + pct / 100));
+  if (num <= 0) {
+    return minFloor > 0 ? Math.round(minFloor) : (baseVal || 0);
+  }
+  const increased = Math.round(num * (1 + pct / 100));
+  return minFloor > 0 ? Math.max(increased, Math.round(minFloor)) : increased;
 };
 
 export default function SalaryStructure() {
@@ -372,6 +376,14 @@ export default function SalaryStructure() {
     }, null);
   }, [salaryRows, userCompany]);
 
+  // Locked Year value for next year based on max row year + 1
+  const lockedYearValue = useMemo(() => {
+    if (maxCompanySalaryRow?.year) {
+      return String(maxCompanySalaryRow.year + 1);
+    }
+    return String(new Date().getFullYear() + 1);
+  }, [maxCompanySalaryRow]);
+
   // Locked UMK LAST YEAR displayed in form (taken from max row for user's company)
   const lockedUmkLastYear = useMemo(() => {
     if (!maxCompanySalaryRow) return 0;
@@ -394,23 +406,19 @@ export default function SalaryStructure() {
     return Number((((targetUmk - baseUmk) / baseUmk) * 100).toFixed(2));
   }, [lockedUmkDisplayText, parsedNewUmk]);
 
-  // Source rows where Year = inputYear - 1 and Company = userCompany
+  // Source rows where Year = lockedYear - 1 and Company = userCompany
   const previousYearRows = useMemo(() => {
-    const yr = parseInt(String(inputYear).replace(/[^0-9]/g, ''), 10);
+    const yr = parseInt(String(inputYear || lockedYearValue).replace(/[^0-9]/g, ''), 10);
     if (!yr || !userCompany) return [];
     const targetPrevYear = yr - 1;
     const compLower = userCompany.trim().toLowerCase();
     return salaryRows.filter(
       (r) => r.year === targetPrevYear && (r.company || '').trim().toLowerCase() === compLower
     );
-  }, [salaryRows, inputYear, userCompany]);
+  }, [salaryRows, inputYear, lockedYearValue, userCompany]);
 
   const handleOpenUmkModal = () => {
-    const defaultNextYear =
-      maxCompanySalaryRow?.year
-        ? String(maxCompanySalaryRow.year + 1)
-        : String(new Date().getFullYear() + 1);
-    setInputYear(defaultNextYear);
+    setInputYear(lockedYearValue);
     setNewUmkRaw('');
     setShowDiscardConfirm(false);
     setUmkFeedback({ type: '', message: '' });
@@ -441,7 +449,7 @@ export default function SalaryStructure() {
     e.preventDefault();
     setUmkFeedback({ type: '', message: '' });
 
-    const targetYear = parseInt(String(inputYear).replace(/[^0-9]/g, ''), 10);
+    const targetYear = parseInt(String(inputYear || lockedYearValue).replace(/[^0-9]/g, ''), 10);
     if (!targetYear || targetYear < 1900 || targetYear > 2100) {
       setUmkFeedback({ type: 'error', message: 'Please enter a valid Year.' });
       return;
@@ -482,11 +490,14 @@ export default function SalaryStructure() {
         const prevMeal = prevRow.mealAllowance;
         const prevUmkNow = parseNumeric(prevRow.umkNow) || lockedUmkLastYear;
 
-        const newMin = applyIncreasePct(prevMin, computedDiffPct);
-        const newMedium = applyIncreasePct(prevMedium, computedDiffPct);
-        const newMax = applyIncreasePct(prevMax, computedDiffPct);
-        const newTravel = applyIncreasePct(prevTravel, computedDiffPct);
-        const newMeal = applyIncreasePct(prevMeal, computedDiffPct);
+        // MIN, MEDIUM, MAX increase by computedDiffPct, with new UMK NOW as minimum floor
+        const newMin = applyIncreasePctWithFloor(prevMin, computedDiffPct, parsedNewUmk);
+        const newMedium = applyIncreasePctWithFloor(prevMedium, computedDiffPct, parsedNewUmk);
+        const newMax = applyIncreasePctWithFloor(prevMax, computedDiffPct, parsedNewUmk);
+
+        // TRAVEL & COMMUNICATION ALLOWANCE and MEAL ALLOWANCE stay unchanged from previous year
+        const newTravel = prevTravel;
+        const newMeal = prevMeal;
 
         const rawSample = prevRow.raw || {};
         const kSalaryId = findActualKey(rawSample, ['Salary_ID', 'salary_id', 'salaryid']) || 'Salary_ID';
@@ -817,14 +828,13 @@ export default function SalaryStructure() {
 
             <form onSubmit={handleSubmitNewUmk} className="p-5 space-y-4 text-xs">
               <div>
-                <label className="block font-bold text-gray-700 mb-1">Year</label>
+                <label className="block font-bold text-gray-700 mb-1">Year (Locked)</label>
                 <input
                   type="number"
-                  value={inputYear}
-                  onChange={(e) => setInputYear(e.target.value)}
-                  placeholder="e.g. 2027"
-                  required
-                  className="w-full px-3 py-2 border border-gray-300 rounded-xl font-semibold text-gray-900 focus:ring-2 focus:ring-indigo-500 outline-none"
+                  value={inputYear || lockedYearValue}
+                  readOnly
+                  disabled
+                  className="w-full px-3 py-2 border border-gray-200 bg-gray-100 rounded-xl font-bold text-gray-700 cursor-not-allowed"
                 />
               </div>
 
