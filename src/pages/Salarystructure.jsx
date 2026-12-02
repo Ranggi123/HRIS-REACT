@@ -1333,37 +1333,177 @@ export default function SalaryStructure() {
                 {filteredSalaries.map((row) => {
                   const isRowSelected = selectedSalaryRow && selectedSalaryRow._key === row._key;
                   return (
-                    <tr
-                      key={row._key}
-                      onClick={() => {
-                        setSelectedSalaryRow((prev) => (prev && prev._key === row._key ? null : row));
-                        setOrgFeedback({ type: '', message: '' });
-                      }}
-                      className={`transition-colors cursor-pointer ${
-                        isRowSelected ? 'bg-indigo-50/80 ring-1 ring-inset ring-indigo-200' : 'hover:bg-blue-50/40'
-                      }`}
-                    >
-                      <td className="py-2 px-3 font-mono text-[11px] font-semibold text-gray-800 whitespace-nowrap">{row.salaryId}</td>
-                      <td className="py-2 px-3 text-gray-700 whitespace-nowrap">{row.company}</td>
-                      <td className="py-2 px-3 font-semibold text-gray-800 whitespace-nowrap">{row.year}</td>
-                      <td className="py-2 px-3 text-gray-700 whitespace-nowrap">{row.jobLevel}</td>
-                      <td className="py-2 px-3 whitespace-nowrap">
-                        <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-700 font-semibold border border-blue-100 text-[11px]">
-                          {row.jobGrade}
-                        </span>
-                      </td>
-                      <td className="py-2 px-3 text-right font-medium text-gray-800 whitespace-nowrap">{formatRupiah(row.min)}</td>
-                      <td className="py-2 px-3 text-right font-bold text-gray-900 whitespace-nowrap">{formatRupiah(row.medium)}</td>
-                      <td className="py-2 px-3 text-right font-medium text-gray-800 whitespace-nowrap">{formatRupiah(row.max)}</td>
-                      <td className="py-2 px-3 text-right text-gray-700 whitespace-nowrap">{formatRupiah(row.travelComm)}</td>
-                      <td className="py-2 px-3 text-right text-gray-700 whitespace-nowrap">{formatRupiah(row.mealAllowance)}</td>
-                      <td className="py-2 px-3 text-right text-gray-600 whitespace-nowrap">{formatRupiah(row.umkLastYear)}</td>
-                      <td className="py-2 px-3 text-right font-semibold text-indigo-700 whitespace-nowrap">{formatRupiah(row.umkNow)}</td>
-                      <td className="py-2 px-3 text-right font-bold text-emerald-600 whitespace-nowrap">{formatPercent(row.prosentaseUp)}</td>
-                      <td className="py-2 px-3 text-right text-gray-600 whitespace-nowrap">{formatRupiah(row.lastMin)}</td>
-                      <td className="py-2 px-3 text-right text-gray-600 whitespace-nowrap">{formatRupiah(row.lastMedium)}</td>
-                      <td className="py-2.5 px-3 text-right text-gray-600 whitespace-nowrap">{formatRupiah(row.lastMax)}</td>
-                    </tr>
+                    <React.Fragment key={row._key}>
+                      <tr
+                        onClick={() => {
+                          setSelectedSalaryRow((prev) => (prev && prev._key === row._key ? null : row));
+                          setOrgFeedback({ type: '', message: '' });
+                        }}
+                        className={`transition-colors cursor-pointer ${
+                          isRowSelected ? 'bg-indigo-50/80 ring-1 ring-inset ring-indigo-200' : 'hover:bg-blue-50/40'
+                        }`}
+                      >
+                        <td className="py-2 px-3 font-mono text-[11px] font-semibold text-gray-800 whitespace-nowrap">{row.salaryId}</td>
+                        <td className="py-2 px-3 text-gray-700 whitespace-nowrap">{row.company}</td>
+                        <td className="py-2 px-3 font-semibold text-gray-800 whitespace-nowrap">{row.year}</td>
+                        <td className="py-2 px-3 text-gray-700 whitespace-nowrap">{row.jobLevel}</td>
+                        <td className="py-2 px-3 whitespace-nowrap">
+                          <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-700 font-semibold border border-blue-100 text-[11px]">
+                            {row.jobGrade}
+                          </span>
+                        </td>
+                        <td className="py-2 px-3 text-right font-medium text-gray-800 whitespace-nowrap">{formatRupiah(row.min)}</td>
+                        <td className="py-2 px-3 text-right font-bold text-gray-900 whitespace-nowrap">{formatRupiah(row.medium)}</td>
+                        <td className="py-2 px-3 text-right font-medium text-gray-800 whitespace-nowrap">{formatRupiah(row.max)}</td>
+                        <td className="py-2 px-3 text-right text-gray-700 whitespace-nowrap">{formatRupiah(row.travelComm)}</td>
+                        <td className="py-2 px-3 text-right text-gray-700 whitespace-nowrap">{formatRupiah(row.mealAllowance)}</td>
+                        <td className="py-2 px-3 text-right text-gray-600 whitespace-nowrap">{formatRupiah(row.umkLastYear)}</td>
+                        <td className="py-2 px-3 text-right font-semibold text-indigo-700 whitespace-nowrap">{formatRupiah(row.umkNow)}</td>
+                        <td className="py-2 px-3 text-right font-bold text-emerald-600 whitespace-nowrap">{formatPercent(row.prosentaseUp)}</td>
+                        <td className="py-2 px-3 text-right text-gray-600 whitespace-nowrap">{formatRupiah(row.lastMin)}</td>
+                        <td className="py-2 px-3 text-right text-gray-600 whitespace-nowrap">{formatRupiah(row.lastMedium)}</td>
+                        <td className="py-2.5 px-3 text-right text-gray-600 whitespace-nowrap">{formatRupiah(row.lastMax)}</td>
+                      </tr>
+
+                      {isRowSelected && (
+                        <tr className="bg-slate-50/80">
+                          <td colSpan={16} className="p-3.5 border-t border-b border-indigo-200">
+                            <div className="border border-indigo-200 rounded-2xl bg-white p-4 space-y-4 shadow-2xs">
+                              <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-indigo-100">
+                                <div>
+                                  <h4 className="text-sm font-bold text-gray-900">
+                                    Salary Structure Detail — <span className="font-mono text-indigo-700">{selectedSalaryRow.salaryId}</span>
+                                  </h4>
+                                  <p className="text-[11px] text-gray-500">
+                                    Company: <strong className="text-gray-800">{selectedSalaryRow.company}</strong> • Year: <strong className="text-gray-800">{selectedSalaryRow.year}</strong> • JOB LEVEL: <strong className="text-gray-800">{selectedSalaryRow.jobLevel}</strong> • JOB GRADE: <strong className="text-indigo-700">{selectedSalaryRow.jobGrade}</strong>
+                                  </p>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setSelectedSalaryRow(null);
+                                    setOrgFeedback({ type: '', message: '' });
+                                  }}
+                                  className="px-3 py-1 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 text-xs font-semibold text-gray-700 cursor-pointer"
+                                >
+                                  Close Detail
+                                </button>
+                              </div>
+
+                              {/* Summary figures of selected salary structure */}
+                              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2.5 text-xs">
+                                <div className="bg-slate-50/70 border border-gray-200 rounded-xl p-2.5">
+                                  <div className="text-[10px] font-bold text-gray-500 uppercase">MIN</div>
+                                  <div className="font-bold text-gray-900 mt-0.5">{formatRupiah(selectedSalaryRow.min)}</div>
+                                </div>
+                                <div className="bg-slate-50/70 border border-gray-200 rounded-xl p-2.5">
+                                  <div className="text-[10px] font-bold text-gray-500 uppercase">MEDIUM</div>
+                                  <div className="font-bold text-gray-900 mt-0.5">{formatRupiah(selectedSalaryRow.medium)}</div>
+                                </div>
+                                <div className="bg-slate-50/70 border border-gray-200 rounded-xl p-2.5">
+                                  <div className="text-[10px] font-bold text-gray-500 uppercase">MAX</div>
+                                  <div className="font-bold text-gray-900 mt-0.5">{formatRupiah(selectedSalaryRow.max)}</div>
+                                </div>
+                                <div className="bg-slate-50/70 border border-gray-200 rounded-xl p-2.5">
+                                  <div className="text-[10px] font-bold text-gray-500 uppercase">TRAVEL & COMM</div>
+                                  <div className="font-semibold text-gray-800 mt-0.5">{formatRupiah(selectedSalaryRow.travelComm)}</div>
+                                </div>
+                                <div className="bg-slate-50/70 border border-gray-200 rounded-xl p-2.5">
+                                  <div className="text-[10px] font-bold text-gray-500 uppercase">MEAL ALLOWANCE</div>
+                                  <div className="font-semibold text-gray-800 mt-0.5">{formatRupiah(selectedSalaryRow.mealAllowance)}</div>
+                                </div>
+                                <div className="bg-slate-50/70 border border-gray-200 rounded-xl p-2.5">
+                                  <div className="text-[10px] font-bold text-gray-500 uppercase">UMK NOW</div>
+                                  <div className="font-bold text-indigo-700 mt-0.5">{formatRupiah(selectedSalaryRow.umkNow)}</div>
+                                </div>
+                              </div>
+
+                              {/* Job titles from organisation_structure where job_grade = selectedSalaryRow.jobGrade */}
+                              <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
+                                <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-slate-50 border-b border-gray-200">
+                                  <div>
+                                    <h5 className="text-xs font-bold text-gray-900">
+                                      Positions Using This Salary Structure (organisation_structure • job_grade = "{selectedSalaryRow.jobGrade}")
+                                    </h5>
+                                    <p className="text-[11px] text-gray-500">
+                                      Change job_grade directly below (only job_grade is updated).
+                                    </p>
+                                  </div>
+                                  <span className="text-xs font-semibold text-gray-700">
+                                    Total: <strong>{matchingJobTitlesForSelectedRow.length}</strong>
+                                  </span>
+                                </div>
+
+                                {orgFeedback.message && (
+                                  <div
+                                    className={`mx-4 mt-3 p-2.5 rounded-xl border text-xs font-semibold ${
+                                      orgFeedback.type === 'success'
+                                        ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                                        : 'bg-rose-50 border-rose-200 text-rose-700'
+                                    }`}
+                                  >
+                                    {orgFeedback.message}
+                                  </div>
+                                )}
+
+                                {matchingJobTitlesForSelectedRow.length === 0 ? (
+                                  <div className="p-6 text-center text-xs text-gray-400 italic">
+                                    No positions in organisation_structure match job_grade = "{selectedSalaryRow.jobGrade}".
+                                  </div>
+                                ) : (
+                                  <div className="overflow-x-auto">
+                                    <table className="w-full text-left border-collapse text-xs">
+                                      <thead>
+                                        <tr className="bg-slate-100/70 border-b border-gray-200 text-[11px] font-bold text-gray-700 uppercase">
+                                          <th className="py-2 px-3">job_title</th>
+                                          <th className="py-2 px-3">department</th>
+                                          <th className="py-2 px-3">job_grade</th>
+                                        </tr>
+                                      </thead>
+                                      <tbody className="divide-y divide-gray-100">
+                                        {matchingJobTitlesForSelectedRow.map((orgItem) => {
+                                          const gradeOptions = availableJobGrades.includes(orgItem.jobGrade)
+                                            ? availableJobGrades
+                                            : [orgItem.jobGrade, ...availableJobGrades].filter(Boolean);
+                                          const isSavingThis = savingOrgKey === orgItem._orgKey;
+
+                                          return (
+                                            <tr key={orgItem._orgKey} className="hover:bg-slate-50/70">
+                                              <td className="py-2 px-3 font-semibold text-gray-900">{orgItem.jobTitle}</td>
+                                              <td className="py-2 px-3 text-gray-600">{orgItem.department || '-'}</td>
+                                              <td className="py-2 px-3">
+                                                <div className="flex items-center gap-2">
+                                                  <select
+                                                    value={orgItem.jobGrade}
+                                                    disabled={isSavingThis}
+                                                    onChange={(e) => handleUpdateOrgJobGrade(orgItem, e.target.value)}
+                                                    className="px-2.5 py-1 border border-gray-300 rounded-lg bg-white text-xs font-semibold text-gray-800 focus:ring-2 focus:ring-indigo-500 outline-none cursor-pointer disabled:opacity-50"
+                                                  >
+                                                    {gradeOptions.map((gOpt) => (
+                                                      <option key={gOpt} value={gOpt}>
+                                                        {gOpt}
+                                                      </option>
+                                                    ))}
+                                                  </select>
+                                                  {isSavingThis && (
+                                                    <span className="text-[11px] font-semibold text-indigo-600">Saving...</span>
+                                                  )}
+                                                </div>
+                                              </td>
+                                            </tr>
+                                          );
+                                        })}
+                                      </tbody>
+                                    </table>
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </React.Fragment>
                   );
                 })}
               </tbody>
@@ -1371,141 +1511,6 @@ export default function SalaryStructure() {
           </div>
         )}
       </div>
-
-      {/* Salary Structure Detail & Positions Using This Grade (organisation_structure) */}
-      {selectedSalaryRow && (
-        <div className="border border-indigo-200 rounded-2xl bg-slate-50/40 p-4 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-indigo-100">
-            <div>
-              <h4 className="text-sm font-bold text-gray-900">
-                Salary Structure Detail — <span className="font-mono text-indigo-700">{selectedSalaryRow.salaryId}</span>
-              </h4>
-              <p className="text-[11px] text-gray-500">
-                Company: <strong className="text-gray-800">{selectedSalaryRow.company}</strong> • Year: <strong className="text-gray-800">{selectedSalaryRow.year}</strong> • JOB LEVEL: <strong className="text-gray-800">{selectedSalaryRow.jobLevel}</strong> • JOB GRADE: <strong className="text-indigo-700">{selectedSalaryRow.jobGrade}</strong>
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedSalaryRow(null);
-                setOrgFeedback({ type: '', message: '' });
-              }}
-              className="px-3 py-1 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 text-xs font-semibold text-gray-700 cursor-pointer"
-            >
-              Close Detail
-            </button>
-          </div>
-
-          {/* Summary figures of selected salary structure */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2.5 text-xs">
-            <div className="bg-white border border-gray-200 rounded-xl p-2.5">
-              <div className="text-[10px] font-bold text-gray-500 uppercase">MIN</div>
-              <div className="font-bold text-gray-900 mt-0.5">{formatRupiah(selectedSalaryRow.min)}</div>
-            </div>
-            <div className="bg-white border border-gray-200 rounded-xl p-2.5">
-              <div className="text-[10px] font-bold text-gray-500 uppercase">MEDIUM</div>
-              <div className="font-bold text-gray-900 mt-0.5">{formatRupiah(selectedSalaryRow.medium)}</div>
-            </div>
-            <div className="bg-white border border-gray-200 rounded-xl p-2.5">
-              <div className="text-[10px] font-bold text-gray-500 uppercase">MAX</div>
-              <div className="font-bold text-gray-900 mt-0.5">{formatRupiah(selectedSalaryRow.max)}</div>
-            </div>
-            <div className="bg-white border border-gray-200 rounded-xl p-2.5">
-              <div className="text-[10px] font-bold text-gray-500 uppercase">TRAVEL & COMM</div>
-              <div className="font-semibold text-gray-800 mt-0.5">{formatRupiah(selectedSalaryRow.travelComm)}</div>
-            </div>
-            <div className="bg-white border border-gray-200 rounded-xl p-2.5">
-              <div className="text-[10px] font-bold text-gray-500 uppercase">MEAL ALLOWANCE</div>
-              <div className="font-semibold text-gray-800 mt-0.5">{formatRupiah(selectedSalaryRow.mealAllowance)}</div>
-            </div>
-            <div className="bg-white border border-gray-200 rounded-xl p-2.5">
-              <div className="text-[10px] font-bold text-gray-500 uppercase">UMK NOW</div>
-              <div className="font-bold text-indigo-700 mt-0.5">{formatRupiah(selectedSalaryRow.umkNow)}</div>
-            </div>
-          </div>
-
-          {/* Job titles from organisation_structure where job_grade = selectedSalaryRow.jobGrade */}
-          <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
-            <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-slate-50 border-b border-gray-200">
-              <div>
-                <h5 className="text-xs font-bold text-gray-900">
-                  Positions Using This Salary Structure (organisation_structure • job_grade = "{selectedSalaryRow.jobGrade}")
-                </h5>
-                <p className="text-[11px] text-gray-500">
-                  Change job_grade directly below (only job_grade is updated).
-                </p>
-              </div>
-              <span className="text-xs font-semibold text-gray-700">
-                Total: <strong>{matchingJobTitlesForSelectedRow.length}</strong>
-              </span>
-            </div>
-
-            {orgFeedback.message && (
-              <div
-                className={`mx-4 mt-3 p-2.5 rounded-xl border text-xs font-semibold ${
-                  orgFeedback.type === 'success'
-                    ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
-                    : 'bg-rose-50 border-rose-200 text-rose-700'
-                }`}
-              >
-                {orgFeedback.message}
-              </div>
-            )}
-
-            {matchingJobTitlesForSelectedRow.length === 0 ? (
-              <div className="p-6 text-center text-xs text-gray-400 italic">
-                No positions in organisation_structure match job_grade = "{selectedSalaryRow.jobGrade}".
-              </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-xs">
-                  <thead>
-                    <tr className="bg-slate-100/70 border-b border-gray-200 text-[11px] font-bold text-gray-700 uppercase">
-                      <th className="py-2 px-3">job_title</th>
-                      <th className="py-2 px-3">department</th>
-                      <th className="py-2 px-3">job_grade</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-gray-100">
-                    {matchingJobTitlesForSelectedRow.map((orgItem) => {
-                      const gradeOptions = availableJobGrades.includes(orgItem.jobGrade)
-                        ? availableJobGrades
-                        : [orgItem.jobGrade, ...availableJobGrades].filter(Boolean);
-                      const isSavingThis = savingOrgKey === orgItem._orgKey;
-
-                      return (
-                        <tr key={orgItem._orgKey} className="hover:bg-slate-50/70">
-                          <td className="py-2 px-3 font-semibold text-gray-900">{orgItem.jobTitle}</td>
-                          <td className="py-2 px-3 text-gray-600">{orgItem.department || '-'}</td>
-                          <td className="py-2 px-3">
-                            <div className="flex items-center gap-2">
-                              <select
-                                value={orgItem.jobGrade}
-                                disabled={isSavingThis}
-                                onChange={(e) => handleUpdateOrgJobGrade(orgItem, e.target.value)}
-                                className="px-2.5 py-1 border border-gray-300 rounded-lg bg-white text-xs font-semibold text-gray-800 focus:ring-2 focus:ring-indigo-500 outline-none cursor-pointer disabled:opacity-50"
-                              >
-                                {gradeOptions.map((gOpt) => (
-                                  <option key={gOpt} value={gOpt}>
-                                    {gOpt}
-                                  </option>
-                                ))}
-                              </select>
-                              {isSavingThis && (
-                                <span className="text-[11px] font-semibold text-indigo-600">Saving...</span>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
     </div>
   );
 }
