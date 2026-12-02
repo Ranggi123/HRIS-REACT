@@ -388,7 +388,6 @@ export default function EmployeeDirectory() {
     setIsLoadingPayslip(true);
     setPayslipList([]);
     try {
-      const userCompany = getLoggedInCompanyRaw().toLowerCase();
       for (const tbl of TABLE_PAYSLIPS) {
         const { data: resData, error } = await supabase.from(tbl).select('*').limit(1000);
         if (!error && resData && resData.length > 0) {
@@ -397,13 +396,6 @@ export default function EmployeeDirectory() {
           const targetName = (emp.name || '').trim().toLowerCase();
 
           const matched = resData.filter(row => {
-            if (userCompany) {
-              const hasCompCol = Object.keys(row).some(k => ['company', 'companyname', 'companyuid'].includes(k.toLowerCase().replace(/[\s_-]/g, '')));
-              if (hasCompCol) {
-                const rComp = getPropCaseInsensitive(row, ['company', 'Company', 'Company Name', 'company_name', 'companyuid', 'company_uid'], '').trim().toLowerCase();
-                if (rComp !== userCompany) return false;
-              }
-            }
             const rId = getPropCaseInsensitive(row, ['employee_id', 'employee id', 'employeeid', 'emp_id'], '').toLowerCase();
             const rEmail = getPropCaseInsensitive(row, ['email', 'work_email', 'work email', 'employee_email'], '').toLowerCase();
             const rName = getPropCaseInsensitive(row, ['name', 'employee_name', 'employee name', 'nama'], '').toLowerCase();
@@ -420,7 +412,7 @@ export default function EmployeeDirectory() {
     } finally {
       setIsLoadingPayslip(false);
     }
-  }, [getLoggedInCompanyRaw]);
+  }, []);
 
   const doesContractMatchEmp = useCallback((row, emp) => {
     if (!row || !emp) return false;
@@ -476,7 +468,7 @@ export default function EmployeeDirectory() {
     setIsLoadingContract(true);
     setEmployeeContractList([]);
     try {
-      const userCompany = getLoggedInCompanyRaw().toLowerCase();
+      const userCompany = getPropCaseInsensitive(currentUser, ['company', 'Company Name', 'companyuid']).trim().toLowerCase();
       const candidateTables = [
         activeContractTableName,
         ...TABLE_CONTRACTS.filter(tbl => tbl !== activeContractTableName)
@@ -495,8 +487,8 @@ export default function EmployeeDirectory() {
           let filteredAll = resData;
           if (userCompany) {
             filteredAll = resData.filter(item => {
-              const c = getPropCaseInsensitive(item, ['company', 'Company', 'Company Name', 'company_name', 'companyuid', 'company_uid'], '');
-              return isSameCompany(c, userCompany);
+              const c = getPropCaseInsensitive(item, ['company', 'Company Name', 'companyuid', 'company_uid'], '').trim().toLowerCase();
+              return !c || c === userCompany || c.includes(userCompany) || userCompany.includes(c);
             });
           }
           setContractsList(filteredAll);
@@ -520,7 +512,7 @@ export default function EmployeeDirectory() {
     } finally {
       setIsLoadingContract(false);
     }
-  }, [activeContractTableName, doesContractMatchEmp, getLoggedInCompanyRaw, isSameCompany]);
+  }, [activeContractTableName, currentUser, doesContractMatchEmp]);
 
   const handleSelectEmployee = (emp, initialTab = 'personal') => {
     setSelectedEmployee(emp);
@@ -757,7 +749,7 @@ export default function EmployeeDirectory() {
 
     const loggedInUserName = getCurrentUserName();
     const nowStr = getNowTimestamp();
-    const rawUserCompany = getLoggedInCompanyRaw();
+    const rawUserCompany = getPropCaseInsensitive(currentUser, ['company', 'Company Name', 'companyuid'], '');
 
     colsToUse.forEach((col) => {
       const norm = col.toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -784,7 +776,7 @@ export default function EmployeeDirectory() {
 
       const loggedInUserName = getCurrentUserName();
       const nowStr = getNowTimestamp();
-      const rawUserCompany = getLoggedInCompanyRaw();
+      const rawUserCompany = getPropCaseInsensitive(currentUser, ['company', 'Company Name', 'companyuid'], '');
 
       editableColumns.forEach((col) => {
         const norm = col.toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -881,28 +873,6 @@ export default function EmployeeDirectory() {
     return fallback;
   };
 
-  const getLoggedInCompanyRaw = useCallback(() => {
-    const fromCurrent = getPropCaseInsensitive(currentUser, ['company', 'Company', 'Company Name', 'company_name', 'companyuid', 'company_uid'], '');
-    if (fromCurrent && fromCurrent !== '-') return fromCurrent.trim();
-    try {
-      const saved = localStorage.getItem('hris_session_data');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        const fromSession = getPropCaseInsensitive(parsed, ['company', 'Company', 'Company Name', 'company_name', 'companyuid', 'company_uid'], '');
-        if (fromSession && fromSession !== '-') return fromSession.trim();
-      }
-    } catch (e) {}
-    return '';
-  }, [currentUser]);
-
-  const isSameCompany = useCallback((recordComp, targetComp) => {
-    const t = String(targetComp || '').trim().toLowerCase();
-    if (!t) return true;
-    const r = String(recordComp || '').trim().toLowerCase();
-    if (!r || r === '-') return false;
-    return r === t;
-  }, []);
-
   const parseFlexibleDate = (dateVal) => {
     if (!dateVal) return null;
     const str = String(dateVal).trim();
@@ -942,7 +912,7 @@ export default function EmployeeDirectory() {
     if (!currentUser) return;
     setIsLoading(true);
 
-    const userCompany = getLoggedInCompanyRaw().toLowerCase();
+    const userCompany = getPropCaseInsensitive(currentUser, ['company', 'Company Name', 'companyuid']).trim().toLowerCase();
 
     try {
       let rawData = [];
@@ -983,7 +953,11 @@ export default function EmployeeDirectory() {
         });
 
         if (userCompany) {
-          formattedData = formattedData.filter(emp => isSameCompany(emp.comp, userCompany));
+          formattedData = formattedData.filter(emp => 
+            emp.comp === userCompany || 
+            emp.comp.includes(userCompany) || 
+            userCompany.includes(emp.comp)
+          );
         }
 
         const depts = [...new Set(formattedData.map(e => e.dept))].filter(d => d && d !== '-').sort();
@@ -991,15 +965,15 @@ export default function EmployeeDirectory() {
         setEmployees(formattedData);
       }
 
-      // Fetch organisation_structure filtered strictly by user login company
+      // Fetch organisation_structure filtered by user company
       for (const orgTbl of TABLE_ORG_STRUCTURES) {
         const { data: orgData, error: orgErr } = await supabase.from(orgTbl).select('*').limit(3000);
         if (!orgErr && orgData) {
           let filteredOrg = orgData;
           if (userCompany) {
             filteredOrg = orgData.filter(item => {
-              const c = getPropCaseInsensitive(item, ['company', 'Company', 'Company Name', 'company_name', 'companyuid', 'company_uid'], '');
-              return isSameCompany(c, userCompany);
+              const c = getPropCaseInsensitive(item, ['company', 'Company Name', 'companyuid', 'company_uid'], '').trim().toLowerCase();
+              return !c || c === userCompany || c.includes(userCompany) || userCompany.includes(c);
             });
           }
           setOrgStructures(filteredOrg);
@@ -1007,26 +981,16 @@ export default function EmployeeDirectory() {
         }
       }
 
-      // Fetch banks reference table (filter by company if bank table has company column)
+      // Fetch banks reference table
       for (const bankTbl of TABLE_BANKS) {
         const { data: bankData, error: bankErr } = await supabase.from(bankTbl).select('*').limit(1000);
         if (!bankErr && bankData) {
-          let filteredBanks = bankData;
-          if (userCompany && bankData.length > 0) {
-            const hasBankCompCol = Object.keys(bankData[0]).some(k => ['company', 'companyname', 'companyuid'].includes(k.toLowerCase().replace(/[\s_-]/g, '')));
-            if (hasBankCompCol) {
-              filteredBanks = bankData.filter(item => {
-                const c = getPropCaseInsensitive(item, ['company', 'Company', 'Company Name', 'company_name', 'companyuid', 'company_uid'], '');
-                return isSameCompany(c, userCompany);
-              });
-            }
-          }
-          setBanksList(filteredBanks);
+          setBanksList(bankData);
           break;
         }
       }
 
-      // Fetch contracts table filtered strictly by user login company
+      // Fetch contracts table
       for (const contractTbl of TABLE_CONTRACTS) {
         const { data: contractData, error: contractErr } = await supabase.from(contractTbl).select('*').limit(3000);
         if (!contractErr && contractData) {
@@ -1039,8 +1003,8 @@ export default function EmployeeDirectory() {
           let filteredContracts = contractData;
           if (userCompany) {
             filteredContracts = contractData.filter(item => {
-              const c = getPropCaseInsensitive(item, ['company', 'Company', 'Company Name', 'company_name', 'companyuid', 'company_uid'], '');
-              return isSameCompany(c, userCompany);
+              const c = getPropCaseInsensitive(item, ['company', 'Company Name', 'companyuid', 'company_uid'], '').trim().toLowerCase();
+              return !c || c === userCompany || c.includes(userCompany) || userCompany.includes(c);
             });
           }
           setContractsList(filteredContracts);
@@ -1052,7 +1016,7 @@ export default function EmployeeDirectory() {
     } finally {
       setIsLoading(false);
     }
-  }, [currentUser, getLoggedInCompanyRaw, isSameCompany]);
+  }, [currentUser]);
 
   useEffect(() => {
     fetchDirectory();
@@ -1101,7 +1065,7 @@ export default function EmployeeDirectory() {
   const handleOpenAddModal = () => {
     setFormError('');
     setActiveAddTab('personal');
-    const rawUserCompany = getLoggedInCompanyRaw();
+    const rawUserCompany = getPropCaseInsensitive(currentUser, ['company', 'Company Name', 'companyuid'], '');
     const loggedInUserName = getCurrentUserName();
     const nowStr = getNowTimestamp();
     const initialValues = {};
@@ -1144,7 +1108,7 @@ export default function EmployeeDirectory() {
 
       const loggedInUserName = getCurrentUserName();
       const nowStr = getNowTimestamp();
-      const rawUserCompany = getLoggedInCompanyRaw();
+      const rawUserCompany = getPropCaseInsensitive(currentUser, ['company', 'Company Name', 'companyuid'], '');
 
       Object.entries(dynamicForm).forEach(([key, val]) => {
         const norm = key.toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -1238,8 +1202,8 @@ export default function EmployeeDirectory() {
     setEditingContractTarget(null);
     setContractFormError('');
     const empRaw = selectedEmployee.raw || {};
-    const empCompany = getLoggedInCompanyRaw() ||
-      getPropCaseInsensitive(empRaw, ['company', 'Company Name', 'companyuid', 'company_uid'], '');
+    const empCompany = getPropCaseInsensitive(empRaw, ['company', 'Company Name', 'companyuid', 'company_uid'], '') ||
+      getPropCaseInsensitive(currentUser, ['company', 'Company Name', 'companyuid'], '');
     const actorStr = getContractActor();
     const nowStr = getNowTimestamp();
     const todayIso = new Date().toISOString().split('T')[0];
@@ -1321,8 +1285,8 @@ export default function EmployeeDirectory() {
     setContractFormError('');
 
     const empRaw = selectedEmployee.raw || {};
-    const empCompany = getLoggedInCompanyRaw() ||
-      getPropCaseInsensitive(empRaw, ['company', 'Company Name', 'companyuid', 'company_uid'], '');
+    const empCompany = getPropCaseInsensitive(empRaw, ['company', 'Company Name', 'companyuid', 'company_uid'], '') ||
+      getPropCaseInsensitive(currentUser, ['company', 'Company Name', 'companyuid'], '');
     const actorStr = getContractActor();
     const nowStr = getNowTimestamp();
 
@@ -1350,7 +1314,10 @@ export default function EmployeeDirectory() {
         return;
       }
       if (norm === 'company' || norm === 'companyname' || norm === 'companyuid') {
-        editValues[col] = empCompany || (rawVal !== null && rawVal !== undefined && String(rawVal).trim() !== '-' ? String(rawVal).trim() : '');
+        const existingComp = rawVal !== null && rawVal !== undefined && String(rawVal).trim() !== '' && String(rawVal).trim() !== '-'
+          ? String(rawVal).trim()
+          : empCompany;
+        editValues[col] = existingComp;
         return;
       }
 
@@ -1386,8 +1353,8 @@ export default function EmployeeDirectory() {
       let hasMeaningfulField = false;
       const actorStr = getContractActor();
       const nowStr = getNowTimestamp();
-      const empCompany = getLoggedInCompanyRaw() ||
-        getPropCaseInsensitive(selectedEmployee.raw || {}, ['company', 'Company Name', 'companyuid', 'company_uid'], '');
+      const empCompany = getPropCaseInsensitive(selectedEmployee.raw || {}, ['company', 'Company Name', 'companyuid', 'company_uid'], '') ||
+        getPropCaseInsensitive(currentUser, ['company', 'Company Name', 'companyuid'], '');
 
       Object.entries(contractForm).forEach(([key, val]) => {
         const norm = key.toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -1405,7 +1372,7 @@ export default function EmployeeDirectory() {
           payload[key] = actorStr;
         } else if (norm === 'lasteditdate' || norm === 'lastedediton' || norm === 'lastediton' || norm === 'refresh') {
           payload[key] = nowStr;
-        } else if ((norm === 'company' || norm === 'companyname' || norm === 'companyuid') && empCompany) {
+        } else if ((norm === 'company' || norm === 'companyname' || norm === 'companyuid') && empCompany && (!val || String(val).trim() === '' || String(val).trim() === '-')) {
           payload[key] = empCompany;
         } else if (isEditMode) {
           payload[key] = typeof val === 'string' ? (val.trim() === '' ? null : val.trim()) : val;
@@ -1916,7 +1883,7 @@ export default function EmployeeDirectory() {
     const now = new Date();
     const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     const threeMonthsFromNow = new Date(now.getFullYear(), now.getMonth() + 3, now.getDate());
-    const userCompany = getLoggedInCompanyRaw().toLowerCase();
+    const userCompany = getPropCaseInsensitive(currentUser, ['company', 'Company Name', 'companyuid']).trim().toLowerCase();
     const defaultAvatar = 'https://cdn-icons-png.flaticon.com/128/1077/1077063.png';
 
     const closedStatuses = ['expired', 'end contract', 'inactive', 'renewed', 'completed', 'terminated', 'cancelled', 'canceled', 'tidak aktif', 'selesai'];
@@ -1926,12 +1893,10 @@ export default function EmployeeDirectory() {
       const cStatus = getPropCaseInsensitive(contract, ['Status', 'status', 'Contract Status', 'contract_status'], '').toLowerCase();
       if (cStatus && closedStatuses.includes(cStatus)) return;
 
-      const contractComp = getPropCaseInsensitive(contract, ['company', 'Company', 'Company Name', 'company_name', 'companyuid', 'company_uid'], '');
-      if (userCompany && !isSameCompany(contractComp, userCompany)) return;
-
       const cEmpId = getPropCaseInsensitive(contract, ['Employee ID', 'employee_id', 'employeeid', 'emp_id', 'employee_uid', 'Employee', 'employee', 'user_uid'], '');
       const cEmail = getPropCaseInsensitive(contract, ['Email', 'email', 'Personal Email', 'personal_email', 'Employee work email', 'work_email', 'work email', 'employee_email'], '');
       const cName = getPropCaseInsensitive(contract, ['Employee Name', 'employee_name', 'Full Name', 'fullname', 'full_name', 'Name', 'name', 'nama'], '');
+      const contractComp = getPropCaseInsensitive(contract, ['company', 'Company Name', 'companyuid', 'company_uid'], '').trim().toLowerCase();
 
       const matchedEmp = employees.find(emp => {
         const eId = (emp.empId || '').trim().toLowerCase();
@@ -2047,7 +2012,7 @@ export default function EmployeeDirectory() {
     });
 
     return results.sort((a, b) => a.endDateObj - b.endDateObj);
-  }, [contractsList, employees, getLoggedInCompanyRaw, isSameCompany]);
+  }, [contractsList, employees, currentUser]);
 
   const summaryBase = useMemo(() => {
     return employees.filter(emp => {
