@@ -1886,7 +1886,7 @@ export default function EmployeeDirectory() {
     const userCompany = getPropCaseInsensitive(currentUser, ['company', 'Company Name', 'companyuid']).trim().toLowerCase();
     const defaultAvatar = 'https://cdn-icons-png.flaticon.com/128/1077/1077063.png';
 
-    const closedStatuses = ['inactive', 'renewed', 'completed', 'terminated', 'cancelled', 'canceled', 'tidak aktif', 'selesai'];
+    const closedStatuses = ['expired', 'end contract', 'inactive', 'renewed', 'completed', 'terminated', 'cancelled', 'canceled', 'tidak aktif', 'selesai'];
     const latestByEmpKey = new Map();
 
     contractsList.forEach((contract, idx) => {
@@ -3908,7 +3908,7 @@ export default function EmployeeDirectory() {
                                   let badgeStyle = 'bg-emerald-50 text-emerald-700 border-emerald-200';
 
                                   const stLower = displayStatus.toLowerCase();
-                                  if (stLower.includes('expired') || stLower.includes('inactive') || stLower.includes('terminated') || stLower.includes('berakhir')) {
+                                  if (stLower.includes('expired') || stLower.includes('end contract') || stLower.includes('inactive') || stLower.includes('terminated') || stLower.includes('berakhir')) {
                                     badgeStyle = 'bg-rose-50 text-rose-700 border-rose-200';
                                   } else if (parsedEnd && parsedEnd < todayStart && (!rawStatus || stLower === 'active')) {
                                     displayStatus = 'Expired';
@@ -4109,16 +4109,11 @@ export default function EmployeeDirectory() {
                 'Other'
               ])];
 
-              const existingContractStatuses = contractsList
-                .map(c => getPropCaseInsensitive(c, ['Status', 'status', 'Contract Status', 'contract_status'], ''))
-                .filter(Boolean);
-              const contractStatusOptions = [...new Set([
+              const contractStatusOptions = [
                 'Active',
-                'Renewed',
                 'Expired',
-                'Inactive',
-                ...existingContractStatuses
-              ])];
+                'End Contract'
+              ];
 
               const renderContractFormField = (colKey) => {
                 const norm = colKey.toLowerCase().replace(/[^a-z0-9]/g, '');
