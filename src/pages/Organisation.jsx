@@ -6,7 +6,7 @@ import HRAccessDenied from '../components/HRAccessDenied';
 
 const TABLE_ORG = ['organisation_structure', 'organisation structure', 'Organisation Structure', 'organization_structure'];
 const TABLE_SALARY = ['salary_structure', 'salary structure', 'Salary Structure', 'salary_structures'];
-const TABLE_EMPLOYEES = ['employees', 'employee', 'Employees', 'staff', 'karyawan', 'user_profiles', 'users'];
+const TABLE_EMPLOYEES = ['employee_directory', 'employee-directory', 'employee directory', 'Employee Directory'];
 
 // Daftar standar Job Level sesuai urutan hirarki (Executive -> Manager -> Assistant Manager -> Supervisor -> Staff Rank & File paling bawah)
 const STANDARD_JOB_LEVELS = [
