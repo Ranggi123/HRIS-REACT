@@ -114,11 +114,7 @@ const StatusBadge = ({ status }) => {
 };
 
 export default function EmployeeDirectory() {
-  const { isAuthorized: isHRAuthorized, department: userDeptName, currentLang: guardLang } = useRequireHumanResources();
-  if (!isHRAuthorized) {
-    return <HRAccessDenied department={userDeptName} currentLang={guardLang} />;
-  }
-
+  const { isAuthorized: isHRAuthorized, isUserLoaded: isHRUserLoaded, department: userDeptName, currentLang: guardLang } = useRequireHumanResources();
   // Disable klik kanan, F12, dan shortcut Inspect Element / View Source
   useEffect(() => {
     const handleContextMenu = (e) => {
@@ -143,6 +139,13 @@ export default function EmployeeDirectory() {
       document.removeEventListener('keydown', handleKeyDown);
     };
   }, []);
+  if (!isHRUserLoaded) {
+    return null;
+  }
+  if (!isHRAuthorized) {
+    return <HRAccessDenied department={userDeptName} currentLang={guardLang} />;
+  }
+
 
   const context = useOutletContext() || {};
   const currentUser = context.currentUser;
@@ -996,6 +999,28 @@ export default function EmployeeDirectory() {
           break;
         }
       }
+
+      // Fetch contracts table
+      for (const contractTbl of TABLE_CONTRACTS) {
+        const { data: contractData, error: contractErr } = await supabase.from(contractTbl).select('*').limit(3000);
+        if (!contractErr && contractData) {
+          setActiveContractTableName(contractTbl);
+          if (contractData.length > 0) {
+            const cColSet = new Set();
+            contractData.forEach(row => Object.keys(row).forEach(k => cColSet.add(k)));
+            setContractColumns(Array.from(cColSet));
+          }
+          let filteredContracts = contractData;
+          if (userCompany) {
+            filteredContracts = contractData.filter(item => {
+              const c = getPropCaseInsensitive(item, ['company', 'Company Name', 'companyuid', 'company_uid'], '').trim().toLowerCase();
+              return !c || c === userCompany || c.includes(userCompany) || userCompany.includes(c);
+            });
+          }
+          setContractsList(filteredContracts);
+          break;
+        }
+      }
     } catch (e) {
       console.warn("Gagal mengambil data direktori:", e);
     } finally {
@@ -1126,6 +1151,321 @@ export default function EmployeeDirectory() {
       setFormError(t.errSave + (err.message || 'Unknown error'));
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  const editableContractColumns = useMemo(() => {
+    const fallbackContractCols = [
+      'Employee ID',
+      'Employee Name',
+      'Department',
+      'Job Title',
+      'Contract Number',
+      'Contract Type',
+      'Start Date',
+      'End Date',
+      'Status',
+      'Company'
+    ];
+    const sourceCols = contractColumns.length > 0 ? contractColumns : fallbackContractCols;
+    return sourceCols.filter(col => {
+      const norm = col.toLowerCase().replace(/[\s_-]/g, '');
+      if (norm === 'createdat' || norm === 'updatedat' || norm === 'uuid') return false;
+      if (norm === 'id') {
+        const sampleVal = contractsList[0]?.[col];
+        if (sampleVal === undefined || typeof sampleVal === 'number') return false;
+      }
+      return true;
+    });
+  }, [contractColumns, contractsList]);
+
+  const generateAutoContractId = () => {
+    return Array.from({ length: 8 }, () => Math.floor(Math.random() * 16).toString(16)).join('');
+  };
+
+  const getContractActor = () => {
+    const sampleActor = contractsList.length > 0
+      ? getPropCaseInsensitive(contractsList[0], ['Last Edit By', 'last_edit_by', 'Created By', 'created_by'], '')
+      : '';
+    if (sampleActor.includes('@')) {
+      const uEmail = getPropCaseInsensitive(currentUser, ['Employee work email', 'work_email', 'email', 'Email', 'Personal Email'], '');
+      if (uEmail && uEmail !== '-') return uEmail;
+    }
+    return getPropCaseInsensitive(
+      currentUser,
+      ['Employee work email', 'work_email', 'email', 'Email', 'name', 'nama', 'fullname', 'full_name'],
+      getCurrentUserName()
+    );
+  };
+
+  const isContractAuditTimestampNorm = (norm) => (
+    norm === 'createddate' ||
+    norm === 'createdon' ||
+    norm === 'lasteditdate' ||
+    norm === 'lastedediton' ||
+    norm === 'lastediton' ||
+    norm === 'refresh'
+  );
+
+  const handleOpenAddContract = () => {
+    if (!selectedEmployee) return;
+    setEditingContractTarget(null);
+    setContractFormError('');
+    const empRaw = selectedEmployee.raw || {};
+    const empCompany = getPropCaseInsensitive(empRaw, ['company', 'Company Name', 'companyuid', 'company_uid'], '') ||
+      getPropCaseInsensitive(currentUser, ['company', 'Company Name', 'companyuid'], '');
+    const actorStr = getContractActor();
+    const nowStr = getNowTimestamp();
+    const todayIso = new Date().toISOString().split('T')[0];
+    const autoCtrId = generateAutoContractId();
+
+    // Cek apakah kolom 'Employee' di tabel contracts menyimpan email atau Employee ID
+    const sampleEmpRef = contractsList.length > 0
+      ? getPropCaseInsensitive(contractsList[0], ['Employee', 'employee'], '')
+      : '';
+    const defaultEmpRef = sampleEmpRef.includes('@') || selectedEmployee.empId === '-'
+      ? (selectedEmployee.email !== '-' ? selectedEmployee.email : (selectedEmployee.workEmail !== '-' ? selectedEmployee.workEmail : selectedEmployee.empId))
+      : selectedEmployee.empId;
+
+    const initialContract = {};
+    editableContractColumns.forEach(col => {
+      const norm = col.toLowerCase().replace(/[^a-z0-9]/g, '');
+      if (norm === 'contractid' || norm === 'contractuid' || norm === 'uid' || norm === 'id') {
+        initialContract[col] = autoCtrId;
+      } else if (norm === 'employee') {
+        initialContract[col] = defaultEmpRef !== '-' ? defaultEmpRef : '';
+      } else if (
+        norm === 'employeeid' ||
+        norm === 'empid' ||
+        norm === 'employeeuid' ||
+        norm === 'useruid'
+      ) {
+        initialContract[col] = selectedEmployee.empId !== '-' ? selectedEmployee.empId : '';
+      } else if (
+        norm === 'employeename' ||
+        norm === 'fullname' ||
+        norm === 'name' ||
+        norm === 'nama'
+      ) {
+        initialContract[col] = selectedEmployee.name || '';
+      } else if (norm === 'department' || norm === 'dept') {
+        initialContract[col] = selectedEmployee.dept !== '-' ? selectedEmployee.dept : '';
+      } else if (norm === 'jobtitle' || norm === 'position' || norm === 'jabatan') {
+        initialContract[col] = selectedEmployee.jobTitle !== '-' ? selectedEmployee.jobTitle : '';
+      } else if (norm === 'email' || norm === 'personalemail' || norm === 'employeeemail') {
+        initialContract[col] = selectedEmployee.email !== '-' ? selectedEmployee.email : '';
+      } else if (norm === 'workemail' || norm === 'employeeworkemail') {
+        initialContract[col] = selectedEmployee.workEmail !== '-' ? selectedEmployee.workEmail : '';
+      } else if (norm === 'phonenumber' || norm === 'phone' || norm === 'telepon') {
+        initialContract[col] = selectedEmployee.phone !== '-' ? selectedEmployee.phone : '';
+      } else if (
+        norm === 'contracttype' ||
+        norm === 'employeetype' ||
+        norm === 'employmenttype' ||
+        norm === 'type'
+      ) {
+        initialContract[col] = selectedEmployee.empType && selectedEmployee.empType !== '-' ? selectedEmployee.empType : '';
+      } else if (norm === 'startdate' || norm === 'contractstartdate' || norm === 'tanggalmulai' || norm === 'tglmulai') {
+        initialContract[col] = todayIso;
+      } else if (norm === 'enddate' || norm === 'contractenddate' || norm === 'tanggalberakhir' || norm === 'tglberakhir') {
+        initialContract[col] = '';
+      } else if (norm === 'status' || norm === 'contractstatus') {
+        initialContract[col] = 'Active';
+      } else if (norm === 'company' || norm === 'companyname' || norm === 'companyuid') {
+        initialContract[col] = empCompany;
+      } else if (norm === 'createdby' || norm === 'lasteditby') {
+        initialContract[col] = actorStr;
+      } else if (isContractAuditTimestampNorm(norm)) {
+        initialContract[col] = nowStr;
+      } else if (!norm.includes('date') && !norm.includes('file') && !norm.includes('doc') && !norm.includes('note') && !norm.includes('remark')) {
+        const fromEmp = getPropCaseInsensitive(empRaw, [col], '');
+        initialContract[col] = fromEmp;
+      } else {
+        initialContract[col] = '';
+      }
+    });
+
+    setContractForm(initialContract);
+    setIsAddContractOpen(true);
+  };
+
+  const handleOpenEditContract = (contractRow) => {
+    if (!selectedEmployee || !contractRow) return;
+    setEditingContractTarget(contractRow);
+    setContractFormError('');
+
+    const empRaw = selectedEmployee.raw || {};
+    const empCompany = getPropCaseInsensitive(empRaw, ['company', 'Company Name', 'companyuid', 'company_uid'], '') ||
+      getPropCaseInsensitive(currentUser, ['company', 'Company Name', 'companyuid'], '');
+    const actorStr = getContractActor();
+    const nowStr = getNowTimestamp();
+
+    const colsToUse = Array.from(new Set([
+      ...editableContractColumns,
+      ...Object.keys(contractRow).filter(col => {
+        const norm = col.toLowerCase().replace(/[\s_-]/g, '');
+        if (norm === 'createdat' || norm === 'updatedat' || norm === 'uuid') return false;
+        if (norm === 'id' && typeof contractRow[col] === 'number') return false;
+        return true;
+      })
+    ]));
+
+    const editValues = {};
+    colsToUse.forEach(col => {
+      const norm = col.toLowerCase().replace(/[^a-z0-9]/g, '');
+      const rawVal = contractRow[col];
+
+      if (norm === 'lasteditby') {
+        editValues[col] = actorStr;
+        return;
+      }
+      if (norm === 'lasteditdate' || norm === 'lastedediton' || norm === 'lastediton' || norm === 'refresh') {
+        editValues[col] = nowStr;
+        return;
+      }
+      if (norm === 'company' || norm === 'companyname' || norm === 'companyuid') {
+        const existingComp = rawVal !== null && rawVal !== undefined && String(rawVal).trim() !== '' && String(rawVal).trim() !== '-'
+          ? String(rawVal).trim()
+          : empCompany;
+        editValues[col] = existingComp;
+        return;
+      }
+
+      const isDateField = !isContractAuditTimestampNorm(norm) && (norm.includes('date') || norm.includes('tanggal') || norm.includes('tgl'));
+      if (isDateField && rawVal !== null && rawVal !== undefined && String(rawVal).trim() !== '' && String(rawVal).trim() !== '-') {
+        const parsed = parseFlexibleDate(rawVal);
+        if (parsed && !isNaN(parsed.getTime())) {
+          const y = parsed.getFullYear();
+          const m = String(parsed.getMonth() + 1).padStart(2, '0');
+          const d = String(parsed.getDate()).padStart(2, '0');
+          editValues[col] = `${y}-${m}-${d}`;
+          return;
+        }
+      }
+
+      editValues[col] = rawVal !== null && rawVal !== undefined ? String(rawVal) : '';
+    });
+
+    setContractForm(editValues);
+    setIsAddContractOpen(true);
+  };
+
+  const handleSaveContract = async (e) => {
+    e.preventDefault();
+    if (!selectedEmployee) return;
+    setIsSavingContract(true);
+    setContractFormError('');
+
+    const isEditMode = Boolean(editingContractTarget);
+
+    try {
+      const payload = {};
+      let hasMeaningfulField = false;
+      const actorStr = getContractActor();
+      const nowStr = getNowTimestamp();
+      const empCompany = getPropCaseInsensitive(selectedEmployee.raw || {}, ['company', 'Company Name', 'companyuid', 'company_uid'], '') ||
+        getPropCaseInsensitive(currentUser, ['company', 'Company Name', 'companyuid'], '');
+
+      Object.entries(contractForm).forEach(([key, val]) => {
+        const norm = key.toLowerCase().replace(/[^a-z0-9]/g, '');
+
+        // Saat Edit, jangan timpa Created By / Created On asli
+        if (isEditMode && (norm === 'createdby' || norm === 'createddate' || norm === 'createdon')) {
+          return;
+        }
+
+        if (!isEditMode && norm === 'createdby') {
+          payload[key] = actorStr;
+        } else if (!isEditMode && (norm === 'createddate' || norm === 'createdon')) {
+          payload[key] = nowStr;
+        } else if (norm === 'lasteditby') {
+          payload[key] = actorStr;
+        } else if (norm === 'lasteditdate' || norm === 'lastedediton' || norm === 'lastediton' || norm === 'refresh') {
+          payload[key] = nowStr;
+        } else if ((norm === 'company' || norm === 'companyname' || norm === 'companyuid') && empCompany && (!val || String(val).trim() === '' || String(val).trim() === '-')) {
+          payload[key] = empCompany;
+        } else if (isEditMode) {
+          payload[key] = typeof val === 'string' ? (val.trim() === '' ? null : val.trim()) : val;
+          if (
+            val !== '' &&
+            val !== null &&
+            val !== undefined &&
+            (norm.includes('startdate') || norm.includes('enddate') || norm.includes('contracttype') || norm === 'type' || norm.includes('contractnumber') || norm.includes('contractid'))
+          ) {
+            hasMeaningfulField = true;
+          }
+        } else if (val !== '' && val !== null && val !== undefined) {
+          payload[key] = typeof val === 'string' ? val.trim() : val;
+          if (
+            norm.includes('startdate') ||
+            norm.includes('enddate') ||
+            norm.includes('contracttype') ||
+            norm === 'type' ||
+            norm.includes('contractnumber') ||
+            norm.includes('nokontrak')
+          ) {
+            hasMeaningfulField = true;
+          }
+        }
+      });
+
+      if (!hasMeaningfulField) {
+        setContractFormError(t.errContractRequired);
+        setIsSavingContract(false);
+        return;
+      }
+
+      if (isEditMode) {
+        const rawTarget = editingContractTarget;
+        const allKeys = Object.keys(rawTarget);
+        const idKey = allKeys.find(k => k.toLowerCase() === 'id');
+        const ctrIdKey = allKeys.find(k => ['contractid', 'contractuid', 'contractnumber', 'nokontrak', 'uid'].includes(k.toLowerCase().replace(/[^a-z0-9]/g, '')));
+
+        let query = supabase.from(activeContractTableName).update(payload);
+
+        if (idKey && rawTarget[idKey] !== null && rawTarget[idKey] !== undefined && String(rawTarget[idKey]).trim() !== '') {
+          query = query.eq(idKey, rawTarget[idKey]);
+        } else if (ctrIdKey && rawTarget[ctrIdKey] !== null && rawTarget[ctrIdKey] !== undefined && String(rawTarget[ctrIdKey]).trim() !== '') {
+          query = query.eq(ctrIdKey, rawTarget[ctrIdKey]);
+        } else {
+          const matchEntries = Object.entries(rawTarget)
+            .filter(([, v]) => v !== null && v !== undefined && String(v).trim() !== '')
+            .slice(0, 4);
+          matchEntries.forEach(([k, v]) => {
+            query = query.eq(k, v);
+          });
+        }
+
+        const { error } = await query;
+        if (error) throw error;
+
+        const targetKeyName = idKey || ctrIdKey;
+        const targetKeyVal = targetKeyName ? rawTarget[targetKeyName] : null;
+
+        setIsAddContractOpen(false);
+        setEditingContractTarget(null);
+
+        const refreshed = await fetchEmployeeContracts(selectedEmployee);
+        if (targetKeyName && targetKeyVal !== null && Array.isArray(refreshed)) {
+          const updatedRow = refreshed.find(r => String(r[targetKeyName]) === String(targetKeyVal));
+          setSelectedContractDetail(updatedRow || { ...rawTarget, ...payload });
+        } else {
+          setSelectedContractDetail({ ...rawTarget, ...payload });
+        }
+      } else {
+        const { error } = await supabase.from(activeContractTableName).insert([payload]);
+        if (error) throw error;
+
+        setIsAddContractOpen(false);
+        setEditingContractTarget(null);
+        setSelectedContractDetail(null);
+        await fetchEmployeeContracts(selectedEmployee);
+      }
+    } catch (err) {
+      const errPrefix = isEditMode ? t.errUpdateContract : t.errSaveContract;
+      setContractFormError(errPrefix + (err.message || 'Unknown error'));
+    } finally {
+      setIsSavingContract(false);
     }
   };
 
@@ -1518,6 +1858,171 @@ export default function EmployeeDirectory() {
       return s.includes('resign') || s.includes('off-boarding') || s.includes('off boarding');
     });
   }, [employees]);
+
+  const expiringContracts = useMemo(() => {
+    if (!contractsList || contractsList.length === 0) return [];
+
+    const parseContractDate = (val) => {
+      if (!val || val === '-') return null;
+      const str = String(val).trim();
+      if (!str) return null;
+
+      const mIso = str.match(/^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})/);
+      if (mIso) {
+        return new Date(parseInt(mIso[1], 10), parseInt(mIso[2], 10) - 1, parseInt(mIso[3], 10));
+      }
+
+      const mSlash = str.match(/^(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})/);
+      if (mSlash) {
+        const p1 = parseInt(mSlash[1], 10);
+        const p2 = parseInt(mSlash[2], 10);
+        const y = parseInt(mSlash[3], 10);
+        if (p2 > 12 && p1 <= 12) {
+          return new Date(y, p1 - 1, p2);
+        }
+        return new Date(y, p2 - 1, p1);
+      }
+
+      const parsed = new Date(str);
+      if (!isNaN(parsed.getTime())) {
+        return new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate());
+      }
+      return null;
+    };
+
+    const now = new Date();
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const threeMonthsFromNow = new Date(now.getFullYear(), now.getMonth() + 3, now.getDate());
+    const userCompany = getPropCaseInsensitive(currentUser, ['company', 'Company Name', 'companyuid']).trim().toLowerCase();
+    const defaultAvatar = 'https://cdn-icons-png.flaticon.com/128/1077/1077063.png';
+
+    const closedStatuses = ['expired', 'end contract', 'inactive', 'renewed', 'completed', 'terminated', 'cancelled', 'canceled', 'tidak aktif', 'selesai'];
+    const latestByEmpKey = new Map();
+
+    contractsList.forEach((contract, idx) => {
+      const cStatus = getPropCaseInsensitive(contract, ['Status', 'status', 'Contract Status', 'contract_status'], '').toLowerCase();
+      if (cStatus && closedStatuses.includes(cStatus)) return;
+
+      const cEmpId = getPropCaseInsensitive(contract, ['Employee ID', 'employee_id', 'employeeid', 'emp_id', 'employee_uid', 'Employee', 'employee', 'user_uid'], '');
+      const cEmail = getPropCaseInsensitive(contract, ['Email', 'email', 'Personal Email', 'personal_email', 'Employee work email', 'work_email', 'work email', 'employee_email'], '');
+      const cName = getPropCaseInsensitive(contract, ['Employee Name', 'employee_name', 'Full Name', 'fullname', 'full_name', 'Name', 'name', 'nama'], '');
+      const contractComp = getPropCaseInsensitive(contract, ['company', 'Company Name', 'companyuid', 'company_uid'], '').trim().toLowerCase();
+
+      const matchedEmp = employees.find(emp => {
+        const eId = (emp.empId || '').trim().toLowerCase();
+        const rawId = emp.raw?.id !== undefined && emp.raw?.id !== null ? String(emp.raw.id).trim().toLowerCase() : '';
+        const eMail = (emp.email || '').trim().toLowerCase();
+        const eWorkMail = (emp.workEmail || '').trim().toLowerCase();
+        const eName = (emp.name || '').trim().toLowerCase();
+
+        const targetId = cEmpId.toLowerCase();
+        const targetEmail = cEmail.toLowerCase();
+        const targetName = cName.toLowerCase();
+
+        if (targetId && targetId !== '-') {
+          if (eId === targetId || rawId === targetId || eMail === targetId || eWorkMail === targetId || eName === targetId) {
+            return true;
+          }
+        }
+        if (targetEmail && targetEmail !== '-') {
+          if (eMail === targetEmail || eWorkMail === targetEmail) {
+            return true;
+          }
+        }
+        if (targetName && targetName !== '-') {
+          if (eName === targetName) {
+            return true;
+          }
+        }
+        return false;
+      });
+
+      // Jika user punya filter company tapi baris contract tidak menyimpan kolom company, pastikan cocok dengan karyawan company tersebut
+      if (userCompany && !contractComp && employees.length > 0 && !matchedEmp) {
+        return;
+      }
+
+      // Lewati jika karyawan sudah Inactive / Resign / Off-Boarding di direktori
+      if (matchedEmp) {
+        const empStatusLower = (matchedEmp.status || '').toLowerCase();
+        if (empStatusLower.includes('inactive') || empStatusLower.includes('resign') || empStatusLower.includes('off')) {
+          return;
+        }
+      }
+
+      const endDateRaw = getPropCaseInsensitive(
+        contract,
+        ['End Date', 'end_date', 'enddate', 'Contract End Date', 'contract_end_date', 'end date', 'tanggal_berakhir', 'tgl_berakhir'],
+        ''
+      );
+      const startDateRaw = getPropCaseInsensitive(
+        contract,
+        ['Start Date', 'start_date', 'startdate', 'Contract Start Date', 'contract_start_date', 'start date'],
+        ''
+      );
+      const parsedEnd = parseContractDate(endDateRaw);
+      const parsedStart = parseContractDate(startDateRaw);
+
+      const groupKey = matchedEmp
+        ? `emp_${matchedEmp.empId !== '-' ? matchedEmp.empId : matchedEmp.name}`
+        : `raw_${(cEmpId || cEmail || cName || idx).toString().toLowerCase()}`;
+
+      const candidate = {
+        contract,
+        matchedEmp,
+        endDateRaw,
+        parsedEnd,
+        parsedStart,
+        cName,
+        cEmpId
+      };
+
+      const existing = latestByEmpKey.get(groupKey);
+      if (!existing) {
+        latestByEmpKey.set(groupKey, candidate);
+      } else {
+        // Pilih kontrak terbaru untuk karyawan yang sama
+        const candEndTime = parsedEnd ? parsedEnd.getTime() : (parsedStart ? parsedStart.getTime() + 315360000000 : 0);
+        const existEndTime = existing.parsedEnd ? existing.parsedEnd.getTime() : (existing.parsedStart ? existing.parsedStart.getTime() + 315360000000 : 0);
+        if (candEndTime >= existEndTime) {
+          latestByEmpKey.set(groupKey, candidate);
+        }
+      }
+    });
+
+    const results = [];
+    latestByEmpKey.forEach(({ contract, matchedEmp, endDateRaw, parsedEnd, cName }) => {
+      if (!parsedEnd || isNaN(parsedEnd.getTime())) return;
+
+      // Jika karyawan sudah Permanent di direktori dan kontrak lama sudah lewat hari ini, lewati kontrak historis tersebut
+      if (matchedEmp && (matchedEmp.empType || '').toLowerCase() === 'permanent' && parsedEnd < todayStart) {
+        return;
+      }
+
+      // Filter utama: [End Date] < 3 bulan dari sekarang
+      if (parsedEnd < threeMonthsFromNow) {
+        const name = matchedEmp?.name || cName || getPropCaseInsensitive(contract, ['Employee ID', 'employee_id'], 'Employee');
+        const jobTitle = matchedEmp?.jobTitle && matchedEmp.jobTitle !== '-'
+          ? matchedEmp.jobTitle
+          : getPropCaseInsensitive(contract, ['Job Title', 'job_title', 'position', 'jabatan'], '-');
+        const photo = matchedEmp?.photo || getPropCaseInsensitive(contract, ['link', 'Link', 'photo', 'picture', 'avatar'], defaultAvatar);
+        const phone = matchedEmp?.phone || getPropCaseInsensitive(contract, ['Phone Number', 'phone_number', 'phone', 'telepon'], '-');
+
+        results.push({
+          name,
+          jobTitle,
+          photo,
+          phone,
+          endDate: endDateRaw,
+          endDateObj: parsedEnd,
+          employee: matchedEmp || null,
+          rawContract: contract
+        });
+      }
+    });
+
+    return results.sort((a, b) => a.endDateObj - b.endDateObj);
+  }, [contractsList, employees, currentUser]);
 
   const summaryBase = useMemo(() => {
     return employees.filter(emp => {

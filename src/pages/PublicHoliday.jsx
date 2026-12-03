@@ -844,7 +844,10 @@ const ScheduleHolidayCard = memo(function ScheduleHolidayCard({
 });
 
 export default function PublicHoliday() {
-  const { isAuthorized: isHRAuthorized, department: userDeptName, currentLang: guardLang } = useRequireHumanResources();
+  const { isAuthorized: isHRAuthorized, isUserLoaded: isHRUserLoaded, department: userDeptName, currentLang: guardLang } = useRequireHumanResources();
+  if (!isHRUserLoaded) {
+    return null;
+  }
   if (!isHRAuthorized) {
     return <HRAccessDenied department={userDeptName} currentLang={guardLang} />;
   }

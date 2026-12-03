@@ -104,7 +104,10 @@ const applyIncreasePctWithFloor = (baseVal, pct, minFloor = 0) => {
 };
 
 export default function SalaryStructure() {
-  const { isAuthorized: isHRAuthorized, department: userDeptName, currentLang: guardLang } = useRequireHumanResources();
+  const { isAuthorized: isHRAuthorized, isUserLoaded: isHRUserLoaded, department: userDeptName, currentLang: guardLang } = useRequireHumanResources();
+  if (!isHRUserLoaded) {
+    return null;
+  }
   if (!isHRAuthorized) {
     return <HRAccessDenied department={userDeptName} currentLang={guardLang} />;
   }

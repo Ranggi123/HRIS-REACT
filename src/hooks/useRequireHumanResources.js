@@ -1,11 +1,23 @@
-import { useMemo } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useOutletContext } from 'react-router-dom';
 
-/**
- * Mengambil departemen user dari berbagai kemungkinan properti pada objek currentUser / context.
- */
-export function extractUserDepartment(context = {}) {
-  const user = context?.currentUser || context?.user || {};
+function readSessionUserFallback() {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem('hris_session_data');
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') {
+      return parsed.user || parsed.currentUser || parsed;
+    }
+  } catch (_) {
+    // Abaikan error parse localStorage
+  }
+  return null;
+}
+
+export function extractUserDepartment(context = {}, fallbackUser = null) {
+  const user = context?.currentUser || context?.user || fallbackUser || {};
   const candidates = [
     user?.department,
     user?.Department,
@@ -28,9 +40,6 @@ export function extractUserDepartment(context = {}) {
   return '';
 }
 
-/**
- * Memeriksa apakah departemen adalah Human Resources (mendukung variasi penulisan umum).
- */
 export function isHumanResourcesDepartment(deptValue) {
   if (!deptValue) return false;
   const normalized = String(deptValue)
@@ -40,7 +49,12 @@ export function isHumanResourcesDepartment(deptValue) {
     .trim();
 
   if (!normalized) return false;
-  if (normalized === 'hr' || normalized === 'hrd' || normalized === 'human resources' || normalized === 'human resource') {
+  if (
+    normalized === 'hr' ||
+    normalized === 'hrd' ||
+    normalized === 'human resources' ||
+    normalized === 'human resource'
+  ) {
     return true;
   }
   if (normalized.includes('human resources') || normalized.includes('human resource')) {
@@ -49,17 +63,30 @@ export function isHumanResourcesDepartment(deptValue) {
   return false;
 }
 
-/**
- * Hook guard untuk membatasi akses halaman hanya untuk departemen Human Resources.
- */
 export function useRequireHumanResources() {
   const context = useOutletContext() || {};
-  const currentLang = context.currentLang || 'id';
-  const department = useMemo(() => extractUserDepartment(context), [context]);
+  const [sessionUser, setSessionUser] = useState(() => context.currentUser || readSessionUserFallback());
+
+  useEffect(() => {
+    if (context.currentUser) {
+      setSessionUser(context.currentUser);
+      return;
+    }
+    const fallback = readSessionUserFallback();
+    if (fallback) {
+      setSessionUser(fallback);
+    }
+  }, [context.currentUser]);
+
+  const activeUser = context.currentUser || sessionUser;
+  const isUserLoaded = Boolean(activeUser);
+  const currentLang = context.currentLang || (typeof window !== 'undefined' && localStorage.getItem('hris_lang')) || 'id';
+  const department = useMemo(() => extractUserDepartment(context, activeUser), [context, activeUser]);
   const isAuthorized = useMemo(() => isHumanResourcesDepartment(department), [department]);
 
   return {
     isAuthorized,
+    isUserLoaded,
     department,
     currentLang,
     context,

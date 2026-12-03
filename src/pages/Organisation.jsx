@@ -527,11 +527,7 @@ const OrgTreeNode = ({
 };
 
 export default function OrganisationStructure() {
-  const { isAuthorized: isHRAuthorized, department: userDeptName, currentLang: guardLang } = useRequireHumanResources();
-  if (!isHRAuthorized) {
-    return <HRAccessDenied department={userDeptName} currentLang={guardLang} />;
-  }
-
+  const { isAuthorized: isHRAuthorized, isUserLoaded: isHRUserLoaded, department: userDeptName, currentLang: guardLang } = useRequireHumanResources();
   // Proteksi klik kanan & inspect element sesuai komponen asli
   useEffect(() => {
     const handleContextMenu = (e) => e.preventDefault();
@@ -554,6 +550,13 @@ export default function OrganisationStructure() {
       document.removeEventListener('keydown', handleKeyDown);
     };
   }, []);
+  if (!isHRUserLoaded) {
+    return null;
+  }
+  if (!isHRAuthorized) {
+    return <HRAccessDenied department={userDeptName} currentLang={guardLang} />;
+  }
+
 
   const context = useOutletContext() || {};
   const currentUser = context.currentUser;

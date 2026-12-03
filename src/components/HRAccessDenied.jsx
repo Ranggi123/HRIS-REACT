@@ -2,17 +2,19 @@ import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ShieldAlert, ArrowLeft, Lock } from 'lucide-react';
 
-/**
- * Komponen blokir akses jika departemen user bukan Human Resources.
- */
 export default function HRAccessDenied({ department = '', currentLang = 'id' }) {
   const navigate = useNavigate();
   const isId = currentLang === 'id';
 
-  const displayDept = department && department.trim() !== '' ? department : (isId ? 'Tidak Terdeteksi' : 'Unspecified');
+  const displayDept =
+    department && department.trim() !== ''
+      ? department
+      : isId
+      ? 'Tidak Terdeteksi'
+      : 'Unspecified';
 
   return (
-    <div className="min-h-[65vh] flex items-center justify-center p-4">
+    <div className="min-h-[55vh] flex items-center justify-center p-4">
       <div className="max-w-lg w-full bg-white rounded-3xl border border-rose-100 shadow-lg p-6 sm:p-8 text-center space-y-5">
         <div className="w-16 h-16 rounded-2xl bg-rose-50 text-rose-600 border border-rose-200/80 flex items-center justify-center mx-auto">
           <ShieldAlert className="w-8 h-8" />

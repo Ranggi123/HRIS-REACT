@@ -109,7 +109,10 @@ const EmployeeCard = ({ emp, t }) => {
 
 
 export default function EmployeeDirectory() {
-  const { isAuthorized: isHRAuthorized, department: userDeptName, currentLang: guardLang } = useRequireHumanResources();
+  const { isAuthorized: isHRAuthorized, isUserLoaded: isHRUserLoaded, department: userDeptName, currentLang: guardLang } = useRequireHumanResources();
+  if (!isHRUserLoaded) {
+    return null;
+  }
   if (!isHRAuthorized) {
     return <HRAccessDenied department={userDeptName} currentLang={guardLang} />;
   }

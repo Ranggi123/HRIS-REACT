@@ -33,11 +33,7 @@ const formatWhatsappUrl = (phone) => {
 };
 
 export default function HumanResourcesDashboard() {
-  const { isAuthorized: isHRAuthorized, department: userDeptName, currentLang: guardLang } = useRequireHumanResources();
-  if (!isHRAuthorized) {
-    return <HRAccessDenied department={userDeptName} currentLang={guardLang} />;
-  }
-
+  const { isAuthorized: isHRAuthorized, isUserLoaded: isHRUserLoaded, department: userDeptName, currentLang: guardLang } = useRequireHumanResources();
   // Disable klik kanan, F12, dan shortcut Inspect Element / View Source
   useEffect(() => {
     const handleContextMenu = (e) => {
@@ -62,6 +58,13 @@ export default function HumanResourcesDashboard() {
       document.removeEventListener('keydown', handleKeyDown);
     };
   }, []);
+  if (!isHRUserLoaded) {
+    return null;
+  }
+  if (!isHRAuthorized) {
+    return <HRAccessDenied department={userDeptName} currentLang={guardLang} />;
+  }
+
 
   const context = useOutletContext() || {};
   const currentUser = context.currentUser;
@@ -1648,7 +1651,7 @@ export default function HumanResourcesDashboard() {
                 })
               ) : (
                 <p className="text-xs text-gray-400 italic text-center py-8">
-                  {currentLang === 'id' ? 'Tidak ada data ulang tahun pada bulan ini.' : 'No birthdays recorded for this month.'}
+                  {currentLang === 'id' ? 'Tidak ada data ulang tahun pada bulan ini.' : 'No birthdays recorded this month.'}
                 </p>
               )}
             </div>
