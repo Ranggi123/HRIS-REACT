@@ -19,6 +19,8 @@ import {
   X
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+import { useRequireHumanResources } from '../hooks/useRequireHumanResources';
+import HRAccessDenied from '../components/HRAccessDenied';
 
 const TABLE_EMPLOYEES = ['employee_directory', 'employee directory', 'Employee Directory', 'employees'];
 const TABLE_CONTRACTS = ['contracts', 'Contracts', 'contract', 'Contract', 'employee_contracts', 'employee_contract'];
@@ -31,6 +33,11 @@ const formatWhatsappUrl = (phone) => {
 };
 
 export default function HumanResourcesDashboard() {
+  const { isAuthorized: isHRAuthorized, department: userDeptName, currentLang: guardLang } = useRequireHumanResources();
+  if (!isHRAuthorized) {
+    return <HRAccessDenied department={userDeptName} currentLang={guardLang} />;
+  }
+
   // Disable klik kanan, F12, dan shortcut Inspect Element / View Source
   useEffect(() => {
     const handleContextMenu = (e) => {

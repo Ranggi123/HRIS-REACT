@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
+import { useRequireHumanResources } from '../hooks/useRequireHumanResources';
+import HRAccessDenied from '../components/HRAccessDenied';
 
 const TABLE_ORG = ['organisation_structure', 'organisation structure', 'Organisation Structure', 'organization_structure'];
 const TABLE_SALARY = ['salary_structure', 'salary structure', 'Salary Structure', 'salary_structures'];
@@ -525,6 +527,11 @@ const OrgTreeNode = ({
 };
 
 export default function OrganisationStructure() {
+  const { isAuthorized: isHRAuthorized, department: userDeptName, currentLang: guardLang } = useRequireHumanResources();
+  if (!isHRAuthorized) {
+    return <HRAccessDenied department={userDeptName} currentLang={guardLang} />;
+  }
+
   // Proteksi klik kanan & inspect element sesuai komponen asli
   useEffect(() => {
     const handleContextMenu = (e) => e.preventDefault();

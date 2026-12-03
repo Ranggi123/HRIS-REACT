@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
+import { useRequireHumanResources } from '../hooks/useRequireHumanResources';
+import HRAccessDenied from '../components/HRAccessDenied';
 
 const TABLE_EMPLOYEES = ['employee_directory', 'employee directory', 'Employee Directory', 'employees'];
 const ITEMS_PER_PAGE = 12; // Jumlah kartu per halaman agar pas 3 baris x 4 kolom
@@ -107,6 +109,11 @@ const EmployeeCard = ({ emp, t }) => {
 
 
 export default function EmployeeDirectory() {
+  const { isAuthorized: isHRAuthorized, department: userDeptName, currentLang: guardLang } = useRequireHumanResources();
+  if (!isHRAuthorized) {
+    return <HRAccessDenied department={userDeptName} currentLang={guardLang} />;
+  }
+
   // Disable klik kanan, F12, dan shortcut Inspect Element / View Source
   useEffect(() => {
     const handleContextMenu = (e) => {

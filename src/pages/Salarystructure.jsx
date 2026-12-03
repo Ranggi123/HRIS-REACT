@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
+import { useRequireHumanResources } from '../hooks/useRequireHumanResources';
+import HRAccessDenied from '../components/HRAccessDenied';
 
 const TABLE_EMPLOYEES = ['employee_directory', 'employee-directory', 'employee directory', 'Employee Directory', 'employees'];
 const TABLE_SALARY_STRUCTURE = ['salary_structure', 'salary-structure', 'salary structure'];
@@ -71,8 +73,8 @@ const getPropCaseInsensitive = (obj, candidateNames, fallback = '') => {
   if (!obj) return fallback;
   const keys = Object.keys(obj);
   for (const cand of candidateNames) {
-    const normalizedCand = cand.toLowerCase().replace(/[^a-z0-9]/g, '');
-    const found = keys.find((k) => k.toLowerCase().replace(/[^a-z0-9]/g, '') === normalizedCand);
+    const normalizedCand = cand.toLowerCase().replace(/[\s_-]/g, '');
+    const found = keys.find((k) => k.toLowerCase().replace(/[\s_-]/g, '') === normalizedCand);
     if (found && obj[found] !== null && obj[found] !== undefined && String(obj[found]).trim() !== '') {
       return String(obj[found]).trim();
     }
@@ -84,8 +86,8 @@ const findActualKey = (obj, candidateNames) => {
   if (!obj) return null;
   const keys = Object.keys(obj);
   for (const cand of candidateNames) {
-    const normalizedCand = cand.toLowerCase().replace(/[^a-z0-9]/g, '');
-    const found = keys.find((k) => k.toLowerCase().replace(/[^a-z0-9]/g, '') === normalizedCand);
+    const normalizedCand = cand.toLowerCase().replace(/[\s_-]/g, '');
+    const found = keys.find((k) => k.toLowerCase().replace(/[\s_-]/g, '') === normalizedCand);
     if (found) return found;
   }
   return null;
@@ -102,6 +104,11 @@ const applyIncreasePctWithFloor = (baseVal, pct, minFloor = 0) => {
 };
 
 export default function SalaryStructure() {
+  const { isAuthorized: isHRAuthorized, department: userDeptName, currentLang: guardLang } = useRequireHumanResources();
+  if (!isHRAuthorized) {
+    return <HRAccessDenied department={userDeptName} currentLang={guardLang} />;
+  }
+
   const context = useOutletContext() || {};
   const currentLang = context.currentLang || 'en';
 

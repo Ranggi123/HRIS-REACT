@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef, memo } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
+import { useRequireHumanResources } from '../hooks/useRequireHumanResources';
+import HRAccessDenied from '../components/HRAccessDenied';
 
 const FALLBACK_TABLES = [
   'public_holidays',
@@ -842,6 +844,11 @@ const ScheduleHolidayCard = memo(function ScheduleHolidayCard({
 });
 
 export default function PublicHoliday() {
+  const { isAuthorized: isHRAuthorized, department: userDeptName, currentLang: guardLang } = useRequireHumanResources();
+  if (!isHRAuthorized) {
+    return <HRAccessDenied department={userDeptName} currentLang={guardLang} />;
+  }
+
   useEffect(() => {
     const handleContextMenu = (e) => e.preventDefault();
     const handleKeyDown = (e) => {
