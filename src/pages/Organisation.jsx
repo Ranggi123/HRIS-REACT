@@ -4,6 +4,7 @@ import { supabase } from '../lib/supabase';
 
 const TABLE_ORG = ['organisation_structure', 'organisation structure', 'Organisation Structure', 'organization_structure'];
 const TABLE_SALARY = ['salary_structure', 'salary structure', 'Salary Structure', 'salary_structures'];
+const TABLE_EMPLOYEES = ['employees', 'employee', 'Employees', 'staff', 'karyawan', 'user_profiles', 'users'];
 
 // Daftar standar Job Level sesuai urutan hirarki (Executive -> Manager -> Assistant Manager -> Supervisor -> Staff Rank & File paling bawah)
 const STANDARD_JOB_LEVELS = [
@@ -70,6 +71,81 @@ const getPropCaseInsensitive = (obj, candidateNames, fallback = '') => {
     }
   }
   return fallback;
+};
+
+// Helper pencocokan nama company secara ketat (case-insensitive, trim, normalisasi spasi)
+const isSameCompany = (rowCompany, targetCompany) => {
+  const target = String(targetCompany || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  if (!target) return false;
+  const current = String(rowCompany || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  return Boolean(current) && current === target;
+};
+
+// Helper mendeteksi jumlah employee langsung pada baris struktur organisasi (jika kolom tersedia)
+const extractInlineEmployeeCount = (row) => {
+  if (!row) return 0;
+
+  const countVal = getPropCaseInsensitive(
+    row,
+    [
+      'employee_count',
+      'employeecount',
+      'total_employees',
+      'totalemployees',
+      'headcount',
+      'current_headcount',
+      'filled_positions',
+      'occupied_count',
+      'jumlah_employee',
+      'jumlah_karyawan',
+      'total_karyawan'
+    ],
+    ''
+  );
+
+  if (countVal !== '') {
+    const parsed = Number(String(countVal).replace(/[^0-9.-]/g, ''));
+    if (!Number.isNaN(parsed) && parsed > 0) {
+      return Math.floor(parsed);
+    }
+  }
+
+  const assignedEmployees = getPropCaseInsensitive(
+    row,
+    [
+      'employees',
+      'employee_names',
+      'employeenames',
+      'assigned_employees',
+      'assignedemployees',
+      'incumbents',
+      'employee_name',
+      'employeename',
+      'karyawan'
+    ],
+    ''
+  );
+
+  if (assignedEmployees) {
+    const lower = assignedEmployees.toLowerCase();
+    if (!['-', 'none', 'vacant', 'kosong', 'null', 'n/a', '[]', '{}'].includes(lower)) {
+      if (assignedEmployees.trim().startsWith('[')) {
+        try {
+          const arr = JSON.parse(assignedEmployees);
+          if (Array.isArray(arr)) return arr.filter(Boolean).length;
+        } catch (_) {
+          // abaikan error parse JSON
+        }
+      }
+      const parts = assignedEmployees
+        .split(/[,;\n]+/)
+        .map(s => s.trim())
+        .filter(Boolean);
+      if (parts.length > 0) return parts.length;
+    }
+  }
+
+  return 0;
 };
 
 // Helper untuk mencocokkan nama kolom asli di tabel database saat insert
@@ -228,28 +304,23 @@ const buildPdfBlobFromJpegDataUrl = (jpegDataUrl, imgWidthPx, imgHeightPx, pdfWi
     pushBytes(encoder.encode(str));
   };
 
-  // PDF 1.4 Header + binary marker
   pushBytes(new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34, 0x0a, 0x25, 0xff, 0xff, 0xff, 0xff, 0x0a]));
 
   const wStr = pdfWidthPt.toFixed(2);
   const hStr = pdfHeightPt.toFixed(2);
 
-  // 1: Catalog
   offsets[1] = byteOffset;
   pushAscii('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n');
 
-  // 2: Pages
   offsets[2] = byteOffset;
   pushAscii('2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n');
 
-  // 3: Page
   offsets[3] = byteOffset;
   pushAscii(
     `3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${wStr} ${hStr}] ` +
     `/Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>\nendobj\n`
   );
 
-  // 4: Image XObject (DCTDecode / JPEG)
   offsets[4] = byteOffset;
   pushAscii(
     `4 0 obj\n<< /Type /XObject /Subtype /Image /Width ${imgWidthPx} /Height ${imgHeightPx} ` +
@@ -258,21 +329,18 @@ const buildPdfBlobFromJpegDataUrl = (jpegDataUrl, imgWidthPx, imgHeightPx, pdfWi
   pushBytes(jpegBytes);
   pushAscii('\nendstream\nendobj\n');
 
-  // 5: Page Content Stream
   const contentStreamBytes = encoder.encode(`q\n${wStr} 0 0 ${hStr} 0 0 cm\n/Im0 Do\nQ\n`);
   offsets[5] = byteOffset;
   pushAscii(`5 0 obj\n<< /Length ${contentStreamBytes.byteLength} >>\nstream\n`);
   pushBytes(contentStreamBytes);
   pushAscii('\nendstream\nendobj\n');
 
-  // XRef Table
   const xrefStart = byteOffset;
   pushAscii('xref\n0 6\n0000000000 65535 f \n');
   for (let id = 1; id <= 5; id++) {
     pushAscii(`${String(offsets[id]).padStart(10, '0')} 00000 n \n`);
   }
 
-  // Trailer
   pushAscii(`trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF`);
 
   return new Blob(chunks, { type: 'application/pdf' });
@@ -300,6 +368,7 @@ const OrgTreeNode = ({
   const isSelected = selectedId === node.structureID;
   const totalSubordinates = useMemo(() => countAllSubordinates(node), [node]);
   const reportingDisplay = resolvePositionLabel(node.direct_reporting_line);
+  const empCount = node.employee_count || 0;
 
   return (
     <div className="flex flex-col items-center">
@@ -346,21 +415,28 @@ const OrgTreeNode = ({
           {node.department}
         </p>
 
-        {/* Metadata Badges Compact: Grade & Contract */}
-        {((node.job_grade && node.job_grade !== '-') || (node.contract_type && node.contract_type !== '-')) && (
-          <div className="flex flex-wrap items-center gap-1 mt-1.5 pt-1.5 border-t border-gray-100 text-[9px]">
-            {node.job_grade && node.job_grade !== '-' && (
-              <span className="bg-amber-50 text-amber-800 border border-amber-200/70 px-1.5 py-0.2 rounded font-semibold">
-                {node.job_grade}
-              </span>
-            )}
-            {node.contract_type && node.contract_type !== '-' && (
-              <span className="bg-emerald-50 text-emerald-800 border border-emerald-200/70 px-1.5 py-0.2 rounded font-medium truncate max-w-[90px]">
-                {node.contract_type}
-              </span>
-            )}
-          </div>
-        )}
+        {/* Metadata Badges Compact: Employee Count, Grade & Contract */}
+        <div className="flex flex-wrap items-center gap-1 mt-1.5 pt-1.5 border-t border-gray-100 text-[9px]">
+          <span
+            className={`px-1.5 py-0.2 rounded font-semibold border ${
+              empCount > 0
+                ? 'bg-indigo-50 text-indigo-800 border-indigo-200/80'
+                : 'bg-slate-100 text-slate-500 border-slate-200/80'
+            }`}
+          >
+            {empCount} {t.empLabel}
+          </span>
+          {node.job_grade && node.job_grade !== '-' && (
+            <span className="bg-amber-50 text-amber-800 border border-amber-200/70 px-1.5 py-0.2 rounded font-semibold">
+              {node.job_grade}
+            </span>
+          )}
+          {node.contract_type && node.contract_type !== '-' && (
+            <span className="bg-emerald-50 text-emerald-800 border border-emerald-200/70 px-1.5 py-0.2 rounded font-medium truncate max-w-[90px]">
+              {node.contract_type}
+            </span>
+          )}
+        </div>
 
         {/* Direct Reporting Line Ringkas (1 baris kecil) */}
         {reportingDisplay && reportingDisplay !== '-' && (
@@ -406,7 +482,6 @@ const OrgTreeNode = ({
       {/* Garis Penghubung Compact & Anak-anak (Subordinates) saat Terbuka */}
       {hasChildren && isExpanded && (
         <div className="flex flex-col items-center">
-          {/* Garis vertikal pendek dari parent */}
           <div className="w-px h-3.5 bg-slate-300" />
 
           <div className="flex items-start justify-center">
@@ -494,7 +569,12 @@ export default function OrganisationStructure() {
     searchPh: 'Cari jabatan, ID struktur, atau line manager...',
     viewChart: 'Bagan Hirarki',
     viewDept: 'Per Departemen',
+    showAllBtn: 'Show All',
+    occupiedOnlyBtn: 'Ada Employee',
+    empCountBadge: 'Employee',
+    empLabel: 'Emp',
     noMatch: 'Tidak ada data struktur organisasi yang cocok.',
+    noCompany: 'Company user login belum terdeteksi. Silakan periksa data sesi login Anda.',
     grade: 'Grade',
     reportsTo: 'Atasan',
     showSubShort: 'Bawahan',
@@ -551,7 +631,12 @@ export default function OrganisationStructure() {
     searchPh: 'Search job title, structure ID, or line manager...',
     viewChart: 'Hierarchy Chart',
     viewDept: 'By Department',
+    showAllBtn: 'Show All',
+    occupiedOnlyBtn: 'With Employees',
+    empCountBadge: 'Employees',
+    empLabel: 'Emp',
     noMatch: 'No organisation structure records matched.',
+    noCompany: 'Logged-in user company could not be detected. Please check your login session.',
     grade: 'Grade',
     reportsTo: 'Reports to',
     showSubShort: 'Subordinates',
@@ -593,9 +678,14 @@ export default function OrganisationStructure() {
     reqWarning: 'Job Title and Job Level are required.'
   };
 
-  // Company dikunci sesuai user yang sedang login
+  // Company dikunci ketat sesuai user yang sedang login
   const userLoginCompany = useMemo(
-    () => getPropCaseInsensitive(currentUser, ['company', 'Company Name', 'company_name', 'companyuid', 'company_uid'], ''),
+    () =>
+      getPropCaseInsensitive(
+        currentUser,
+        ['company', 'Company', 'Company Name', 'company_name', 'companyName', 'companyuid', 'company_uid', 'org_name', 'organization'],
+        ''
+      ),
     [currentUser]
   );
 
@@ -609,6 +699,7 @@ export default function OrganisationStructure() {
   const [levelFilter, setLevelFilter] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [viewMode, setViewMode] = useState('chart'); // 'chart' | 'department'
+  const [showAllStructures, setShowAllStructures] = useState(false); // Default false: sembunyikan struktur kosong tanpa employee
   const [selectedNode, setSelectedNode] = useState(null);
   const [zoomLevel, setZoomLevel] = useState(1);
 
@@ -649,10 +740,17 @@ export default function OrganisationStructure() {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  // Fetch data struktur organisasi dari tabel organisation_structure
+  // Fetch data struktur organisasi dari tabel organisation_structure sesuai company user login & hitung employee per posisi
   const fetchStructures = useCallback(async () => {
     setIsLoading(true);
-    const userCompanyLower = userLoginCompany.trim().toLowerCase();
+    const targetCompany = userLoginCompany.trim();
+
+    if (!targetCompany) {
+      setStructures([]);
+      setSampleDbRow(null);
+      setIsLoading(false);
+      return;
+    }
 
     try {
       let rawData = [];
@@ -660,105 +758,222 @@ export default function OrganisationStructure() {
 
       for (const tbl of TABLE_ORG) {
         const { data: resData, error } = await supabase.from(tbl).select('*').limit(3000);
-        if (!error && resData) {
+        if (!error && Array.isArray(resData) && resData.length > 0) {
           detectedTable = tbl;
-          if (resData.length > 0) {
-            rawData = resData;
-            break;
-          }
+          rawData = resData;
+          break;
         }
       }
 
       setActiveTable(detectedTable);
 
-      if (rawData.length > 0) {
-        setSampleDbRow(rawData[0]);
+      // Filter ketat hanya baris yang company-nya sama dengan user login
+      const companyMatchedRows = rawData.filter((row) => {
+        const rowCompany = getPropCaseInsensitive(
+          row,
+          ['company', 'Company', 'company_name', 'companyName', 'companyuid', 'company_uid'],
+          ''
+        );
+        return isSameCompany(rowCompany, targetCompany);
+      });
 
-        let formatted = rawData.map((row) => {
-          const structureID = getPropCaseInsensitive(row, ['structureID', 'structure_id', 'id'], generateUniqueStructureId());
-          const company = getPropCaseInsensitive(row, ['company', 'Company', 'company_name'], '-');
-          const job_title = getPropCaseInsensitive(row, ['job_title', 'job title', 'Job Title', 'position'], '-');
-          const department = getPropCaseInsensitive(row, ['department', 'Department', 'dept'], 'General');
-          const rawLevel = getPropCaseInsensitive(row, ['job_level', 'job level', 'Job Level', 'level'], '-');
-          const job_level = normalizeJobLevel(rawLevel);
-          const job_grade = getPropCaseInsensitive(row, ['job_grade', 'job grade', 'Job Grade', 'grade'], '-');
-          const contract_type = getPropCaseInsensitive(row, ['contract_type', 'contract type', 'Contract Type'], '-');
-          const key_responsibilities = getPropCaseInsensitive(row, ['Key Responsibilities', 'key_responsibilities', 'key responsibilities', 'responsibilities'], '-');
-          const qualifications_experience = getPropCaseInsensitive(row, ['Qualifications & Experience', 'qualifications_experience', 'qualifications & experience', 'qualifications'], '-');
-          const direct_reporting_line = getPropCaseInsensitive(row, ['Direct Reporting Line', 'direct_reporting_line', 'direct reporting line', 'reporting_line', 'parent_id'], '');
-          const line_manager = getPropCaseInsensitive(row, ['Line Manager', 'line_manager', 'line manager', 'manager'], '-');
+      setSampleDbRow(companyMatchedRows[0] || rawData[0] || null);
 
-          return {
-            structureID,
-            company,
-            job_title,
-            department,
-            job_level,
-            job_grade,
-            contract_type,
-            key_responsibilities,
-            qualifications_experience,
-            direct_reporting_line,
-            line_manager,
-            raw: row
-          };
-        });
-
-        if (userCompanyLower) {
-          const companyFiltered = formatted.filter(item => {
-            const c = item.company.toLowerCase();
-            return c === userCompanyLower || c.includes(userCompanyLower) || userCompanyLower.includes(c);
+      // Ambil data employee dari tabel employee (jika tersedia) untuk menghitung employee per posisi pada company yang sama
+      let employeeRows = [];
+      for (const empTbl of TABLE_EMPLOYEES) {
+        const { data: empData, error: empError } = await supabase.from(empTbl).select('*').limit(5000);
+        if (!empError && Array.isArray(empData) && empData.length > 0) {
+          employeeRows = empData.filter((empRow) => {
+            const empCompany = getPropCaseInsensitive(
+              empRow,
+              ['company', 'Company', 'company_name', 'companyName', 'companyuid', 'company_uid'],
+              ''
+            );
+            // Jika kolom company ada pada tabel employee, cocokkan dengan company user login
+            if (!empCompany) return true;
+            return isSameCompany(empCompany, targetCompany);
           });
-          if (companyFiltered.length > 0) {
-            formatted = companyFiltered;
-          }
+          break;
+        }
+      }
+
+      const formattedBase = companyMatchedRows.map((row) => {
+        const structureID = getPropCaseInsensitive(
+          row,
+          ['structureID', 'structure_id', 'id'],
+          generateUniqueStructureId()
+        );
+        const company = getPropCaseInsensitive(
+          row,
+          ['company', 'Company', 'company_name', 'companyName'],
+          targetCompany
+        );
+        const job_title = getPropCaseInsensitive(
+          row,
+          ['job_title', 'job title', 'Job Title', 'position'],
+          '-'
+        );
+        const department = getPropCaseInsensitive(
+          row,
+          ['department', 'Department', 'dept'],
+          'General'
+        );
+        const rawLevel = getPropCaseInsensitive(
+          row,
+          ['job_level', 'job level', 'Job Level', 'level'],
+          '-'
+        );
+        const job_level = normalizeJobLevel(rawLevel);
+        const job_grade = getPropCaseInsensitive(
+          row,
+          ['job_grade', 'job grade', 'Job Grade', 'grade'],
+          '-'
+        );
+        const contract_type = getPropCaseInsensitive(
+          row,
+          ['contract_type', 'contract type', 'Contract Type'],
+          '-'
+        );
+        const key_responsibilities = getPropCaseInsensitive(
+          row,
+          ['Key Responsibilities', 'key_responsibilities', 'key responsibilities', 'responsibilities'],
+          '-'
+        );
+        const qualifications_experience = getPropCaseInsensitive(
+          row,
+          ['Qualifications & Experience', 'qualifications_experience', 'qualifications & experience', 'qualifications'],
+          '-'
+        );
+        const direct_reporting_line = getPropCaseInsensitive(
+          row,
+          ['Direct Reporting Line', 'direct_reporting_line', 'direct reporting line', 'reporting_line', 'parent_id'],
+          ''
+        );
+        const line_manager = getPropCaseInsensitive(
+          row,
+          ['Line Manager', 'line_manager', 'line manager', 'manager'],
+          '-'
+        );
+
+        return {
+          structureID,
+          company,
+          job_title,
+          department,
+          job_level,
+          job_grade,
+          contract_type,
+          key_responsibilities,
+          qualifications_experience,
+          direct_reporting_line,
+          line_manager,
+          inline_emp_count: extractInlineEmployeeCount(row),
+          raw: row
+        };
+      });
+
+      // Hitung jumlah employee per structureID / job_title
+      const countById = new Map();
+      const countByTitleDept = new Map();
+      const countByTitle = new Map();
+
+      employeeRows.forEach((emp) => {
+        const statusVal = getPropCaseInsensitive(emp, ['status', 'employment_status', 'employee_status', 'state'], '').toLowerCase();
+        if (['inactive', 'resigned', 'terminated', 'nonaktif', 'keluar', 'archived'].includes(statusVal)) {
+          return;
         }
 
-        setStructures(formatted);
-      } else {
-        setStructures([]);
-      }
+        const empStructId = getPropCaseInsensitive(
+          emp,
+          ['structureID', 'structure_id', 'org_structure_id', 'organisation_structure_id', 'position_id'],
+          ''
+        ).toLowerCase();
+
+        const empTitle = getPropCaseInsensitive(
+          emp,
+          ['job_title', 'job title', 'Job Title', 'position', 'role'],
+          ''
+        ).toLowerCase();
+
+        const empDept = getPropCaseInsensitive(
+          emp,
+          ['department', 'Department', 'dept'],
+          ''
+        ).toLowerCase();
+
+        if (empStructId) {
+          countById.set(empStructId, (countById.get(empStructId) || 0) + 1);
+        } else if (empTitle) {
+          if (empDept) {
+            const key = `${empTitle}::${empDept}`;
+            countByTitleDept.set(key, (countByTitleDept.get(key) || 0) + 1);
+          }
+          countByTitle.set(empTitle, (countByTitle.get(empTitle) || 0) + 1);
+        }
+      });
+
+      const formatted = formattedBase.map((item) => {
+        const idKey = item.structureID.trim().toLowerCase();
+        const titleKey = item.job_title.trim().toLowerCase();
+        const deptKey = item.department.trim().toLowerCase();
+
+        let matchedEmpCount = 0;
+        if (countById.has(idKey)) {
+          matchedEmpCount = countById.get(idKey);
+        } else if (countByTitleDept.has(`${titleKey}::${deptKey}`)) {
+          matchedEmpCount = countByTitleDept.get(`${titleKey}::${deptKey}`);
+        } else if (countByTitle.has(titleKey)) {
+          matchedEmpCount = countByTitle.get(titleKey);
+        }
+
+        const employee_count = Math.max(matchedEmpCount, item.inline_emp_count || 0);
+        return {
+          ...item,
+          employee_count,
+          has_employee: employee_count > 0
+        };
+      });
+
+      setStructures(formatted);
     } catch (err) {
       console.warn('Gagal mengambil data organisation_structure:', err);
+      setStructures([]);
     } finally {
       setIsLoading(false);
     }
   }, [userLoginCompany]);
 
-  // Company terkunci sesuai user login (fallback ke company dari data jika objek user tidak menyimpan field company)
-  const lockedCompanyValue = useMemo(() => {
-    if (userLoginCompany) return userLoginCompany;
-    if (structures.length > 0 && structures[0].company && structures[0].company !== '-') {
-      return structures[0].company;
-    }
-    return '';
-  }, [userLoginCompany, structures]);
+  // Company terkunci sesuai user login
+  const lockedCompanyValue = userLoginCompany;
 
-  // Fetch daftar JOB GRADE dari database salary_structure khusus Company = user company
+  // Fetch daftar JOB GRADE dari database salary_structure khusus Company = user login company
   const fetchSalaryJobGrades = useCallback(async () => {
-    const targetCompany = (userLoginCompany || lockedCompanyValue || '').trim().toLowerCase();
+    const targetCompany = userLoginCompany.trim();
+    if (!targetCompany) {
+      setSalaryGrades([]);
+      return;
+    }
 
     try {
       let salaryRows = [];
       for (const tbl of TABLE_SALARY) {
         const { data: resData, error } = await supabase.from(tbl).select('*').limit(3000);
-        if (!error && resData && resData.length > 0) {
+        if (!error && Array.isArray(resData) && resData.length > 0) {
           salaryRows = resData;
           break;
         }
       }
 
       if (salaryRows.length > 0) {
-        const filteredByCompany = targetCompany
-          ? salaryRows.filter(row => {
-              const rowComp = getPropCaseInsensitive(
-                row,
-                ['Company', 'company', 'Company Name', 'company_name', 'companyuid', 'company_uid'],
-                ''
-              ).trim().toLowerCase();
-              return rowComp === targetCompany;
-            })
-          : salaryRows;
+        const filteredByCompany = salaryRows.filter(row => {
+          const rowComp = getPropCaseInsensitive(
+            row,
+            ['Company', 'company', 'Company Name', 'company_name', 'companyuid', 'company_uid'],
+            ''
+          );
+          return isSameCompany(rowComp, targetCompany);
+        });
 
         const gradeSet = new Set();
         filteredByCompany.forEach(row => {
@@ -782,7 +997,7 @@ export default function OrganisationStructure() {
     } catch (err) {
       console.warn('Gagal mengambil JOB GRADE dari salary_structure:', err);
     }
-  }, [userLoginCompany, lockedCompanyValue]);
+  }, [userLoginCompany]);
 
   useEffect(() => {
     fetchStructures();
@@ -797,21 +1012,32 @@ export default function OrganisationStructure() {
     fetchSalaryJobGrades();
   }, [fetchStructures, fetchSalaryJobGrades]);
 
+  // Hitung posisi yang memiliki employee vs total posisi di company user login
+  const occupiedStructuresCount = useMemo(
+    () => structures.filter(s => s.employee_count > 0).length,
+    [structures]
+  );
+
+  const visibleByEmployeeRule = useMemo(() => {
+    if (showAllStructures) return structures;
+    return structures.filter(s => s.employee_count > 0);
+  }, [structures, showAllStructures]);
+
   const departments = useMemo(() => {
-    return [...new Set(structures.map(s => s.department))].filter(d => d && d !== '-').sort();
-  }, [structures]);
+    return [...new Set(visibleByEmployeeRule.map(s => s.department))].filter(d => d && d !== '-').sort();
+  }, [visibleByEmployeeRule]);
 
   // Daftar Job Level terurut hirarki
   const jobLevels = useMemo(() => {
     const combined = new Set(STANDARD_JOB_LEVELS);
-    structures.forEach(s => {
+    visibleByEmployeeRule.forEach(s => {
       const normalized = normalizeJobLevel(s.job_level);
       if (normalized && normalized !== '-' && !TYPO_SUPERVISOR_SET.has(normalized.toLowerCase())) {
         combined.add(normalized);
       }
     });
     return sortJobLevelsHierarchy([...combined]);
-  }, [structures]);
+  }, [visibleByEmployeeRule]);
 
   // Deteksi apakah kolom Direct Reporting Line di DB menyimpan structureID atau job_title
   const usesIdReference = useMemo(() => {
@@ -840,7 +1066,7 @@ export default function OrganisationStructure() {
     return clean;
   }, [structures]);
 
-  // Opsi dropdown Direct Reporting Line
+  // Opsi dropdown Direct Reporting Line (mengambil seluruh struktur company user login agar relasi atasan tetap tersedia)
   const reportingLineOptions = useMemo(() => {
     return [...structures].sort((a, b) => {
       const rankDiff = getJobLevelRank(a.job_level) - getJobLevelRank(b.job_level);
@@ -862,9 +1088,9 @@ export default function OrganisationStructure() {
     return usesIdReference ? item.structureID : item.job_title;
   }, [usesIdReference]);
 
-  // Filter data berdasarkan pencarian, departemen, dan level
+  // Filter data berdasarkan aturan employee (default hanya yang ada employeenya kecuali Show All aktif), departemen, level, dan pencarian
   const filteredStructures = useMemo(() => {
-    return structures.filter(item => {
+    return visibleByEmployeeRule.filter(item => {
       if (deptFilter && item.department !== deptFilter) return false;
       if (levelFilter && item.job_level !== levelFilter) return false;
       if (searchQuery) {
@@ -880,9 +1106,9 @@ export default function OrganisationStructure() {
       }
       return true;
     });
-  }, [structures, deptFilter, levelFilter, searchQuery, resolvePositionLabel]);
+  }, [visibleByEmployeeRule, deptFilter, levelFilter, searchQuery, resolvePositionLabel]);
 
-  // Membangun struktur pohon (Tree Hierarchy) MURNI dari kolom Direct Reporting Line (bukan Line Manager)
+  // Membangun struktur pohon (Tree Hierarchy) MURNI dari kolom Direct Reporting Line
   const orgTreeRoots = useMemo(() => {
     if (filteredStructures.length === 0) return [];
 
@@ -893,7 +1119,7 @@ export default function OrganisationStructure() {
     });
 
     const allNodes = [...nodeMap.values()];
-    const parentIdTracker = new Map(); // childIdLower -> parentIdLower (mencegah circular loop)
+    const parentIdTracker = new Map();
 
     const createsCycle = (childIdLower, candidateParentIdLower) => {
       let cursor = candidateParentIdLower;
@@ -918,12 +1144,10 @@ export default function OrganisationStructure() {
       let parentNode = null;
 
       if (!EMPTY_REFS.has(parentRef) && parentRef !== selfIdLower) {
-        // 1. Cocokkan Direct Reporting Line langsung dengan structureID
         if (nodeMap.has(parentRef)) {
           parentNode = nodeMap.get(parentRef);
         }
 
-        // 2. Jika bukan structureID, cocokkan dengan job_title (prioritaskan departemen yang sama jika ada jabatan kembar)
         if (!parentNode) {
           const strippedRef = parentRef.replace(/\s*\([^)]*\)\s*$/, '').trim();
           const titleMatches = allNodes.filter(cand => {
@@ -954,7 +1178,6 @@ export default function OrganisationStructure() {
       }
     });
 
-    // Urutkan posisi sejajar berdasarkan hirarki Job Level lalu Job Title agar bagan rapi
     const sortNodesRecursive = (nodes) => {
       nodes.sort((a, b) => {
         const rankDiff = getJobLevelRank(a.job_level) - getJobLevelRank(b.job_level);
@@ -972,7 +1195,6 @@ export default function OrganisationStructure() {
     return roots;
   }, [filteredStructures]);
 
-  // Helper: Set agar hanya 2 line teratas yang tampil
   const applyTopTwoLines = useCallback((roots) => {
     const initialExpanded = new Set();
     roots.forEach(root => {
@@ -1001,7 +1223,6 @@ export default function OrganisationStructure() {
     setExpandedIds(new Set());
   }, []);
 
-  // Pemetaan relasi hirarki (depth, jalur atasan/ancestors, dan bawahan/descendants) untuk fitur auto-collapse
   const treeMeta = useMemo(() => {
     const ancestorsMap = new Map();
     const descendantsMap = new Map();
@@ -1031,13 +1252,11 @@ export default function OrganisationStructure() {
     return { ancestorsMap, descendantsMap, depthMap };
   }, [orgTreeRoots]);
 
-  // Buka/tutup posisi dengan otomatis menutup (auto-collapse) cabang/bagan lain yang sedang terbuka
   const handleToggleNode = useCallback((structureID) => {
     setExpandedIds(prev => {
       const isCurrentlyExpanded = prev.has(structureID);
       const descendants = treeMeta.descendantsMap.get(structureID) || [];
 
-      // Jika sedang terbuka -> tutup node ini beserta seluruh sub-bawahannya
       if (isCurrentlyExpanded) {
         const next = new Set(prev);
         next.delete(structureID);
@@ -1045,17 +1264,13 @@ export default function OrganisationStructure() {
         return next;
       }
 
-      // Jika sedang tertutup -> buka node ini & otomatis tutup cabang/bagan lain yang terbuka
       const nodeDepth = treeMeta.depthMap.get(structureID) ?? 0;
       const ancestors = treeMeta.ancestorsMap.get(structureID) || [];
       const next = new Set();
 
       if (nodeDepth === 0) {
-        // Jika membuka root (Line 1), tutup root/bagan lain agar fokus pada bagan yang dipilih
         next.add(structureID);
       } else {
-        // Pertahankan root (Line 1) yang sedang terbuka agar tampilan 2 line teratas tetap utuh,
-        // dan tutup seluruh cabang bawahan (depth >= 1) lain di luar jalur hirarki node yang baru dibuka
         prev.forEach(openId => {
           if ((treeMeta.depthMap.get(openId) ?? 0) === 0) {
             next.add(openId);
@@ -1077,7 +1292,6 @@ export default function OrganisationStructure() {
     }
   }, [orgTreeRoots, searchQuery, applyTopTwoLines, handleExpandAll]);
 
-  // Pengelompokan per Departemen untuk mode tampilan "Per Departemen"
   const groupedByDepartment = useMemo(() => {
     const groups = {};
     filteredStructures.forEach(item => {
@@ -1088,7 +1302,6 @@ export default function OrganisationStructure() {
     return groups;
   }, [filteredStructures]);
 
-  // Buka Modal Tambah Posisi
   const handleOpenAddModal = (parentNode = null) => {
     let defaultLineManager = '';
     if (parentNode) {
@@ -1155,7 +1368,6 @@ export default function OrganisationStructure() {
     }));
   };
 
-  // Simpan Posisi Baru ke Supabase
   const handleSavePosition = async (e) => {
     e.preventDefault();
     if (!formData.job_title.trim() || !formData.job_level.trim()) {
@@ -1167,7 +1379,7 @@ export default function OrganisationStructure() {
     setFormError('');
 
     const finalUniqueId = formData.structureID.trim() || generateUniqueStructureId(structures);
-    const finalCompany = (lockedCompanyValue || formData.company || '-').trim();
+    const finalCompany = (lockedCompanyValue || '').trim();
     const cleanedJobLevel = normalizeJobLevel(formData.job_level);
 
     try {
@@ -1199,7 +1411,6 @@ export default function OrganisationStructure() {
     }
   };
 
-  // Fungsi Export ke CSV (.csv)
   const handleExportCSV = () => {
     setShowExportMenu(false);
     if (filteredStructures.length === 0) return;
@@ -1210,6 +1421,7 @@ export default function OrganisationStructure() {
       'job_title',
       'department',
       'job_level',
+      'employee_count',
       'job_grade',
       'contract_type',
       'Key Responsibilities',
@@ -1229,6 +1441,7 @@ export default function OrganisationStructure() {
       escapeCsv(item.job_title),
       escapeCsv(item.department),
       escapeCsv(item.job_level),
+      escapeCsv(item.employee_count ?? 0),
       escapeCsv(item.job_grade),
       escapeCsv(item.contract_type),
       escapeCsv(item.key_responsibilities),
@@ -1250,7 +1463,6 @@ export default function OrganisationStructure() {
     URL.revokeObjectURL(url);
   };
 
-  // Fungsi Export ke Excel (.xls)
   const handleExportExcel = () => {
     setShowExportMenu(false);
     if (filteredStructures.length === 0) return;
@@ -1273,6 +1485,7 @@ export default function OrganisationStructure() {
           <td style="border:1px solid #cbd5e1; padding:6px 10px; font-weight:bold;">${escapeHtml(item.job_title)}</td>
           <td style="border:1px solid #cbd5e1; padding:6px 10px;">${escapeHtml(item.department)}</td>
           <td style="border:1px solid #cbd5e1; padding:6px 10px;">${escapeHtml(item.job_level)}</td>
+          <td style="border:1px solid #cbd5e1; padding:6px 10px; text-align:center;">${escapeHtml(item.employee_count ?? 0)}</td>
           <td style="border:1px solid #cbd5e1; padding:6px 10px;">${escapeHtml(item.job_grade)}</td>
           <td style="border:1px solid #cbd5e1; padding:6px 10px;">${escapeHtml(item.contract_type)}</td>
           <td style="border:1px solid #cbd5e1; padding:6px 10px;">${escapeHtml(item.key_responsibilities)}</td>
@@ -1297,6 +1510,7 @@ export default function OrganisationStructure() {
               <th style="border:1px solid #1e3a8a; padding:8px 12px;">job_title</th>
               <th style="border:1px solid #1e3a8a; padding:8px 12px;">department</th>
               <th style="border:1px solid #1e3a8a; padding:8px 12px;">job_level</th>
+              <th style="border:1px solid #1e3a8a; padding:8px 12px;">employee_count</th>
               <th style="border:1px solid #1e3a8a; padding:8px 12px;">job_grade</th>
               <th style="border:1px solid #1e3a8a; padding:8px 12px;">contract_type</th>
               <th style="border:1px solid #1e3a8a; padding:8px 12px;">Key Responsibilities</th>
@@ -1325,8 +1539,6 @@ export default function OrganisationStructure() {
     URL.revokeObjectURL(url);
   };
 
-  
-  // Fungsi Export Bagan Struktur Organisasi ke PDF (.pdf)
   const handleExportPDF = () => {
     setShowExportMenu(false);
     if (orgTreeRoots.length === 0) return;
@@ -1340,7 +1552,6 @@ export default function OrganisationStructure() {
     const PAD_TOP = 28;
     const PAD_BOTTOM = 36;
 
-    // Kanvas sementara untuk mengukur lebar teks secara presisi
     const measureCanvas = document.createElement('canvas');
     const mCtx = measureCanvas.getContext('2d');
 
@@ -1348,24 +1559,21 @@ export default function OrganisationStructure() {
       mCtx.font = 'bold 11.5px Inter, system-ui, -apple-system, Segoe UI, Arial, sans-serif';
       const titleLines = wrapCanvasText(mCtx, node.job_title, CARD_W - 22, 2);
 
-      const hasBadges =
-        (node.job_grade && node.job_grade !== '-') ||
-        (node.contract_type && node.contract_type !== '-');
+      const hasBadges = true; // selalu tampilkan badge jumlah employee + grade/contract jika ada
       const managerLabel = resolvePositionLabel(node.direct_reporting_line);
       const hasManager = Boolean(managerLabel && managerLabel !== '-');
       const hasChildren = Boolean(node.children && node.children.length > 0);
       const isOpen = hasChildren && expandedIds.has(node.structureID);
       const totalSub = countAllSubordinates(node);
 
-      // Hitung tinggi kartu secara dinamis sesuai isi elemennya
-      let cardH = 12; // padding atas + accent bar
-      cardH += 18; // baris ID & badge job_level
-      cardH += titleLines.length * 14 + 3; // baris job_title
-      cardH += 14; // baris department
-      if (hasBadges) cardH += 23; // garis pemisah + badge grade/contract
-      if (hasManager) cardH += 19; // garis putus-putus + info atasan
-      if (hasChildren) cardH += 26; // tombol/indikator jumlah bawahan
-      cardH += 8; // padding bawah
+      let cardH = 12;
+      cardH += 18;
+      cardH += titleLines.length * 14 + 3;
+      cardH += 14;
+      if (hasBadges) cardH += 23;
+      if (hasManager) cardH += 19;
+      if (hasChildren) cardH += 26;
+      cardH += 8;
 
       const measuredChildren = isOpen
         ? node.children.map(ch => cloneAndMeasure(ch, depth + 1))
@@ -1412,7 +1620,6 @@ export default function OrganisationStructure() {
     const logicalW = Math.max(960, Math.ceil(totalTreesW + PAD_X * 2));
     const logicalH = Math.max(540, Math.ceil(HEADER_H + PAD_TOP + maxTreeH + PAD_BOTTOM));
 
-    // Hitung koordinat X dan Y setiap kartu secara rekursif
     const assignPositions = (item, leftX, topY) => {
       item.cardX = leftX + (item.subtreeW - CARD_W) / 2;
       item.cardY = topY;
@@ -1439,7 +1646,6 @@ export default function OrganisationStructure() {
       rootStartX += r.subtreeW + ROOT_GAP;
     });
 
-    // Buat Canvas beresolusi tinggi (aman terhadap batas maksimum browser)
     const maxCanvasSide = 14000;
     const dpr = Math.max(1, Math.min(2.5, maxCanvasSide / Math.max(logicalW, logicalH)));
     const canvas = document.createElement('canvas');
@@ -1449,7 +1655,6 @@ export default function OrganisationStructure() {
     const ctx = canvas.getContext('2d');
     ctx.scale(dpr, dpr);
 
-    // 1. Background Halaman & Header Dokumen
     ctx.fillStyle = '#f8fafc';
     ctx.fillRect(0, 0, logicalW, logicalH);
 
@@ -1462,16 +1667,10 @@ export default function OrganisationStructure() {
     ctx.lineTo(logicalW, HEADER_H);
     ctx.stroke();
 
-    // Garis aksen atas header
     ctx.fillStyle = '#1e3a8a';
     ctx.fillRect(0, 0, logicalW, 4);
 
-    // Judul & Metadata Header Kiri
-    const companyLabel =
-      lockedCompanyValue ||
-      (filteredStructures[0]?.company && filteredStructures[0].company !== '-'
-        ? filteredStructures[0].company
-        : '');
+    const companyLabel = lockedCompanyValue || '';
     const dateDisplay = new Date().toLocaleDateString(currentLang === 'id' ? 'id-ID' : 'en-GB', {
       day: '2-digit',
       month: 'short',
@@ -1497,7 +1696,6 @@ export default function OrganisationStructure() {
     ctx.font = '500 11px Inter, system-ui, -apple-system, Segoe UI, Arial, sans-serif';
     ctx.fillText(filterSummaryParts.join('  •  '), PAD_X, 54);
 
-    // Legenda Warna Level di Kanan Header
     const legendItems = [
       { label: 'Executive', bg: '#f3e8ff', text: '#6b21a8', border: '#e9d5ff' },
       { label: 'Manager', bg: '#dbeafe', text: '#1e40af', border: '#bfdbfe' },
@@ -1528,7 +1726,6 @@ export default function OrganisationStructure() {
       }
     }
 
-    // 2. Gambar Garis Konektor Hirarki terlebih dahulu
     const drawConnectors = (item) => {
       if (item.measuredChildren.length > 0) {
         const startY = item.cardY + item.cardH;
@@ -1538,13 +1735,11 @@ export default function OrganisationStructure() {
         ctx.strokeStyle = '#94a3b8';
         ctx.lineWidth = 1.4;
 
-        // Vertikal turun dari kartu induk
         ctx.beginPath();
         ctx.moveTo(item.centerX, startY);
         ctx.lineTo(item.centerX, midY);
         ctx.stroke();
 
-        // Horizontal penghubung antar anak
         if (item.measuredChildren.length > 1) {
           const firstX = item.measuredChildren[0].centerX;
           const lastX = item.measuredChildren[item.measuredChildren.length - 1].centerX;
@@ -1554,7 +1749,6 @@ export default function OrganisationStructure() {
           ctx.stroke();
         }
 
-        // Vertikal turun ke masing-masing kartu anak
         item.measuredChildren.forEach(ch => {
           ctx.beginPath();
           ctx.moveTo(ch.centerX, midY);
@@ -1566,7 +1760,6 @@ export default function OrganisationStructure() {
     };
     measuredRoots.forEach(drawConnectors);
 
-    // 3. Gambar Kartu Posisi Jabatan
     const truncateSingleLine = (text, maxW) => {
       const raw = String(text || '');
       if (ctx.measureText(raw).width <= maxW) return raw;
@@ -1583,7 +1776,6 @@ export default function OrganisationStructure() {
       const w = CARD_W;
       const h = item.cardH;
 
-      // Bayangan halus & kotak utama kartu
       ctx.save();
       ctx.shadowColor = 'rgba(15, 23, 42, 0.06)';
       ctx.shadowBlur = 8;
@@ -1593,7 +1785,6 @@ export default function OrganisationStructure() {
       ctx.fill();
       ctx.restore();
 
-      // Clip untuk top accent bar agar mengikuti sudut membulat kartu
       ctx.save();
       drawRoundedRect(ctx, x, y, w, h, 11);
       ctx.clip();
@@ -1608,7 +1799,6 @@ export default function OrganisationStructure() {
       ctx.fillRect(x, y, w, 4);
       ctx.restore();
 
-      // Border kartu
       drawRoundedRect(ctx, x, y, w, h, 11);
       ctx.strokeStyle = '#e2e8f0';
       ctx.lineWidth = 1;
@@ -1616,7 +1806,6 @@ export default function OrganisationStructure() {
 
       let curY = y + 12;
 
-      // Baris 1: Structure ID (kiri) & Job Level Pill (kanan)
       ctx.font = '600 8.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
       ctx.fillStyle = '#94a3b8';
       ctx.textAlign = 'left';
@@ -1643,7 +1832,6 @@ export default function OrganisationStructure() {
 
       curY += 18;
 
-      // Baris 2: Job Title (1-2 baris)
       ctx.font = 'bold 11.5px Inter, system-ui, -apple-system, Segoe UI, Arial, sans-serif';
       ctx.fillStyle = '#0f172a';
       ctx.textAlign = 'left';
@@ -1654,7 +1842,6 @@ export default function OrganisationStructure() {
       });
       curY += 2;
 
-      // Baris 3: Department
       ctx.font = 'bold 9.5px Inter, system-ui, -apple-system, Segoe UI, Arial, sans-serif';
       ctx.fillStyle = '#2563eb';
       ctx.fillText(
@@ -1664,7 +1851,6 @@ export default function OrganisationStructure() {
       );
       curY += 15;
 
-      // Baris 4: Badges (Job Grade & Contract Type)
       if (item.hasBadges) {
         ctx.strokeStyle = '#f1f5f9';
         ctx.lineWidth = 1;
@@ -1678,42 +1864,59 @@ export default function OrganisationStructure() {
         ctx.font = 'bold 8.5px Inter, system-ui, -apple-system, Segoe UI, Arial, sans-serif';
         ctx.textBaseline = 'middle';
 
-        if (item.job_grade && item.job_grade !== '-') {
-          const gText = truncateSingleLine(item.job_grade, 72);
-          const gW = ctx.measureText(gText).width + 10;
-          drawRoundedRect(ctx, badgeX, curY, gW, 14, 4);
-          ctx.fillStyle = '#fffbeb';
-          ctx.fill();
-          ctx.strokeStyle = '#fde68a';
-          ctx.lineWidth = 0.8;
-          ctx.stroke();
+        const empText = `${item.employee_count ?? 0} ${t.empLabel}`;
+        const eW = ctx.measureText(empText).width + 10;
+        drawRoundedRect(ctx, badgeX, curY, eW, 14, 4);
+        ctx.fillStyle = '#eef2ff';
+        ctx.fill();
+        ctx.strokeStyle = '#c7d2fe';
+        ctx.lineWidth = 0.8;
+        ctx.stroke();
+        ctx.fillStyle = '#3730a3';
+        ctx.textAlign = 'center';
+        ctx.fillText(empText, badgeX + eW / 2, curY + 7.5);
+        badgeX += eW + 5;
 
-          ctx.fillStyle = '#92400e';
-          ctx.textAlign = 'center';
-          ctx.fillText(gText, badgeX + gW / 2, curY + 7.5);
-          badgeX += gW + 5;
+        if (item.job_grade && item.job_grade !== '-') {
+          const maxGradeW = Math.max(36, x + w - 10 - badgeX - 10);
+          const gText = truncateSingleLine(item.job_grade, maxGradeW);
+          const gW = ctx.measureText(gText).width + 10;
+          if (badgeX + gW <= x + w - 10) {
+            drawRoundedRect(ctx, badgeX, curY, gW, 14, 4);
+            ctx.fillStyle = '#fffbeb';
+            ctx.fill();
+            ctx.strokeStyle = '#fde68a';
+            ctx.lineWidth = 0.8;
+            ctx.stroke();
+
+            ctx.fillStyle = '#92400e';
+            ctx.textAlign = 'center';
+            ctx.fillText(gText, badgeX + gW / 2, curY + 7.5);
+            badgeX += gW + 5;
+          }
         }
 
         if (item.contract_type && item.contract_type !== '-') {
-          const maxContractW = Math.max(40, x + w - 10 - badgeX - 10);
+          const maxContractW = Math.max(36, x + w - 10 - badgeX - 10);
           const cText = truncateSingleLine(item.contract_type, maxContractW);
           const cW = ctx.measureText(cText).width + 10;
-          drawRoundedRect(ctx, badgeX, curY, cW, 14, 4);
-          ctx.fillStyle = '#ecfdf5';
-          ctx.fill();
-          ctx.strokeStyle = '#a7f3d0';
-          ctx.lineWidth = 0.8;
-          ctx.stroke();
+          if (badgeX + cW <= x + w - 10) {
+            drawRoundedRect(ctx, badgeX, curY, cW, 14, 4);
+            ctx.fillStyle = '#ecfdf5';
+            ctx.fill();
+            ctx.strokeStyle = '#a7f3d0';
+            ctx.lineWidth = 0.8;
+            ctx.stroke();
 
-          ctx.fillStyle = '#065f46';
-          ctx.textAlign = 'center';
-          ctx.fillText(cText, badgeX + cW / 2, curY + 7.5);
+            ctx.fillStyle = '#065f46';
+            ctx.textAlign = 'center';
+            ctx.fillText(cText, badgeX + cW / 2, curY + 7.5);
+          }
         }
 
         curY += 18;
       }
 
-      // Baris 5: Line Manager Info
       if (item.hasManager) {
         ctx.save();
         ctx.setLineDash([2, 2]);
@@ -1735,7 +1938,6 @@ export default function OrganisationStructure() {
         curY += 14;
       }
 
-      // Baris 6: Footer Jumlah Bawahan
       if (item.hasChildren) {
         curY += 2;
         const barH = 18;
@@ -1766,7 +1968,6 @@ export default function OrganisationStructure() {
 
     measuredRoots.forEach(drawNodeCard);
 
-    // 4. Konversi Canvas ke PDF proporsional (aman di bawah batas 14.400 pt PDF 1.4)
     let pdfW = logicalW * 0.75;
     let pdfH = logicalH * 0.75;
     const maxPdfPt = 13800;
@@ -1799,7 +2000,6 @@ export default function OrganisationStructure() {
     setTimeout(() => setToastMsg(''), 3000);
   };
 
-  // Helper untuk memformat teks multiline
   const renderMultilineText = (text) => {
     if (!text || text === '-') return <p className="text-xs text-gray-400 italic">-</p>;
     const lines = text.split(/\r?\n|•/).map(l => l.trim()).filter(Boolean);
@@ -1841,13 +2041,18 @@ export default function OrganisationStructure() {
       {/* Header Compact */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 pb-3 border-b border-gray-100 mb-3.5">
         <div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <h3 className="text-base font-bold text-gray-900 leading-tight">
               {t.title}
             </h3>
             <span className="bg-blue-50 text-blue-700 border border-blue-200 text-[10px] font-bold px-2 py-0.5 rounded-full">
               {filteredStructures.length} {t.totalPositions}
             </span>
+            {lockedCompanyValue && (
+              <span className="bg-slate-100 text-slate-700 border border-slate-200 text-[10px] font-semibold px-2 py-0.5 rounded-full">
+                {lockedCompanyValue}
+              </span>
+            )}
           </div>
           <p className="text-[11px] text-gray-500 mt-0.5">
             {t.subtitle}
@@ -1880,6 +2085,36 @@ export default function OrganisationStructure() {
               {t.viewDept}
             </button>
           </div>
+
+          {/* Tombol Show All / Occupied Only */}
+          <button
+            type="button"
+            onClick={() => setShowAllStructures(prev => !prev)}
+            className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold border transition flex items-center gap-1.5 cursor-pointer active:scale-95 ${
+              showAllStructures
+                ? 'bg-indigo-600 hover:bg-indigo-700 text-white border-indigo-600 shadow-2xs'
+                : 'bg-white hover:bg-indigo-50 text-indigo-700 border-indigo-200 shadow-2xs'
+            }`}
+            title={showAllStructures ? t.occupiedOnlyBtn : t.showAllBtn}
+          >
+            <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              {showAllStructures ? (
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" />
+              ) : (
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 6h16M4 12h16M4 18h16" />
+              )}
+            </svg>
+            <span>{showAllStructures ? t.occupiedOnlyBtn : t.showAllBtn}</span>
+            <span
+              className={`text-[10px] font-bold px-1.5 py-0.2 rounded-full ${
+                showAllStructures
+                  ? 'bg-white/20 text-white'
+                  : 'bg-indigo-100 text-indigo-800'
+              }`}
+            >
+              {occupiedStructuresCount}/{structures.length}
+            </span>
+          </button>
 
           <button
             type="button"
@@ -1988,13 +2223,21 @@ export default function OrganisationStructure() {
 
       {/* Empty State */}
       {filteredStructures.length === 0 && !isLoading ? (
-        <div className="p-8 text-center text-gray-400 text-xs border border-dashed border-gray-200 rounded-2xl italic">
-          {t.noMatch}
+        <div className="p-8 text-center text-gray-400 text-xs border border-dashed border-gray-200 rounded-2xl italic space-y-2">
+          <p>{!lockedCompanyValue ? t.noCompany : t.noMatch}</p>
+          {!showAllStructures && structures.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowAllStructures(true)}
+              className="not-italic px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl text-xs font-semibold transition cursor-pointer"
+            >
+              {t.showAllBtn} ({structures.length})
+            </button>
+          )}
         </div>
       ) : viewMode === 'chart' ? (
         /* VIEW MODE 1: COMPACT HIERARCHY ORG CHART */
         <div className="relative border border-gray-200/80 rounded-xl bg-slate-50/60 overflow-hidden">
-          {/* Top Toolbar Compact */}
           <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 bg-white/90 backdrop-blur-xs border-b border-gray-200/80">
             <div className="flex flex-wrap items-center gap-1">
               <button
@@ -2020,7 +2263,6 @@ export default function OrganisationStructure() {
               </button>
             </div>
 
-            {/* Zoom Controls (40% - 130%) */}
             <div className="flex items-center gap-0.5 bg-slate-50 border border-gray-200 rounded-lg p-0.5">
               <button
                 type="button"
@@ -2054,7 +2296,6 @@ export default function OrganisationStructure() {
             </div>
           </div>
 
-          {/* Scrollable Compact Org Chart Canvas */}
           <div className="overflow-x-auto p-4 sm:p-5 min-h-[280px]">
             <div
               style={{ transform: `scale(${zoomLevel})`, transformOrigin: 'top center' }}
@@ -2122,6 +2363,15 @@ export default function OrganisationStructure() {
                         <h5 className="text-xs font-bold text-gray-900 line-clamp-2 leading-snug">{item.job_title}</h5>
 
                         <div className="flex flex-wrap gap-1 mt-1.5 text-[9px]">
+                          <span
+                            className={`px-1.5 py-0.2 rounded font-semibold border ${
+                              (item.employee_count || 0) > 0
+                                ? 'bg-indigo-50 text-indigo-800 border-indigo-200/80'
+                                : 'bg-slate-100 text-slate-500 border-slate-200/80'
+                            }`}
+                          >
+                            {item.employee_count || 0} {t.empLabel}
+                          </span>
                           {item.job_grade !== '-' && (
                             <span className="bg-amber-50 text-amber-800 border border-amber-200/70 px-1.5 py-0.2 rounded font-semibold">
                               {item.job_grade}
@@ -2159,7 +2409,6 @@ export default function OrganisationStructure() {
             onClick={(e) => e.stopPropagation()}
             className="bg-white rounded-2xl shadow-xl border border-gray-200 max-w-2xl w-full max-h-[90vh] flex flex-col overflow-hidden"
           >
-            {/* Header Modal Add */}
             <div className="px-5 py-4 border-b border-gray-100 flex items-start justify-between gap-4 bg-slate-50/70">
               <div>
                 <h3 className="text-base sm:text-lg font-bold text-gray-900">{t.addModalTitle}</h3>
@@ -2176,7 +2425,6 @@ export default function OrganisationStructure() {
               </button>
             </div>
 
-            {/* Form Body */}
             <form onSubmit={handleSavePosition} className="p-5 overflow-y-auto space-y-4">
               {formError && (
                 <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-red-700">
@@ -2185,7 +2433,6 @@ export default function OrganisationStructure() {
               )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                {/* structureID: Otomatis Unique ID & Read-Only */}
                 <div>
                   <label className="block text-xs font-bold text-gray-700 mb-1">
                     {t.structureId}
@@ -2199,7 +2446,6 @@ export default function OrganisationStructure() {
                   />
                 </div>
 
-                {/* company: Terkunci sesuai User Login & Read-Only */}
                 <div>
                   <label className="block text-xs font-bold text-gray-700 mb-1">
                     {t.company}
@@ -2223,7 +2469,6 @@ export default function OrganisationStructure() {
                   </div>
                 </div>
 
-                {/* job_title */}
                 <div className="sm:col-span-2">
                   <label className="block text-xs font-bold text-gray-700 mb-1">
                     {t.jobTitle} <span className="text-red-500">*</span>
@@ -2238,7 +2483,6 @@ export default function OrganisationStructure() {
                   />
                 </div>
 
-                {/* department */}
                 <div>
                   <label className="block text-xs font-bold text-gray-700 mb-1">
                     {t.department}
@@ -2258,7 +2502,6 @@ export default function OrganisationStructure() {
                   </datalist>
                 </div>
 
-                {/* job_level */}
                 <div>
                   <label className="block text-xs font-bold text-gray-700 mb-1">
                     {t.jobLevel} <span className="text-red-500">*</span>
@@ -2278,7 +2521,6 @@ export default function OrganisationStructure() {
                   </select>
                 </div>
 
-                {/* job_grade: Enum Dropdown dari database salary_structure */}
                 <div>
                   <label className="block text-xs font-bold text-gray-700 mb-1">
                     {t.jobGrade}
@@ -2299,7 +2541,6 @@ export default function OrganisationStructure() {
                   </select>
                 </div>
 
-                {/* contract_type */}
                 <div>
                   <label className="block text-xs font-bold text-gray-700 mb-1">
                     {t.contractType}
@@ -2317,7 +2558,6 @@ export default function OrganisationStructure() {
                   </select>
                 </div>
 
-                {/* Direct Reporting Line */}
                 <div>
                   <label className="block text-xs font-bold text-gray-700 mb-1">
                     {t.directReportingLine}
@@ -2339,7 +2579,6 @@ export default function OrganisationStructure() {
                   </select>
                 </div>
 
-                {/* Line Manager: Executive, Manager, dan Assistant Manager */}
                 <div>
                   <label className="block text-xs font-bold text-gray-700 mb-1">
                     {t.lineManager}
@@ -2361,7 +2600,6 @@ export default function OrganisationStructure() {
                   </select>
                 </div>
 
-                {/* Key Responsibilities */}
                 <div className="sm:col-span-2">
                   <label className="block text-xs font-bold text-gray-700 mb-1">
                     {t.keyResponsibilities}
@@ -2375,7 +2613,6 @@ export default function OrganisationStructure() {
                   />
                 </div>
 
-                {/* Qualifications & Experience */}
                 <div className="sm:col-span-2">
                   <label className="block text-xs font-bold text-gray-700 mb-1">
                     {t.qualifications}
@@ -2390,7 +2627,6 @@ export default function OrganisationStructure() {
                 </div>
               </div>
 
-              {/* Footer Modal Add */}
               <div className="pt-3 border-t border-gray-100 flex items-center justify-end gap-2">
                 <button
                   type="button"
@@ -2461,6 +2697,10 @@ export default function OrganisationStructure() {
             <div className="p-5 overflow-y-auto space-y-5">
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 bg-slate-50 p-3.5 rounded-xl border border-gray-100 text-xs">
                 <div>
+                  <span className="text-gray-400 block mb-0.5">{t.empCountBadge}</span>
+                  <span className="font-bold text-gray-800">{selectedNode.employee_count ?? 0}</span>
+                </div>
+                <div>
                   <span className="text-gray-400 block mb-0.5">{t.jobGrade}</span>
                   <span className="font-bold text-gray-800">{selectedNode.job_grade}</span>
                 </div>
@@ -2472,13 +2712,13 @@ export default function OrganisationStructure() {
                   <span className="text-gray-400 block mb-0.5">{t.company}</span>
                   <span className="font-bold text-gray-800">{selectedNode.company}</span>
                 </div>
-                <div className="col-span-2 sm:col-span-1">
+                <div>
                   <span className="text-gray-400 block mb-0.5">{t.directReportingLine}</span>
                   <span className="font-bold text-gray-800">
                     {resolvePositionLabel(selectedNode.direct_reporting_line)}
                   </span>
                 </div>
-                <div className="col-span-2">
+                <div>
                   <span className="text-gray-400 block mb-0.5">{t.lineManager}</span>
                   <span className="font-bold text-gray-800">
                     {resolvePositionLabel(selectedNode.line_manager)}
