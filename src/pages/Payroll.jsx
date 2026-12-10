@@ -1198,42 +1198,37 @@ function PayrollContent() {
       if (deleteTarget.type === 'master') {
         const targetMasterId = String(getFieldValue(deleteTarget.row, MASTER_ID_KEYS, '')).trim();
         if (targetMasterId) {
-          // Deteksi nama kolom Payrol Master ID yang sesuai pada tabel payroll jika tersedia
-          const detailSampleKeys = detailRows.length > 0 ? Object.keys(detailRows[0]) : [];
-          const matchedDetailMasterCol = detailSampleKeys.find((k) =>
-            MASTER_ID_KEYS.some((mk) => mk.toLowerCase().replace(/[\s_-]/g, '') === k.toLowerCase().replace(/[\s_-]/g, ''))
-          );
-          const detailCandidateCols = Array.from(
-            new Set([
-              ...(matchedDetailMasterCol ? [matchedDetailMasterCol] : []),
-              'Payrol Master ID',
-              'Payroll Master ID',
-              'payrol_master_id',
-              'payroll_master_id',
-            ])
-          );
+          // Ambil baris payroll yang ada untuk mendeteksi nama kolom aktual dan menghapus baris yang cocok saja
+          const existingPayroll = await fetchAllRows(DETAIL_TABLE).catch(() => []);
+          const matchingDetailRows = existingPayroll.filter((r) => {
+            const rawVal = getFieldValue(r, MASTER_ID_KEYS, '');
+            return String(rawVal || '').trim().toLowerCase() === targetMasterId.toLowerCase();
+          });
 
-          for (const colName of detailCandidateCols) {
-            const { error: detailDelErr } = await supabase
-              .from(DETAIL_TABLE)
-              .delete()
-              .eq(colName, targetMasterId);
-            if (!detailDelErr) {
-              // Hapus juga baris yang cocok secara case-insensitive bila diperlukan
-              const existingPayroll = await fetchAllRows(DETAIL_TABLE).catch(() => []);
-              const caseMatches = existingPayroll.filter((r) => {
-                const rawVal = getFieldValue(r, MASTER_ID_KEYS, '');
-                return (
-                  String(rawVal || '').trim().toLowerCase() === targetMasterId.toLowerCase() &&
-                  String(rawVal || '').trim() !== targetMasterId
-                );
-              });
-              for (const extraRow of caseMatches) {
-                const extraVal = String(getFieldValue(extraRow, MASTER_ID_KEYS, '')).trim();
-                if (extraVal) {
-                  await supabase.from(DETAIL_TABLE).delete().eq(colName, extraVal);
-                }
-              }
+          for (const detailRow of matchingDetailRows) {
+            const detailPk = detailRow?.id ?? detailRow?.ID;
+            if (detailPk !== undefined && detailPk !== null && String(detailPk).trim() !== '') {
+              const pkKey = Object.prototype.hasOwnProperty.call(detailRow, 'ID') ? 'ID' : 'id';
+              const { error: pkDelErr } = await supabase
+                .from(DETAIL_TABLE)
+                .delete()
+                .eq(pkKey, detailPk);
+              if (pkDelErr) throw pkDelErr;
+              continue;
+            }
+
+            const matchedCol = Object.keys(detailRow || {}).find((k) =>
+              MASTER_ID_KEYS.some(
+                (mk) => mk.toLowerCase().replace(/[\s_-]/g, '') === k.toLowerCase().replace(/[\s_-]/g, '')
+              )
+            );
+            const actualVal = String(getFieldValue(detailRow, MASTER_ID_KEYS, '')).trim();
+            if (matchedCol && actualVal) {
+              const { error: colDelErr } = await supabase
+                .from(DETAIL_TABLE)
+                .delete()
+                .eq(matchedCol, actualVal);
+              if (colDelErr) throw colDelErr;
             }
           }
         }
