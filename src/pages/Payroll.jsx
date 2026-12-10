@@ -934,8 +934,8 @@ function PayrollContent() {
   const [detailError, setDetailError] = useState('');
   const [feedbackMessage, setFeedbackMessage] = useState('');
 
-  // Mode tampilan: 'split' (berdampingan kiri-kanan) atau 'stacked' (atas-bawah / ke bawah)
-  const [viewMode, setViewMode] = useState('split');
+  // Mode tampilan default: 'stacked' (atas-bawah / ke bawah) atau 'split' (berdampingan kiri-kanan)
+  const [viewMode, setViewMode] = useState('stacked');
   const [masterSearch, setMasterSearch] = useState('');
   const [masterStatusFilter, setMasterStatusFilter] = useState('ALL');
   const [detailSearch, setDetailSearch] = useState('');
