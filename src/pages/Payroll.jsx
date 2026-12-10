@@ -571,8 +571,7 @@ const formatColumnHeader = (colKey) => {
 };
 
 const isStatusColumn = (colName) => {
-  const n = normalizeKey(colName);
-  return n === 'status' || n.endsWith('status') || n === 'state' || n === 'paymentstatus';
+  return normalizeKey(colName) === 'status';
 };
 
 const isCurrencyColumn = (colName) => {
@@ -761,10 +760,11 @@ export function Payroll(props) {
     records: 'data',
     prev: 'Sebelumnya',
     next: 'Selanjutnya',
-    colAction: 'Status Pilih',
+    colAction: 'Pilih',
     colDetail: 'Rincian',
     selectedBadge: 'Dipilih',
     selectBtn: 'Pilih',
+    tabAll: 'Semua',
     viewDetailModalTitle: 'Rincian Data Payroll',
     closeBtn: 'Tutup',
     layoutStack: 'Tampilan Atas-Bawah',
@@ -816,6 +816,7 @@ export function Payroll(props) {
     colDetail: 'Details',
     selectedBadge: 'Selected',
     selectBtn: 'Select',
+    tabAll: 'All',
     viewDetailModalTitle: 'Payroll Record Details',
     closeBtn: 'Close',
     layoutStack: 'Stacked View',
@@ -847,6 +848,7 @@ export function Payroll(props) {
   const [masterErrorCode, setMasterErrorCode] = useState('');
   const [masterErrorCustom, setMasterErrorCustom] = useState('');
   const [masterSearch, setMasterSearch] = useState('');
+  const [masterStatusFilter, setMasterStatusFilter] = useState('All');
   const [masterPage, setMasterPage] = useState(1);
 
   // Active selection from Table 1
@@ -860,6 +862,7 @@ export function Payroll(props) {
   const [detailErrorCode, setDetailErrorCode] = useState('');
   const [detailErrorCustom, setDetailErrorCustom] = useState('');
   const [detailSearch, setDetailSearch] = useState('');
+  const [detailStatusFilter, setDetailStatusFilter] = useState('All');
   const [detailPage, setDetailPage] = useState(1);
 
   // UI state (layout mode, row inspector modal, and Add Record modal)
@@ -1056,19 +1059,17 @@ export function Payroll(props) {
         let { data, error } = await supabase
           .from(tableName)
           .select('*')
-          .eq(masterIdCol, targetMasterId)
-          .limit(5000);
+          .eq(masterIdCol, cleanId)
+          .limit(2000);
 
-        if ((error || !data || data.length === 0) && cleanId) {
-          const { data: ilikeData, error: ilikeErr } = await supabase
+        if (!error && (!data || data.length === 0)) {
+          const fallbackRes = await supabase
             .from(tableName)
             .select('*')
             .ilike(masterIdCol, cleanId)
-            .limit(5000);
-
-          if (!ilikeErr && Array.isArray(ilikeData) && ilikeData.length > 0) {
-            data = ilikeData;
-            error = null;
+            .limit(2000);
+          if (!fallbackRes.error && Array.isArray(fallbackRes.data) && fallbackRes.data.length > 0) {
+            data = fallbackRes.data;
           }
         }
 
@@ -1078,10 +1079,9 @@ export function Payroll(props) {
 
         setDetailRows(Array.isArray(data) ? data : []);
       } catch (err) {
-        console.warn('Failed to load payroll details:', err);
+        console.warn('Failed to load payroll detail list:', err);
         setDetailErrorCode('FETCH_ERR');
         setDetailErrorCustom(err?.message || '');
-        setDetailRows([]);
       } finally {
         setIsLoadingDetail(false);
       }
@@ -1089,12 +1089,12 @@ export function Payroll(props) {
     [discoverDetailTable, masterTableName]
   );
 
-  // Initial fetch for Table 1
+  // Initial load for Payroll Master
   useEffect(() => {
     fetchPayrollMaster();
   }, [fetchPayrollMaster]);
 
-  // Fetch Table 2 whenever selectedMasterId changes
+  // Load Payroll Detail list whenever selectedMasterId changes
   useEffect(() => {
     if (selectedMasterId) {
       fetchPayrollDetailsByMasterId(selectedMasterId, masterTableName);
@@ -1103,14 +1103,14 @@ export function Payroll(props) {
     }
   }, [selectedMasterId, masterTableName, fetchPayrollDetailsByMasterId]);
 
-  // Reset pagination when search terms or selection change
+  // Reset pagination when search terms, status filter, or selection change
   useEffect(() => {
     setMasterPage(1);
-  }, [masterSearch]);
+  }, [masterSearch, masterStatusFilter]);
 
   useEffect(() => {
     setDetailPage(1);
-  }, [detailSearch, selectedMasterId]);
+  }, [detailSearch, detailStatusFilter, selectedMasterId]);
 
   // Dynamic columns for Table 1 & Table 2
   const masterColumns = useMemo(
@@ -1123,6 +1123,54 @@ export function Payroll(props) {
     () => extractOrderedColumns(detailRows, detailMasterColKey),
     [detailRows, detailMasterColKey]
   );
+
+  // Detect `status` column and extract unique status values directly from the table's `status` column
+  const masterStatusCol = useMemo(
+    () =>
+      masterColumns.find((col) => isStatusColumn(col)) ||
+      findActualKey(masterRows[0], ['status', 'Status', 'STATUS']) ||
+      'status',
+    [masterColumns, masterRows]
+  );
+
+  const masterStatusCounts = useMemo(() => {
+    const counts = {};
+    masterRows.forEach((row) => {
+      const raw = row?.[masterStatusCol];
+      if (raw !== null && raw !== undefined && String(raw).trim() !== '') {
+        const val = String(raw).trim();
+        counts[val] = (counts[val] || 0) + 1;
+      }
+    });
+    return counts;
+  }, [masterRows, masterStatusCol]);
+
+  const masterStatusOptions = useMemo(() => Object.keys(masterStatusCounts), [masterStatusCounts]);
+
+  const detailStatusCol = useMemo(
+    () =>
+      detailColumns.find((col) => isStatusColumn(col)) ||
+      findActualKey(detailRows[0], ['status', 'Status', 'STATUS']) ||
+      'status',
+    [detailColumns, detailRows]
+  );
+
+  const detailStatusCounts = useMemo(() => {
+    const counts = {};
+    detailRows.forEach((row) => {
+      const raw = row?.[detailStatusCol];
+      if (raw !== null && raw !== undefined && String(raw).trim() !== '') {
+        const val = String(raw).trim();
+        counts[val] = (counts[val] || 0) + 1;
+      }
+    });
+    return counts;
+  }, [detailRows, detailStatusCol]);
+
+  const detailStatusOptions = useMemo(() => {
+    const keys = Object.keys(detailStatusCounts);
+    return keys.length > 0 ? keys : masterStatusOptions;
+  }, [detailStatusCounts, masterStatusOptions]);
 
   // Row selection handler for Table 1
   const handleSelectMasterRow = (row) => {
@@ -1139,6 +1187,7 @@ export function Payroll(props) {
     setSelectedMasterRow(row);
     setSelectedMasterId(rawId);
     setDetailSearch('');
+    setDetailStatusFilter('All');
   };
 
   // Refresh both tables
@@ -1165,6 +1214,8 @@ export function Payroll(props) {
     return [];
   }, [addModalMode, masterColumns, masterIdColName, detailColumns, detailMasterColKey]);
 
+  const activeModalStatusOptions = addModalMode === 'master' ? masterStatusOptions : detailStatusOptions;
+
   // Open Add Payroll Master Modal
   const handleOpenAddMaster = () => {
     const now = new Date();
@@ -1181,7 +1232,7 @@ export function Payroll(props) {
       if (col === masterIdColName) {
         initial[col] = suggestedId;
       } else if (isStatusColumn(col)) {
-        initial[col] = 'Pending';
+        initial[col] = masterStatusOptions[0] || '';
       } else if (col.toLowerCase().includes('date') || col.toLowerCase().includes('tanggal')) {
         initial[col] = now.toISOString().slice(0, 10);
       } else {
@@ -1206,7 +1257,7 @@ export function Payroll(props) {
     const initial = {};
     targetCols.forEach((col) => {
       if (isStatusColumn(col)) {
-        initial[col] = 'Pending';
+        initial[col] = detailStatusOptions[0] || '';
       } else {
         initial[col] = '';
       }
@@ -1324,28 +1375,34 @@ export function Payroll(props) {
     masterErrorCode === 'NOT_FOUND'
       ? t.errMasterNotFound
       : masterErrorCode === 'FETCH_ERR'
-        ? masterErrorCustom || t.errMasterFetch
-        : '';
+      ? masterErrorCustom || t.errMasterFetch
+      : '';
 
   const detailErrorMessage =
     detailErrorCode === 'NOT_FOUND'
       ? t.errDetailNotFound
       : detailErrorCode === 'FETCH_ERR'
-        ? detailErrorCustom || t.errDetailFetch
-        : '';
+      ? detailErrorCustom || t.errDetailFetch
+      : '';
 
-  // Table 1 search & pagination
+  // Table 1 search, status column filter & pagination
   const filteredMasterRows = useMemo(() => {
-    if (!masterSearch.trim()) return masterRows;
-    const q = masterSearch.toLowerCase();
-    return masterRows.filter((row) =>
-      masterColumns.some((col) =>
+    const q = masterSearch.trim().toLowerCase();
+    return masterRows.filter((row) => {
+      if (masterStatusFilter !== 'All') {
+        const rowStatus = String(row?.[masterStatusCol] ?? '').trim();
+        if (rowStatus.toLowerCase() !== masterStatusFilter.toLowerCase()) {
+          return false;
+        }
+      }
+      if (!q) return true;
+      return masterColumns.some((col) =>
         String(row[col] ?? '')
           .toLowerCase()
           .includes(q)
-      )
-    );
-  }, [masterRows, masterColumns, masterSearch]);
+      );
+    });
+  }, [masterRows, masterColumns, masterSearch, masterStatusFilter, masterStatusCol]);
 
   const totalMasterPages = Math.max(1, Math.ceil(filteredMasterRows.length / MASTER_PER_PAGE));
   const paginatedMasterRows = useMemo(() => {
@@ -1353,18 +1410,24 @@ export function Payroll(props) {
     return filteredMasterRows.slice(start, start + MASTER_PER_PAGE);
   }, [filteredMasterRows, masterPage]);
 
-  // Table 2 search & pagination
+  // Table 2 search, status column filter & pagination
   const filteredDetailRows = useMemo(() => {
-    if (!detailSearch.trim()) return detailRows;
-    const q = detailSearch.toLowerCase();
-    return detailRows.filter((row) =>
-      detailColumns.some((col) =>
+    const q = detailSearch.trim().toLowerCase();
+    return detailRows.filter((row) => {
+      if (detailStatusFilter !== 'All') {
+        const rowStatus = String(row?.[detailStatusCol] ?? '').trim();
+        if (rowStatus.toLowerCase() !== detailStatusFilter.toLowerCase()) {
+          return false;
+        }
+      }
+      if (!q) return true;
+      return detailColumns.some((col) =>
         String(row[col] ?? '')
           .toLowerCase()
           .includes(q)
-      )
-    );
-  }, [detailRows, detailColumns, detailSearch]);
+      );
+    });
+  }, [detailRows, detailColumns, detailSearch, detailStatusFilter, detailStatusCol]);
 
   const totalDetailPages = Math.max(1, Math.ceil(filteredDetailRows.length / DETAIL_PER_PAGE));
   const paginatedDetailRows = useMemo(() => {
@@ -1414,32 +1477,6 @@ export function Payroll(props) {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
-            {/* Add Payroll Master Button */}
-            <button
-              type="button"
-              onClick={handleOpenAddMaster}
-              className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold transition flex items-center gap-1.5 shadow-sm cursor-pointer active:scale-95"
-            >
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M12 4v16m8-8H4" />
-              </svg>
-              <span>{t.btnAddMaster}</span>
-            </button>
-
-            {/* Add Detail Record Button (shown when a Payrol Master ID is selected) */}
-            {selectedMasterId !== '' && (
-              <button
-                type="button"
-                onClick={handleOpenAddDetail}
-                className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold transition flex items-center gap-1.5 shadow-sm cursor-pointer active:scale-95"
-              >
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M12 4v16m8-8H4" />
-                </svg>
-                <span>{t.btnAddDetail}</span>
-              </button>
-            )}
-
             {/* Layout Toggle Button (Stacked vs Split View on XL screens) */}
             <button
               type="button"
@@ -1551,6 +1588,37 @@ export function Payroll(props) {
           {masterErrorMessage && (
             <div className="mb-4 p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800">
               {masterErrorMessage}
+            </div>
+          )}
+
+          {/* Dynamic Status Filter Tabs from Table 1 `status` column */}
+          {masterStatusOptions.length > 0 && (
+            <div className="mb-3.5 flex flex-wrap items-center gap-1 bg-slate-100 rounded-xl p-1 w-fit">
+              <button
+                type="button"
+                onClick={() => setMasterStatusFilter('All')}
+                className={`px-3 py-1.5 rounded-lg text-xs transition-all cursor-pointer ${
+                  masterStatusFilter === 'All'
+                    ? 'bg-white text-slate-900 font-bold shadow-xs'
+                    : 'text-slate-600 font-semibold hover:bg-slate-200/60'
+                }`}
+              >
+                {t.tabAll} ({masterRows.length})
+              </button>
+              {masterStatusOptions.map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => setMasterStatusFilter(st)}
+                  className={`px-3 py-1.5 rounded-lg text-xs transition-all cursor-pointer ${
+                    masterStatusFilter === st
+                      ? 'bg-white text-slate-900 font-bold shadow-xs'
+                      : 'text-slate-600 font-semibold hover:bg-slate-200/60'
+                  }`}
+                >
+                  {st} ({masterStatusCounts[st] || 0})
+                </button>
+              ))}
             </div>
           )}
 
@@ -1736,12 +1804,13 @@ export function Payroll(props) {
                 <button
                   type="button"
                   onClick={handleOpenAddDetail}
-                  className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold whitespace-nowrap transition flex items-center gap-1 shadow-xs cursor-pointer"
+                  className="px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-bold whitespace-nowrap transition flex items-center gap-1 cursor-pointer"
+                  title={t.btnAddDetail}
                 >
                   <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M12 4v16m8-8H4" />
                   </svg>
-                  <span>{t.btnAddDetail}</span>
+                  <span>{t.btnAddShort}</span>
                 </button>
 
                 <button
@@ -1750,6 +1819,7 @@ export function Payroll(props) {
                     setSelectedMasterRow(null);
                     setSelectedMasterId('');
                     setDetailRows([]);
+                    setDetailStatusFilter('All');
                   }}
                   className="px-3 py-1.5 rounded-xl border border-gray-200 hover:bg-gray-50 text-xs font-semibold text-gray-600 whitespace-nowrap transition cursor-pointer"
                 >
@@ -1775,6 +1845,37 @@ export function Payroll(props) {
                     {renderFormattedCell(col, selectedMasterRow[col], col === masterIdColName, currentLang)}
                   </span>
                 </div>
+              ))}
+            </div>
+          )}
+
+          {/* Dynamic Status Filter Tabs from Table 2 `status` column */}
+          {selectedMasterId !== '' && Object.keys(detailStatusCounts).length > 0 && (
+            <div className="mb-3.5 flex flex-wrap items-center gap-1 bg-slate-100 rounded-xl p-1 w-fit">
+              <button
+                type="button"
+                onClick={() => setDetailStatusFilter('All')}
+                className={`px-3 py-1.5 rounded-lg text-xs transition-all cursor-pointer ${
+                  detailStatusFilter === 'All'
+                    ? 'bg-white text-slate-900 font-bold shadow-xs'
+                    : 'text-slate-600 font-semibold hover:bg-slate-200/60'
+                }`}
+              >
+                {t.tabAll} ({detailRows.length})
+              </button>
+              {Object.keys(detailStatusCounts).map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => setDetailStatusFilter(st)}
+                  className={`px-3 py-1.5 rounded-lg text-xs transition-all cursor-pointer ${
+                    detailStatusFilter === st
+                      ? 'bg-white text-slate-900 font-bold shadow-xs'
+                      : 'text-slate-600 font-semibold hover:bg-slate-200/60'
+                  }`}
+                >
+                  {st} ({detailStatusCounts[st] || 0})
+                </button>
               ))}
             </div>
           )}
@@ -1993,19 +2094,19 @@ export function Payroll(props) {
                           {isPrimaryMasterId && <span className="text-rose-500 ml-0.5">*</span>}
                         </label>
 
-                        {isStatus ? (
+                        {isStatus && activeModalStatusOptions.length > 0 ? (
                           <select
-                            value={addFormData[col] ?? 'Pending'}
+                            value={addFormData[col] ?? activeModalStatusOptions[0] ?? ''}
                             onChange={(e) =>
                               setAddFormData((prev) => ({ ...prev, [col]: e.target.value }))
                             }
                             className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs focus:ring-2 focus:ring-blue-500 outline-none"
                           >
-                            <option value="Pending">Pending</option>
-                            <option value="Draft">Draft</option>
-                            <option value="Approved">Approved</option>
-                            <option value="Paid">Paid</option>
-                            <option value="Cancelled">Cancelled</option>
+                            {activeModalStatusOptions.map((statusVal) => (
+                              <option key={statusVal} value={statusVal}>
+                                {statusVal}
+                              </option>
+                            ))}
                           </select>
                         ) : (
                           <input
