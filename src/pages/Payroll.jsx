@@ -1198,8 +1198,46 @@ function PayrollContent() {
       if (deleteTarget.type === 'master') {
         const targetMasterId = String(getFieldValue(deleteTarget.row, MASTER_ID_KEYS, '')).trim();
         if (targetMasterId) {
-          await supabase.from(DETAIL_TABLE).delete().eq('Payrol Master ID', targetMasterId);
+          // Deteksi nama kolom Payrol Master ID yang sesuai pada tabel payroll jika tersedia
+          const detailSampleKeys = detailRows.length > 0 ? Object.keys(detailRows[0]) : [];
+          const matchedDetailMasterCol = detailSampleKeys.find((k) =>
+            MASTER_ID_KEYS.some((mk) => mk.toLowerCase().replace(/[\s_-]/g, '') === k.toLowerCase().replace(/[\s_-]/g, ''))
+          );
+          const detailCandidateCols = Array.from(
+            new Set([
+              ...(matchedDetailMasterCol ? [matchedDetailMasterCol] : []),
+              'Payrol Master ID',
+              'Payroll Master ID',
+              'payrol_master_id',
+              'payroll_master_id',
+            ])
+          );
+
+          for (const colName of detailCandidateCols) {
+            const { error: detailDelErr } = await supabase
+              .from(DETAIL_TABLE)
+              .delete()
+              .eq(colName, targetMasterId);
+            if (!detailDelErr) {
+              // Hapus juga baris yang cocok secara case-insensitive bila diperlukan
+              const existingPayroll = await fetchAllRows(DETAIL_TABLE).catch(() => []);
+              const caseMatches = existingPayroll.filter((r) => {
+                const rawVal = getFieldValue(r, MASTER_ID_KEYS, '');
+                return (
+                  String(rawVal || '').trim().toLowerCase() === targetMasterId.toLowerCase() &&
+                  String(rawVal || '').trim() !== targetMasterId
+                );
+              });
+              for (const extraRow of caseMatches) {
+                const extraVal = String(getFieldValue(extraRow, MASTER_ID_KEYS, '')).trim();
+                if (extraVal) {
+                  await supabase.from(DETAIL_TABLE).delete().eq(colName, extraVal);
+                }
+              }
+            }
+          }
         }
+
         const rowId = deleteTarget.row?.id ?? deleteTarget.row?.ID;
         if (rowId !== undefined && rowId !== null) {
           const { error } = await supabase.from(MASTER_TABLE).delete().eq('id', rowId);
@@ -1208,8 +1246,9 @@ function PayrollContent() {
           const { error } = await supabase.from(MASTER_TABLE).delete().eq('Payrol Master ID', targetMasterId);
           if (error) throw error;
         }
-        setFeedbackMessage(`Deleted Payroll Master ${targetMasterId || ''}.`);
+        setFeedbackMessage(`Deleted Payroll Master ${targetMasterId || ''} and all matching payroll records.`);
         await loadMasterData('');
+        await loadDetailData('');
       } else if (deleteTarget.type === 'detail') {
         const rowId = deleteTarget.row?.id ?? deleteTarget.row?.ID;
         const payId = getFieldValue(deleteTarget.row, ['payroll id', 'Payroll ID', 'payroll_id'], '');
