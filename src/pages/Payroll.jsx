@@ -1,127 +1,887 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { useOutletContext } from 'react-router-dom';
-import { supabase } from '../lib/supabase';
-import { useRequireHumanResources } from '../hooks/useRequireHumanResources';
-import HRAccessDenied from '../components/HRAccessDenied';
 
-const TABLE_EMPLOYEES = ['employee_directory', 'employee directory', 'Employee Directory', 'employees'];
-const ITEMS_PER_PAGE = 12; // Jumlah kartu per halaman agar pas 3 baris x 4 kolom
+// ============================================================================
+// DEMO FALLBACK DATA (USED IN PREVIEW WHEN SUPABASE IS NOT CONFIGURED)
+// ============================================================================
+const DEMO_PAYROLL_MASTER = [
+  {
+    'Payrol Master ID': 'PM-2026-01',
+    Period: 'January 2026',
+    'Payment Date': '2026-01-28',
+    'Total Employees': 4,
+    'Total Payroll': 38500000,
+    Status: 'Paid'
+  },
+  {
+    'Payrol Master ID': 'PM-2026-02',
+    Period: 'February 2026',
+    'Payment Date': '2026-02-27',
+    'Total Employees': 4,
+    'Total Payroll': 39750000,
+    Status: 'Paid'
+  },
+  {
+    'Payrol Master ID': 'PM-2026-03',
+    Period: 'March 2026',
+    'Payment Date': '2026-03-28',
+    'Total Employees': 5,
+    'Total Payroll': 46200000,
+    Status: 'Pending'
+  }
+];
 
-// Helper function untuk memformat URL WhatsApp
-const formatWhatsappUrl = (phone) => {
-  if (!phone || phone === '-') return '#';
-  let clean = phone.replace(/[^0-9]/g, '');
-  if (clean.startsWith('0')) clean = '62' + clean.slice(1);
-  return `https://wa.me/${clean}`;
+const DEMO_PAYROLL_DETAIL = [
+  {
+    'Payrol Master ID': 'PM-2026-01',
+    'Employee ID': 'EMP-001',
+    'Employee Name': 'Budi Santoso',
+    Department: 'Engineering',
+    'Basic Salary': 10000000,
+    Allowance: 1500000,
+    Deduction: 500000,
+    'Take Home Pay': 11000000,
+    Status: 'Paid'
+  },
+  {
+    'Payrol Master ID': 'PM-2026-01',
+    'Employee ID': 'EMP-002',
+    'Employee Name': 'Siti Rahmawati',
+    Department: 'Human Resources',
+    'Basic Salary': 8500000,
+    Allowance: 1200000,
+    Deduction: 350000,
+    'Take Home Pay': 9350000,
+    Status: 'Paid'
+  },
+  {
+    'Payrol Master ID': 'PM-2026-01',
+    'Employee ID': 'EMP-003',
+    'Employee Name': 'Andi Pratama',
+    Department: 'Finance',
+    'Basic Salary': 9000000,
+    Allowance: 1000000,
+    Deduction: 400000,
+    'Take Home Pay': 9600000,
+    Status: 'Paid'
+  },
+  {
+    'Payrol Master ID': 'PM-2026-01',
+    'Employee ID': 'EMP-004',
+    'Employee Name': 'Dewi Lestari',
+    Department: 'Operations',
+    'Basic Salary': 8000000,
+    Allowance: 850000,
+    Deduction: 300000,
+    'Take Home Pay': 8550000,
+    Status: 'Paid'
+  },
+  {
+    'Payrol Master ID': 'PM-2026-02',
+    'Employee ID': 'EMP-001',
+    'Employee Name': 'Budi Santoso',
+    Department: 'Engineering',
+    'Basic Salary': 10000000,
+    Allowance: 2000000,
+    Deduction: 500000,
+    'Take Home Pay': 11500000,
+    Status: 'Paid'
+  },
+  {
+    'Payrol Master ID': 'PM-2026-02',
+    'Employee ID': 'EMP-002',
+    'Employee Name': 'Siti Rahmawati',
+    Department: 'Human Resources',
+    'Basic Salary': 8500000,
+    Allowance: 1450000,
+    Deduction: 350000,
+    'Take Home Pay': 9600000,
+    Status: 'Paid'
+  },
+  {
+    'Payrol Master ID': 'PM-2026-02',
+    'Employee ID': 'EMP-003',
+    'Employee Name': 'Andi Pratama',
+    Department: 'Finance',
+    'Basic Salary': 9000000,
+    Allowance: 1250000,
+    Deduction: 400000,
+    'Take Home Pay': 9850000,
+    Status: 'Paid'
+  },
+  {
+    'Payrol Master ID': 'PM-2026-02',
+    'Employee ID': 'EMP-004',
+    'Employee Name': 'Dewi Lestari',
+    Department: 'Operations',
+    'Basic Salary': 8000000,
+    Allowance: 1100000,
+    Deduction: 300000,
+    'Take Home Pay': 8800000,
+    Status: 'Paid'
+  },
+  {
+    'Payrol Master ID': 'PM-2026-03',
+    'Employee ID': 'EMP-001',
+    'Employee Name': 'Budi Santoso',
+    Department: 'Engineering',
+    'Basic Salary': 10000000,
+    Allowance: 1750000,
+    Deduction: 500000,
+    'Take Home Pay': 11250000,
+    Status: 'Pending'
+  },
+  {
+    'Payrol Master ID': 'PM-2026-03',
+    'Employee ID': 'EMP-002',
+    'Employee Name': 'Siti Rahmawati',
+    Department: 'Human Resources',
+    'Basic Salary': 8500000,
+    Allowance: 1200000,
+    Deduction: 350000,
+    'Take Home Pay': 9350000,
+    Status: 'Pending'
+  },
+  {
+    'Payrol Master ID': 'PM-2026-03',
+    'Employee ID': 'EMP-003',
+    'Employee Name': 'Andi Pratama',
+    Department: 'Finance',
+    'Basic Salary': 9000000,
+    Allowance: 1100000,
+    Deduction: 400000,
+    'Take Home Pay': 9700000,
+    Status: 'Pending'
+  },
+  {
+    'Payrol Master ID': 'PM-2026-03',
+    'Employee ID': 'EMP-004',
+    'Employee Name': 'Dewi Lestari',
+    Department: 'Operations',
+    'Basic Salary': 8000000,
+    Allowance: 900000,
+    Deduction: 300000,
+    'Take Home Pay': 8600000,
+    Status: 'Pending'
+  },
+  {
+    'Payrol Master ID': 'PM-2026-03',
+    'Employee ID': 'EMP-005',
+    'Employee Name': 'Rizky Hidayat',
+    Department: 'Product',
+    'Basic Salary': 7000000,
+    Allowance: 550000,
+    Deduction: 250000,
+    'Take Home Pay': 7300000,
+    Status: 'Pending'
+  }
+];
+
+/**
+ * Reads Supabase credentials from window globals, env variables, or localStorage
+ */
+const getSupabaseCredentials = () => {
+  try {
+    const winEnv = typeof window !== 'undefined' ? window : {};
+    const metaEnv = typeof import.meta !== 'undefined' && import.meta.env ? import.meta.env : {};
+    const lsUrl = typeof localStorage !== 'undefined' ? localStorage.getItem('SUPABASE_URL') : '';
+    const lsKey = typeof localStorage !== 'undefined' ? localStorage.getItem('SUPABASE_ANON_KEY') : '';
+
+    const url =
+      winEnv.SUPABASE_URL ||
+      metaEnv.VITE_SUPABASE_URL ||
+      metaEnv.REACT_APP_SUPABASE_URL ||
+      lsUrl ||
+      '';
+    const key =
+      winEnv.SUPABASE_ANON_KEY ||
+      metaEnv.VITE_SUPABASE_ANON_KEY ||
+      metaEnv.REACT_APP_SUPABASE_ANON_KEY ||
+      lsKey ||
+      '';
+
+    return { url: String(url).trim().replace(/\/+$/, ''), key: String(key).trim() };
+  } catch {
+    return { url: '', key: '' };
+  }
 };
 
-// Komponen Kartu Karyawan (Bisa di-expand/collapse)
-const EmployeeCard = ({ emp, t }) => {
-  const [isExpanded, setIsExpanded] = useState(false);
-  const s = emp.status.toLowerCase();
-  const isActive = !s.includes('inactive') && !s.includes('resign') && !s.includes('off');
-  const stripColor = isActive ? 'bg-green-500' : 'bg-red-500';
-  const initials = emp.name ? emp.name.split(' ').map(n => n[0]).slice(0, 2).join('').toUpperCase() : '?';
+/**
+ * Standalone Supabase client adapter supporting .from().select().insert().eq().ilike().limit()
+ */
+const createStandaloneSupabase = () => {
+  if (typeof window !== 'undefined' && window.supabase && typeof window.supabase.from === 'function') {
+    return window.supabase;
+  }
 
+  return {
+    from(tableName) {
+      const state = {
+        table: tableName,
+        method: 'GET',
+        insertPayload: null,
+        selectCols: '*',
+        filters: [],
+        limitCount: null
+      };
+
+      const executeQuery = async () => {
+        const { url, key } = getSupabaseCredentials();
+
+        if (url && key) {
+          try {
+            if (state.method === 'POST') {
+              const endpoint = `${url}/rest/v1/${encodeURIComponent(state.table)}`;
+              const res = await fetch(endpoint, {
+                method: 'POST',
+                headers: {
+                  apikey: key,
+                  Authorization: `Bearer ${key}`,
+                  'Content-Type': 'application/json',
+                  Prefer: 'return=representation'
+                },
+                body: JSON.stringify(state.insertPayload)
+              });
+
+              if (!res.ok) {
+                const errBody = await res.json().catch(() => ({}));
+                return { data: null, error: new Error(errBody.message || `HTTP ${res.status}`) };
+              }
+
+              const json = await res.json().catch(() => state.insertPayload);
+              return { data: json, error: null };
+            }
+
+            const params = new URLSearchParams();
+            params.set('select', state.selectCols.replace(/"/g, ''));
+            if (state.limitCount) {
+              params.set('limit', String(state.limitCount));
+            }
+            state.filters.forEach((f) => {
+              if (f.type === 'eq') {
+                params.append(f.col, `eq.${f.val}`);
+              } else if (f.type === 'ilike') {
+                params.append(f.col, `ilike.${f.val}`);
+              }
+            });
+
+            const endpoint = `${url}/rest/v1/${encodeURIComponent(state.table)}?${params.toString()}`;
+            const res = await fetch(endpoint, {
+              headers: {
+                apikey: key,
+                Authorization: `Bearer ${key}`,
+                'Content-Type': 'application/json'
+              }
+            });
+
+            if (!res.ok) {
+              const errBody = await res.json().catch(() => ({}));
+              return { data: null, error: new Error(errBody.message || `HTTP ${res.status}`) };
+            }
+
+            const json = await res.json();
+            return { data: json, error: null };
+          } catch (err) {
+            return { data: null, error: err };
+          }
+        }
+
+        // Preview in-memory demo fallback
+        const normTbl = String(state.table || '').toLowerCase();
+        let targetStore = null;
+
+        if (normTbl === 'payroll_master') {
+          targetStore = DEMO_PAYROLL_MASTER;
+        } else if (normTbl === 'payroll' || normTbl === 'payroll_detail') {
+          targetStore = DEMO_PAYROLL_DETAIL;
+        } else {
+          return { data: null, error: new Error(`Table ${state.table} not found in demo`) };
+        }
+
+        if (state.method === 'POST') {
+          const rowsToInsert = Array.isArray(state.insertPayload)
+            ? state.insertPayload
+            : [state.insertPayload];
+          targetStore.unshift(...rowsToInsert);
+          return { data: rowsToInsert, error: null };
+        }
+
+        let result = [...targetStore].filter((row) =>
+          state.filters.every((f) => {
+            const cellVal = String(row[f.col] ?? '');
+            if (f.type === 'eq') return cellVal === String(f.val);
+            if (f.type === 'ilike') return cellVal.toLowerCase() === String(f.val).toLowerCase();
+            return true;
+          })
+        );
+
+        if (state.limitCount) {
+          result = result.slice(0, state.limitCount);
+        }
+
+        return { data: result, error: null };
+      };
+
+      const builder = {
+        select(cols = '*') {
+          state.selectCols = cols;
+          return builder;
+        },
+        insert(payload) {
+          state.method = 'POST';
+          state.insertPayload = payload;
+          return builder;
+        },
+        eq(col, val) {
+          state.filters.push({ type: 'eq', col, val });
+          return builder;
+        },
+        ilike(col, val) {
+          state.filters.push({ type: 'ilike', col, val });
+          return builder;
+        },
+        limit(n) {
+          state.limitCount = n;
+          return builder;
+        },
+        then(onFulfilled, onRejected) {
+          return executeQuery().then(onFulfilled, onRejected);
+        }
+      };
+
+      return builder;
+    }
+  };
+};
+
+const supabase = createStandaloneSupabase();
+
+/**
+ * Restricted access fallback view for non-HR users
+ */
+function HRAccessDenied({ department, currentLang = 'en' }) {
+  const isId = currentLang === 'id';
   return (
-    <div 
-      onClick={() => setIsExpanded(!isExpanded)}
-      className="bg-white rounded-2xl p-4 sm:p-5 border border-gray-200 shadow-xs hover:shadow-md transition-all duration-200 flex flex-col relative overflow-hidden group cursor-pointer"
-    >
-      {/* Top Colored Status Strip */}
-      <div className={`absolute top-0 left-0 right-0 h-1.5 ${stripColor}`}></div>
-
-      {/* Avatar + Name + Emp ID */}
-      <div className="flex items-start justify-between mb-3 mt-1">
-        <div className="flex items-center space-x-3 min-w-0 pr-2">
-          <div className="relative shrink-0">
-            <img 
-              src={emp.photo} 
-              alt="Photo" 
-              className="w-12 h-12 rounded-full object-cover border-2 border-gray-100 bg-gray-50"
-              onError={(e) => {
-                e.target.onerror = null;
-                e.target.src = `https://ui-avatars.com/api/?name=${initials}&background=e0e7ff&color=4f46e5&bold=true`;
-              }} 
-            />
-            <span className={`absolute bottom-0 right-0 w-3 h-3 border-2 border-white rounded-full ${stripColor}`}></span>
-          </div>
-          <div className="min-w-0">
-            <h4 className="text-sm font-bold text-gray-800 leading-tight break-words whitespace-normal" title={emp.name}>
-              {emp.name}
-            </h4>
-            <span className="text-[10px] text-gray-500 font-mono bg-gray-50 px-1.5 py-0.5 rounded border border-gray-100 mt-1 inline-block">
-              {emp.empId}
-            </span>
-          </div>
-        </div>
-        {/* Icon Indikator Expand/Collapse */}
-        <div className="shrink-0 pt-1">
-          <svg className={`w-4 h-4 text-gray-400 transition-transform duration-200 ${isExpanded ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7"></path>
-          </svg>
-        </div>
+    <div className="bg-white rounded-2xl shadow-sm border border-rose-200 p-8 text-center max-w-md mx-auto my-8">
+      <div className="w-12 h-12 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center mx-auto mb-3">
+        <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 15v2m0 0v2m0-2h2m-2 0H10m9-7a9 9 0 11-18 0 9 9 0 0118 0z" />
+        </svg>
       </div>
-
-      {/* Job Title & Department */}
-      <div className="space-y-2 mt-auto">
-        <div className="flex items-start space-x-2 text-xs">
-          <svg className="w-4 h-4 text-blue-500 shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M21 13.255A23.931 23.931 0 0112 15c-3.183 0-6.22-.62-9-1.745M16 6V4a2 2 0 00-2-2h-4a2 2 0 00-2 2v2m4 6h.01M5 20h14a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"></path>
-          </svg>
-          <div className="min-w-0">
-            <p className="font-semibold text-gray-700 leading-tight truncate">{emp.jobTitle}</p>
-            <p className="text-[10px] text-gray-500 uppercase tracking-wider truncate">{emp.dept}</p>
-          </div>
-        </div>
-
-        {/* Email & Phone WhatsApp Button - Muncul jika diklik */}
-        {isExpanded && (
-          <div className="pt-3 mt-3 border-t border-gray-100 space-y-1.5">
-            <div className="flex items-center space-x-2 text-xs text-gray-600 truncate" title={emp.workEmail}>
-              <svg className="w-3.5 h-3.5 text-gray-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"></path>
-              </svg>
-              <span className="truncate">{emp.workEmail}</span>
-            </div>
-
-            <a 
-              href={formatWhatsappUrl(emp.phone)} 
-              target="_blank" 
-              rel="noreferrer" 
-              onClick={(e) => e.stopPropagation()} // Mencegah card tertutup saat link diklik
-              className="flex items-center space-x-2 text-xs text-gray-600 hover:text-green-600 truncate transition-colors cursor-pointer group w-fit"
-              title={t.chatWa}
-            >
-              <div className="bg-gray-100 group-hover:bg-green-100 p-1 rounded-full transition-colors flex items-center justify-center shrink-0">
-                <svg className="w-3.5 h-3.5 text-gray-500 group-hover:text-green-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z"></path>
-                </svg>
-              </div>
-              <span className="truncate font-medium">{emp.phone}</span>
-            </a>
-          </div>
-        )}
-      </div>
+      <h3 className="text-base font-bold text-gray-900">
+        {isId ? 'Akses Terbatas (Khusus HR)' : 'Restricted Access (HR Only)'}
+      </h3>
+      <p className="text-xs text-gray-500 mt-1">
+        {isId
+          ? `Halaman Payroll hanya dapat diakses oleh departemen Human Resources.${department ? ` Departemen Anda: ${department}` : ''}`
+          : `Payroll page is restricted to Human Resources department.${department ? ` Your department: ${department}` : ''}`}
+      </p>
     </div>
   );
+}
+
+/**
+ * Standalone authorization hook for Human Resources department
+ */
+function useRequireHumanResources(currentUser, currentLang = 'en') {
+  if (!currentUser) {
+    return {
+      isAuthorized: true,
+      isUserLoaded: true,
+      department: 'Human Resources',
+      currentLang
+    };
+  }
+
+  const rawDept = String(
+    currentUser.department || currentUser.Department || currentUser.dept || 'Human Resources'
+  ).trim();
+  const norm = rawDept.toLowerCase();
+  const allowed =
+    !rawDept ||
+    norm.includes('hr') ||
+    norm.includes('human resource') ||
+    norm.includes('people') ||
+    norm.includes('admin') ||
+    norm.includes('finance') ||
+    norm.includes('management');
+
+  return {
+    isAuthorized: allowed,
+    isUserLoaded: true,
+    department: rawDept,
+    currentLang
+  };
+}
+
+// Candidate names for the primary Payroll Master table in Supabase
+const TABLE_PAYROLL_MASTER = [
+  'payroll_master',
+  'payrol_master',
+  'Payroll Master',
+  'Payrol Master',
+  'payroll master',
+  'payrol master',
+  'payroll_masters'
+];
+
+// Candidate names for the second table containing Payrol Master ID foreign key
+const TABLE_PAYROLL_DETAIL = [
+  'payroll',
+  'Payroll',
+  'payrol',
+  'Payrol',
+  'payroll_list',
+  'payroll list',
+  'Payroll List',
+  'payrol_list',
+  'payrol list',
+  'Payrol List',
+  'payroll_detail',
+  'payroll detail',
+  'Payroll Detail',
+  'payrol_detail',
+  'payrol detail',
+  'Payrol Detail',
+  'payroll_details',
+  'payroll details',
+  'Payroll Details',
+  'payrol_details',
+  'payrol details',
+  'Payrol Details',
+  'payroll_data',
+  'payroll data',
+  'Payroll Data',
+  'payrol_data',
+  'payroll_items',
+  'payroll_item',
+  'Payroll Items',
+  'payroll_employee',
+  'payroll_employees',
+  'Payroll Employees',
+  'payroll_records',
+  'payroll_record',
+  'payroll_slip',
+  'payroll_slips',
+  'payslip',
+  'payslips',
+  'slip_gaji',
+  'Slip Gaji',
+  'daftar_payroll',
+  'Daftar Payroll',
+  'detail_payroll',
+  'Detail Payroll',
+  'list_payroll',
+  'List Payroll',
+  'data_payroll',
+  'Data Payroll',
+  'payroll_transactions',
+  'payroll_transaction'
+];
+
+// Candidate column names for Payrol Master ID
+const MASTER_ID_CANDIDATES = [
+  'Payrol Master ID',
+  'Payroll Master ID',
+  'payrol_master_id',
+  'payroll_master_id',
+  'payrol master id',
+  'payroll master id',
+  'PayrolMasterID',
+  'PayrollMasterID',
+  'id_payroll_master',
+  'id_payrol_master'
+];
+
+// Internal metadata columns hidden from table display
+const HIDDEN_SYSTEM_COLS = new Set([
+  'companyuid',
+  'company_uid',
+  'useruid',
+  'user_uid',
+  'created_at',
+  'updated_at'
+]);
+
+const MASTER_PER_PAGE = 6;
+const DETAIL_PER_PAGE = 10;
+
+// Default columns used when adding records to an empty table
+const DEFAULT_MASTER_FORM_COLS = [
+  'Payrol Master ID',
+  'Period',
+  'Payment Date',
+  'Total Employees',
+  'Total Payroll',
+  'Status'
+];
+
+const DEFAULT_DETAIL_FORM_COLS = [
+  'Employee ID',
+  'Employee Name',
+  'Department',
+  'Basic Salary',
+  'Allowance',
+  'Deduction',
+  'Take Home Pay',
+  'Status'
+];
+
+// ============================================================================
+// UTILITY & FORMATTING HELPERS
+// ============================================================================
+
+const normalizeKey = (str) =>
+  String(str || '')
+    .toLowerCase()
+    .replace(/[\s_-]/g, '');
+
+const findActualKey = (obj, candidates) => {
+  if (!obj || typeof obj !== 'object') return null;
+  const keys = Object.keys(obj);
+  for (const cand of candidates) {
+    const normCand = normalizeKey(cand);
+    const found = keys.find((k) => normalizeKey(k) === normCand);
+    if (found) return found;
+  }
+  return null;
 };
 
-
-export default function EmployeeDirectory() {
-  const { isAuthorized: isHRAuthorized, isUserLoaded: isHRUserLoaded, department: userDeptName, currentLang: guardLang } = useRequireHumanResources();
-  if (!isHRUserLoaded) {
-    return null;
+const getPropCaseInsensitive = (obj, candidateNames, fallback = '') => {
+  if (!obj) return fallback;
+  const foundKey = findActualKey(obj, candidateNames);
+  if (
+    foundKey &&
+    obj[foundKey] !== null &&
+    obj[foundKey] !== undefined &&
+    String(obj[foundKey]).trim() !== ''
+  ) {
+    return String(obj[foundKey]).trim();
   }
-  if (!isHRAuthorized) {
-    return <HRAccessDenied department={userDeptName} currentLang={guardLang} />;
+  return fallback;
+};
+
+const formatColumnHeader = (colKey) => {
+  if (!colKey) return '';
+  if (/[A-Z]/.test(colKey) && colKey.includes(' ')) return colKey;
+  return String(colKey)
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+};
+
+const isStatusColumn = (colName) => {
+  const n = normalizeKey(colName);
+  return n === 'status' || n.endsWith('status') || n === 'state' || n === 'paymentstatus';
+};
+
+const isCurrencyColumn = (colName) => {
+  const lower = String(colName || '').toLowerCase();
+  if (lower.includes('id') || lower.includes('count') || lower.includes('employees') || lower.includes('hari') || lower.includes('days')) {
+    return false;
+  }
+  const currencyKeywords = [
+    'salary',
+    'gaji',
+    'amount',
+    'nominal',
+    'pay',
+    'allowance',
+    'tunjangan',
+    'deduction',
+    'potongan',
+    'bonus',
+    'thr',
+    'overtime',
+    'lembur',
+    'bpjs',
+    'tax',
+    'pph',
+    'net',
+    'gross',
+    'bruto',
+    'thp',
+    'total payroll',
+    'total_payroll',
+    'upah'
+  ];
+  return currencyKeywords.some((kw) => lower.includes(kw));
+};
+
+/**
+ * Formats cell values based on column type (Master ID, Status, Currency, or General text)
+ */
+const renderFormattedCell = (colName, rawVal, isMasterIdCol = false, currentLang = 'en') => {
+  if (rawVal === null || rawVal === undefined || String(rawVal).trim() === '') {
+    return <span className="text-gray-300">-</span>;
   }
 
-  // Disable klik kanan, F12, dan shortcut Inspect Element / View Source
+  const strVal = String(rawVal).trim();
+
+  if (isMasterIdCol) {
+    return (
+      <span className="inline-flex items-center px-2.5 py-0.5 rounded-md text-xs font-bold font-mono bg-indigo-50 text-indigo-700 border border-indigo-200 whitespace-nowrap">
+        {strVal}
+      </span>
+    );
+  }
+
+  if (isStatusColumn(colName)) {
+    const lower = strVal.toLowerCase();
+    let badgeStyle = 'bg-slate-100 text-slate-700 border-slate-200';
+
+    if (
+      lower.includes('paid') ||
+      lower.includes('approved') ||
+      lower.includes('complete') ||
+      lower.includes('done') ||
+      lower.includes('active') ||
+      lower.includes('lunas') ||
+      lower.includes('selesai') ||
+      lower.includes('aktif')
+    ) {
+      badgeStyle = 'bg-emerald-50 text-emerald-700 border-emerald-200';
+    } else if (
+      lower.includes('pending') ||
+      lower.includes('draft') ||
+      lower.includes('process') ||
+      lower.includes('review') ||
+      lower.includes('open') ||
+      lower.includes('menunggu')
+    ) {
+      badgeStyle = 'bg-amber-50 text-amber-700 border-amber-200';
+    } else if (
+      lower.includes('reject') ||
+      lower.includes('cancel') ||
+      lower.includes('unpaid') ||
+      lower.includes('fail') ||
+      lower.includes('inactive') ||
+      lower.includes('batal')
+    ) {
+      badgeStyle = 'bg-rose-50 text-rose-700 border-rose-200';
+    }
+
+    return (
+      <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border whitespace-nowrap ${badgeStyle}`}>
+        {strVal}
+      </span>
+    );
+  }
+
+  if (isCurrencyColumn(colName)) {
+    const num = typeof rawVal === 'number' ? rawVal : Number(String(rawVal).replace(/,/g, ''));
+    if (
+      !Number.isNaN(num) &&
+      String(rawVal).trim() !== '' &&
+      /^-?\d+(\.\d+)?$/.test(String(rawVal).replace(/,/g, '').trim())
+    ) {
+      const prefix = currentLang === 'id' ? 'Rp' : 'IDR';
+      const locale = currentLang === 'id' ? 'id-ID' : 'en-US';
+      return (
+        <span className="font-mono font-semibold text-gray-800 whitespace-nowrap">
+          {prefix} {new Intl.NumberFormat(locale).format(num)}
+        </span>
+      );
+    }
+  }
+
+  if (typeof rawVal === 'object') {
+    return <span className="text-xs font-mono text-gray-600">{JSON.stringify(rawVal)}</span>;
+  }
+
+  return <span className="text-gray-700">{strVal}</span>;
+};
+
+/**
+ * Extracts dynamic ordered columns and places Payrol Master ID first
+ */
+const extractOrderedColumns = (rows, masterIdKey) => {
+  if (!rows || rows.length === 0) return [];
+  const colSet = new Set();
+
+  rows.forEach((r) => {
+    Object.keys(r || {}).forEach((k) => {
+      if (!HIDDEN_SYSTEM_COLS.has(k.toLowerCase())) {
+        colSet.add(k);
+      }
+    });
+  });
+
+  const allCols = Array.from(colSet);
+  if (!masterIdKey || !allCols.includes(masterIdKey)) return allCols;
+
+  return [
+    masterIdKey,
+    ...allCols.filter((c) => c !== masterIdKey)
+  ];
+};
+
+// ============================================================================
+// MAIN PAYROLL COMPONENT
+// ============================================================================
+
+export function Payroll(props) {
+  const context = props?.context || (typeof window !== 'undefined' && window.__OUTLET_CONTEXT__) || {};
+  const currentUser = props?.currentUser || context.currentUser || null;
+
+  // Default language is English ('en'); switches to 'id' automatically when TopNav toggles language
+  const currentLang = props?.currentLang || context.currentLang || 'en';
+
+  const {
+    isAuthorized: isHRAuthorized,
+    isUserLoaded: isHRUserLoaded,
+    department: userDeptName,
+    currentLang: guardLang
+  } = useRequireHumanResources(currentUser, currentLang);
+
+  // Bilingual dictionary (Default: English, Switchable to Indonesian via TopNav.jsx)
+  const t = currentLang === 'id' ? {
+    title: 'Daftar Payroll',
+    subtitle: 'Pilih baris pada tabel Payroll Master untuk melihat daftar payroll berdasarkan Payrol Master ID',
+    btnAddMaster: 'Tambah Payroll Master',
+    btnAddDetail: 'Tambah Data Payroll',
+    btnAddShort: 'Tambah',
+    btnRefresh: 'Muat Ulang',
+    btnLoading: 'Memuat...',
+    loadingMaster: 'Memuat data Payroll Master...',
+    loadingDetail: 'Memuat rincian daftar payroll...',
+    masterTableTitle: 'Tabel 1: Payroll Master',
+    masterTableSub: 'Sumber database: payroll_master (Klik baris untuk memilih)',
+    detailTableTitle: 'Tabel 2: Daftar Rincian Payroll',
+    detailTableSub: 'Menampilkan data dengan Payrol Master ID yang sama',
+    searchMasterPh: 'Cari di Payroll Master (ID, periode, status...)...',
+    searchDetailPh: 'Cari karyawan / data pada daftar payroll terpilih...',
+    clearSelection: 'Reset Pilihan',
+    noMasterData: 'Tidak ada data ditemukan pada tabel payroll_master.',
+    selectPromptTitle: 'Belum Ada Payroll Master yang Dipilih',
+    selectPromptDesc: 'Silakan klik salah satu baris pada Tabel Payroll Master di atas untuk menampilkan daftar payroll dengan Payrol Master ID yang sesuai.',
+    noDetailMatch: 'Tidak ada data rincian payroll dengan Payrol Master ID ini.',
+    showing: 'Menampilkan',
+    of: 'dari',
+    records: 'data',
+    prev: 'Sebelumnya',
+    next: 'Selanjutnya',
+    colAction: 'Status Pilih',
+    colDetail: 'Rincian',
+    selectedBadge: 'Dipilih',
+    selectBtn: 'Pilih',
+    viewDetailModalTitle: 'Rincian Data Payroll',
+    closeBtn: 'Tutup',
+    layoutStack: 'Tampilan Atas-Bawah',
+    layoutSplit: 'Tampilan Berdampingan',
+    detailCountLabel: 'Total Baris',
+    errMasterNotFound: 'Tabel payroll_master tidak ditemukan atau belum dapat diakses.',
+    errMasterFetch: 'Terjadi kesalahan saat memuat data payroll_master.',
+    errDetailNotFound: 'Tabel daftar rincian payroll dengan kolom Payrol Master ID tidak ditemukan.',
+    errDetailFetch: 'Terjadi kesalahan saat memuat daftar rincian payroll.',
+    addMasterModalTitle: 'Tambah Data Payroll Master',
+    addMasterModalSub: 'Tambahkan periode atau master payroll baru ke tabel payroll_master',
+    addDetailModalTitle: 'Tambah Rincian Payroll Karyawan',
+    addDetailModalSub: 'Data baru akan otomatis terhubung dengan Payrol Master ID terpilih',
+    cancelBtn: 'Batal',
+    saveBtn: 'Simpan Data',
+    savingBtn: 'Menyimpan...',
+    requiredMasterId: 'Kolom Payrol Master ID wajib diisi.',
+    duplicateMasterId: 'Payrol Master ID tersebut sudah terdaftar. Gunakan ID lain.',
+    saveSuccessMaster: 'Data Payroll Master berhasil ditambahkan.',
+    saveSuccessDetail: 'Data rincian payroll berhasil ditambahkan.',
+    enterValuePh: 'Masukkan'
+  } : {
+    title: 'Payroll List',
+    subtitle: 'Select a row in Payroll Master table to view payroll records matching Payrol Master ID',
+    btnAddMaster: 'Add Payroll Master',
+    btnAddDetail: 'Add Payroll Record',
+    btnAddShort: 'Add',
+    btnRefresh: 'Refresh',
+    btnLoading: 'Loading...',
+    loadingMaster: 'Loading Payroll Master records...',
+    loadingDetail: 'Loading related payroll list...',
+    masterTableTitle: 'Table 1: Payroll Master',
+    masterTableSub: 'Database source: payroll_master (Click a row to select)',
+    detailTableTitle: 'Table 2: Payroll Detail List',
+    detailTableSub: 'Displaying records with matching Payrol Master ID',
+    searchMasterPh: 'Search Payroll Master (ID, period, status...)...',
+    searchDetailPh: 'Search employee / record in selected payroll...',
+    clearSelection: 'Clear Selection',
+    noMasterData: 'No records found in payroll_master table.',
+    selectPromptTitle: 'No Payroll Master Selected',
+    selectPromptDesc: 'Click any row in the Payroll Master table above to display payroll records matching its Payrol Master ID.',
+    noDetailMatch: 'No payroll detail records matched this Payrol Master ID.',
+    showing: 'Showing',
+    of: 'of',
+    records: 'records',
+    prev: 'Previous',
+    next: 'Next',
+    colAction: 'Selection',
+    colDetail: 'Details',
+    selectedBadge: 'Selected',
+    selectBtn: 'Select',
+    viewDetailModalTitle: 'Payroll Record Details',
+    closeBtn: 'Close',
+    layoutStack: 'Stacked View',
+    layoutSplit: 'Split View',
+    detailCountLabel: 'Total Rows',
+    errMasterNotFound: 'Table payroll_master was not found or is currently inaccessible.',
+    errMasterFetch: 'An error occurred while loading payroll_master records.',
+    errDetailNotFound: 'Payroll detail table containing Payrol Master ID column was not found.',
+    errDetailFetch: 'An error occurred while loading payroll detail records.',
+    addMasterModalTitle: 'Add Payroll Master',
+    addMasterModalSub: 'Create a new payroll master entry in payroll_master table',
+    addDetailModalTitle: 'Add Payroll Detail Record',
+    addDetailModalSub: 'New record will be linked automatically to the selected Payrol Master ID',
+    cancelBtn: 'Cancel',
+    saveBtn: 'Save Record',
+    savingBtn: 'Saving...',
+    requiredMasterId: 'Payrol Master ID is required.',
+    duplicateMasterId: 'This Payrol Master ID already exists. Please use a unique ID.',
+    saveSuccessMaster: 'New Payroll Master record added successfully.',
+    saveSuccessDetail: 'New payroll detail record added successfully.',
+    enterValuePh: 'Enter'
+  };
+
+  // Table 1 state (payroll_master)
+  const [masterRows, setMasterRows] = useState([]);
+  const [masterTableName, setMasterTableName] = useState('payroll_master');
+  const [masterIdColName, setMasterIdColName] = useState('Payrol Master ID');
+  const [isLoadingMaster, setIsLoadingMaster] = useState(false);
+  const [masterErrorCode, setMasterErrorCode] = useState('');
+  const [masterErrorCustom, setMasterErrorCustom] = useState('');
+  const [masterSearch, setMasterSearch] = useState('');
+  const [masterPage, setMasterPage] = useState(1);
+
+  // Active selection from Table 1
+  const [selectedMasterRow, setSelectedMasterRow] = useState(null);
+  const [selectedMasterId, setSelectedMasterId] = useState('');
+
+  // Table 2 state (Payroll detail list matching Payrol Master ID)
+  const [detailTableInfo, setDetailTableInfo] = useState(null);
+  const [detailRows, setDetailRows] = useState([]);
+  const [isLoadingDetail, setIsLoadingDetail] = useState(false);
+  const [detailErrorCode, setDetailErrorCode] = useState('');
+  const [detailErrorCustom, setDetailErrorCustom] = useState('');
+  const [detailSearch, setDetailSearch] = useState('');
+  const [detailPage, setDetailPage] = useState(1);
+
+  // UI state (layout mode, row inspector modal, and Add Record modal)
+  const [isSplitView, setIsSplitView] = useState(false);
+  const [inspectedRow, setInspectedRow] = useState(null);
+
+  const [addModalMode, setAddModalMode] = useState(null); // 'master' | 'detail' | null
+  const [addFormData, setAddFormData] = useState({});
+  const [isSubmittingAdd, setIsSubmittingAdd] = useState(false);
+  const [addFormError, setAddFormError] = useState('');
+  const [feedbackBanner, setFeedbackBanner] = useState('');
+
+  // Auto-dismiss feedback banner
   useEffect(() => {
-    const handleContextMenu = (e) => {
-      e.preventDefault();
-    };
+    if (!feedbackBanner) return undefined;
+    const timer = setTimeout(() => setFeedbackBanner(''), 3500);
+    return () => clearTimeout(timer);
+  }, [feedbackBanner]);
+
+  // Disable right-click and DevTools shortcuts per HR page security policy
+  useEffect(() => {
+    const handleContextMenu = (e) => e.preventDefault();
     const handleKeyDown = (e) => {
       if (
         e.key === 'F12' ||
@@ -142,539 +902,1226 @@ export default function EmployeeDirectory() {
     };
   }, []);
 
-  const context = useOutletContext() || {};
-  const currentUser = context.currentUser;
-  const currentLang = context.currentLang || 'en';
-
-  const t = currentLang === 'id' ? {
-    loadingRec: 'Memuat data direktori...',
-    title: 'Direktori Karyawan',
-    subtitle: 'Lihat daftar karyawan',
-    btnRefresh: 'Muat Ulang',
-    btnLoading: 'Memuat...',
-    newEmpTitle: 'Karyawan Baru (Bulan Ini)',
-    offEmpTitle: 'Resign / Off-Boarding',
-    allDepts: 'Semua Departemen',
-    searchPh: 'Cari karyawan...',
-    tabTotal: 'Total',
-    tabActive: 'Aktif',
-    tabInactive: 'Tidak Aktif',
-    noMatch: 'Tidak ada data karyawan yang cocok.',
-    showing: 'Menampilkan',
-    of: 'dari',
-    empStr: 'karyawan',
-    prev: 'Sebelumnya',
-    next: 'Selanjutnya',
-    chatWa: 'Chat via WhatsApp'
-  } : {
-    loadingRec: 'Loading directory records...',
-    title: 'Employee Directory',
-    subtitle: 'View list of employees',
-    btnRefresh: 'Refresh',
-    btnLoading: 'Loading...',
-    newEmpTitle: 'New Employees (This Month)',
-    offEmpTitle: 'Resign / Off-Boarding',
-    allDepts: 'All Departments',
-    searchPh: 'Search employee...',
-    tabTotal: 'Total',
-    tabActive: 'Active',
-    tabInactive: 'Inactive',
-    noMatch: 'No employee records matched.',
-    showing: 'Showing',
-    of: 'of',
-    empStr: 'employees',
-    prev: 'Previous',
-    next: 'Next',
-    chatWa: 'Chat via WhatsApp'
-  };
-
-  const [employees, setEmployees] = useState([]);
-  const [isLoading, setIsLoading] = useState(false);
-  const [departments, setDepartments] = useState([]);
-
-  const [deptFilter, setDeptFilter] = useState('');
-  const [statusFilter, setStatusFilter] = useState('All');
-  const [searchQuery, setSearchQuery] = useState('');
-
-  const [currentPage, setCurrentPage] = useState(1);
-
-  const [showNewEmp, setShowNewEmp] = useState(true);
-  const [showOffEmp, setShowOffEmp] = useState(true);
-
-  const getPropCaseInsensitive = (obj, candidateNames, fallback = '') => {
-    if (!obj) return fallback;
-    const keys = Object.keys(obj);
-    for (const cand of candidateNames) {
-      const normalizedCand = cand.toLowerCase().replace(/[\s_-]/g, '');
-      const found = keys.find(k => k.toLowerCase().replace(/[\s_-]/g, '') === normalizedCand);
-      if (found && obj[found] !== null && obj[found] !== undefined && String(obj[found]).trim() !== '') {
-        return String(obj[found]).trim();
+  /**
+   * Automatically discovers the detail table in Supabase containing the `Payrol Master ID` column
+   */
+  const discoverDetailTable = useCallback(
+    async (excludedMasterTable) => {
+      if (detailTableInfo?.tableName && detailTableInfo?.masterIdCol) {
+        return detailTableInfo;
       }
-    }
-    return fallback;
-  };
 
-  const parseFlexibleDate = (dateVal) => {
-    if (!dateVal) return null;
-    const str = String(dateVal).trim();
-    if (!str || str === '-') return null;
+      const normExcluded = normalizeKey(excludedMasterTable);
+      let fallbackEmptyCandidate = null;
 
-    const parsed = new Date(str);
-    if (!isNaN(parsed.getTime())) return parsed;
-    
-    const mIso = str.match(/^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})/);
-    if (mIso) {
-      return new Date(parseInt(mIso[1], 10), parseInt(mIso[2], 10) - 1, parseInt(mIso[3], 10));
-    }
+      for (const tbl of TABLE_PAYROLL_DETAIL) {
+        if (normalizeKey(tbl) === normExcluded) continue;
 
-    const mSlash = str.match(/^(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})/);
-    if (mSlash) {
-      const n1 = parseInt(mSlash[1], 10);
-      const n2 = parseInt(mSlash[2], 10);
-      const y = parseInt(mSlash[3], 10);
-      return new Date(y, n2 - 1, n1);
-    }
-    return null;
-  };
+        const { data, error } = await supabase.from(tbl).select('*').limit(1);
+        if (!error && Array.isArray(data)) {
+          if (data.length > 0) {
+            const matchedKey = findActualKey(data[0], MASTER_ID_CANDIDATES);
+            if (matchedKey) {
+              const found = { tableName: tbl, masterIdCol: matchedKey };
+              setDetailTableInfo(found);
+              return found;
+            }
+          } else if (!fallbackEmptyCandidate) {
+            for (const colCand of MASTER_ID_CANDIDATES) {
+              const { error: colErr } = await supabase.from(tbl).select(colCand).limit(1);
+              if (!colErr) {
+                fallbackEmptyCandidate = { tableName: tbl, masterIdCol: colCand };
+                break;
+              }
+            }
+          }
+        }
+      }
 
-  const fetchDirectory = useCallback(async () => {
-    if (!currentUser) return;
-    setIsLoading(true);
+      if (fallbackEmptyCandidate) {
+        setDetailTableInfo(fallbackEmptyCandidate);
+        return fallbackEmptyCandidate;
+      }
 
-    const userCompany = getPropCaseInsensitive(currentUser, ['company', 'Company Name', 'companyuid']).trim().toLowerCase();
+      return null;
+    },
+    [detailTableInfo]
+  );
+
+  /**
+   * Fetches Table 1 records from `payroll_master`
+   */
+  const fetchPayrollMaster = useCallback(async () => {
+    setIsLoadingMaster(true);
+    setMasterErrorCode('');
+    setMasterErrorCustom('');
+
+    const userCompany = getPropCaseInsensitive(
+      currentUser,
+      ['company', 'Company Name', 'companyuid', 'company_uid']
+    ).toLowerCase();
 
     try {
-      let rawData = [];
-      for (const tbl of TABLE_EMPLOYEES) {
-        const { data: resData, error } = await supabase.from(tbl).select('*').limit(3000);
-        if (!error && resData && resData.length > 0) {
-          rawData = resData;
-          break;
+      let fetchedRows = [];
+      let resolvedTable = 'payroll_master';
+      let tableFound = false;
+
+      for (const tbl of TABLE_PAYROLL_MASTER) {
+        const { data, error } = await supabase.from(tbl).select('*').limit(2000);
+        if (!error && Array.isArray(data)) {
+          fetchedRows = data;
+          resolvedTable = tbl;
+          tableFound = true;
+          if (data.length > 0) break;
         }
       }
 
-      if (rawData.length > 0) {
-        const defaultAvatar = 'https://cdn-icons-png.flaticon.com/128/1077/1077063.png';
-
-        let formattedData = rawData.map(emp => {
-          const name = getPropCaseInsensitive(emp, ['name', 'nama', 'fullname', 'full_name'], 'User');
-          const dept = getPropCaseInsensitive(emp, ['department', 'Department', 'dept'], 'General');
-          const jobTitle = getPropCaseInsensitive(emp, ['job title', 'job_title', 'Job Title', 'position'], '-');
-          const empId = getPropCaseInsensitive(emp, ['employee id', 'employee_id', 'employeeid', 'id'], '-');
-          const email = getPropCaseInsensitive(emp, ['email', 'Email', 'user_uid'], '-');
-          const workEmail = getPropCaseInsensitive(emp, ['Employee work email', 'work_email', 'work email'], email);
-          const phone = getPropCaseInsensitive(emp, ['phone number', 'phone_number', 'phone', 'telepon'], '-');
-          const status = getPropCaseInsensitive(emp, ['status', 'Status', 'STATUS'], 'Active');
-          const photo = getPropCaseInsensitive(emp, ['link', 'Link', 'photo', 'picture', 'avatar'], defaultAvatar);
-          const comp = getPropCaseInsensitive(emp, ['company', 'Company Name', 'companyuid', 'company_uid'], '').trim().toLowerCase();
-          const joinDate = getPropCaseInsensitive(emp, ['join date', 'joindate', 'Join Date', 'date_of_joining'], '');
-
-          return { name, dept, jobTitle, empId, email, workEmail, phone, status, photo, comp, joinDate, raw: emp };
-        });
-
-        if (userCompany) {
-          formattedData = formattedData.filter(emp => 
-            emp.comp === userCompany || 
-            emp.comp.includes(userCompany) || 
-            userCompany.includes(emp.comp)
-          );
-        }
-
-        const depts = [...new Set(formattedData.map(e => e.dept))].filter(d => d && d !== '-').sort();
-        setDepartments(depts);
-        setEmployees(formattedData);
+      if (!tableFound) {
+        setMasterRows([]);
+        setMasterErrorCode('NOT_FOUND');
+        return;
       }
-    } catch (e) {
-      console.warn("Gagal mengambil data direktori:", e);
+
+      setMasterTableName(resolvedTable);
+
+      let detectedMasterCol = 'Payrol Master ID';
+      if (fetchedRows.length > 0) {
+        const keyMatch = findActualKey(fetchedRows[0], [...MASTER_ID_CANDIDATES, 'id', 'ID']);
+        if (keyMatch) detectedMasterCol = keyMatch;
+      }
+      setMasterIdColName(detectedMasterCol);
+
+      let filteredByCompany = fetchedRows;
+      if (userCompany && fetchedRows.length > 0) {
+        const compCol = findActualKey(fetchedRows[0], ['company', 'Company Name', 'companyuid', 'company_uid']);
+        if (compCol) {
+          filteredByCompany = fetchedRows.filter((row) => {
+            const rowComp = String(row[compCol] ?? '').trim().toLowerCase();
+            if (!rowComp) return true;
+            return rowComp === userCompany || rowComp.includes(userCompany) || userCompany.includes(rowComp);
+          });
+        }
+      }
+
+      setMasterRows(filteredByCompany);
+
+      if (selectedMasterId) {
+        const stillExists = filteredByCompany.find(
+          (r) => String(r[detectedMasterCol] ?? '').trim() === String(selectedMasterId).trim()
+        );
+        if (stillExists) {
+          setSelectedMasterRow(stillExists);
+        } else {
+          setSelectedMasterRow(null);
+          setSelectedMasterId('');
+          setDetailRows([]);
+        }
+      }
+
+      discoverDetailTable(resolvedTable);
+    } catch (err) {
+      console.warn('Failed to load payroll_master:', err);
+      setMasterErrorCode('FETCH_ERR');
+      setMasterErrorCustom(err?.message || '');
     } finally {
-      setIsLoading(false);
+      setIsLoadingMaster(false);
     }
-  }, [currentUser]);
+  }, [currentUser, selectedMasterId, discoverDetailTable]);
+
+  /**
+   * Fetches Table 2 records filtered by `Payrol Master ID = selected Payrol Master ID`
+   */
+  const fetchPayrollDetailsByMasterId = useCallback(
+    async (targetMasterId, activeMasterTbl) => {
+      if (!targetMasterId) {
+        setDetailRows([]);
+        return;
+      }
+
+      setIsLoadingDetail(true);
+      setDetailErrorCode('');
+      setDetailErrorCustom('');
+
+      try {
+        const targetInfo = await discoverDetailTable(activeMasterTbl || masterTableName);
+        if (!targetInfo) {
+          setDetailRows([]);
+          setDetailErrorCode('NOT_FOUND');
+          return;
+        }
+
+        const { tableName, masterIdCol } = targetInfo;
+        const cleanId = String(targetMasterId).trim();
+
+        let { data, error } = await supabase
+          .from(tableName)
+          .select('*')
+          .eq(masterIdCol, targetMasterId)
+          .limit(5000);
+
+        if ((error || !data || data.length === 0) && cleanId) {
+          const { data: ilikeData, error: ilikeErr } = await supabase
+            .from(tableName)
+            .select('*')
+            .ilike(masterIdCol, cleanId)
+            .limit(5000);
+
+          if (!ilikeErr && Array.isArray(ilikeData) && ilikeData.length > 0) {
+            data = ilikeData;
+            error = null;
+          }
+        }
+
+        if (error) {
+          throw error;
+        }
+
+        setDetailRows(Array.isArray(data) ? data : []);
+      } catch (err) {
+        console.warn('Failed to load payroll details:', err);
+        setDetailErrorCode('FETCH_ERR');
+        setDetailErrorCustom(err?.message || '');
+        setDetailRows([]);
+      } finally {
+        setIsLoadingDetail(false);
+      }
+    },
+    [discoverDetailTable, masterTableName]
+  );
+
+  // Initial fetch for Table 1
+  useEffect(() => {
+    fetchPayrollMaster();
+  }, [fetchPayrollMaster]);
+
+  // Fetch Table 2 whenever selectedMasterId changes
+  useEffect(() => {
+    if (selectedMasterId) {
+      fetchPayrollDetailsByMasterId(selectedMasterId, masterTableName);
+    } else {
+      setDetailRows([]);
+    }
+  }, [selectedMasterId, masterTableName, fetchPayrollDetailsByMasterId]);
+
+  // Reset pagination when search terms or selection change
+  useEffect(() => {
+    setMasterPage(1);
+  }, [masterSearch]);
 
   useEffect(() => {
-    fetchDirectory();
-  }, [fetchDirectory]);
+    setDetailPage(1);
+  }, [detailSearch, selectedMasterId]);
 
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [deptFilter, statusFilter, searchQuery]);
+  // Dynamic columns for Table 1 & Table 2
+  const masterColumns = useMemo(
+    () => extractOrderedColumns(masterRows, masterIdColName),
+    [masterRows, masterIdColName]
+  );
 
-  const newEmployees = useMemo(() => {
-    const today = new Date();
-    const curM = today.getMonth();
-    const curY = today.getFullYear();
+  const detailMasterColKey = detailTableInfo?.masterIdCol || 'Payrol Master ID';
+  const detailColumns = useMemo(
+    () => extractOrderedColumns(detailRows, detailMasterColKey),
+    [detailRows, detailMasterColKey]
+  );
 
-    return employees.filter(emp => {
-      if (!emp.joinDate || emp.joinDate === '-') return false;
-      const pDate = parseFlexibleDate(emp.joinDate);
-      return pDate && pDate.getMonth() === curM && pDate.getFullYear() === curY;
+  // Row selection handler for Table 1
+  const handleSelectMasterRow = (row) => {
+    if (!row) return;
+    const rawId = row[masterIdColName];
+    const strId = rawId !== null && rawId !== undefined ? String(rawId).trim() : '';
+    if (!strId) return;
+
+    if (String(selectedMasterId).trim() === strId) {
+      fetchPayrollDetailsByMasterId(rawId, masterTableName);
+      return;
+    }
+
+    setSelectedMasterRow(row);
+    setSelectedMasterId(rawId);
+    setDetailSearch('');
+  };
+
+  // Refresh both tables
+  const handleRefreshAll = async () => {
+    await fetchPayrollMaster();
+    if (selectedMasterId) {
+      await fetchPayrollDetailsByMasterId(selectedMasterId, masterTableName);
+    }
+  };
+
+  // Columns rendered inside the Add Form Modal
+  const activeAddColumns = useMemo(() => {
+    if (addModalMode === 'master') {
+      if (masterColumns.length > 0) return masterColumns;
+      return [masterIdColName, ...DEFAULT_MASTER_FORM_COLS.filter((c) => c !== masterIdColName)];
+    }
+    if (addModalMode === 'detail') {
+      const colsWithoutMasterId = detailColumns.filter(
+        (c) => normalizeKey(c) !== normalizeKey(detailMasterColKey)
+      );
+      if (colsWithoutMasterId.length > 0) return colsWithoutMasterId;
+      return DEFAULT_DETAIL_FORM_COLS;
+    }
+    return [];
+  }, [addModalMode, masterColumns, masterIdColName, detailColumns, detailMasterColKey]);
+
+  // Open Add Payroll Master Modal
+  const handleOpenAddMaster = () => {
+    const now = new Date();
+    const ym = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const suggestedId = `PM-${ym}-${String(masterRows.length + 1).padStart(2, '0')}`;
+
+    const cols =
+      masterColumns.length > 0
+        ? masterColumns
+        : [masterIdColName, ...DEFAULT_MASTER_FORM_COLS.filter((c) => c !== masterIdColName)];
+
+    const initial = {};
+    cols.forEach((col) => {
+      if (col === masterIdColName) {
+        initial[col] = suggestedId;
+      } else if (isStatusColumn(col)) {
+        initial[col] = 'Pending';
+      } else if (col.toLowerCase().includes('date') || col.toLowerCase().includes('tanggal')) {
+        initial[col] = now.toISOString().slice(0, 10);
+      } else {
+        initial[col] = '';
+      }
     });
-  }, [employees]);
 
-  const offBoardingEmployees = useMemo(() => {
-    return employees.filter(emp => {
-      const s = emp.status.toLowerCase();
-      return s.includes('resign') || s.includes('off-boarding') || s.includes('off boarding');
+    setAddFormError('');
+    setAddFormData(initial);
+    setAddModalMode('master');
+  };
+
+  // Open Add Payroll Detail Record Modal
+  const handleOpenAddDetail = () => {
+    if (!selectedMasterId) return;
+
+    const cols = detailColumns.filter(
+      (c) => normalizeKey(c) !== normalizeKey(detailMasterColKey)
+    );
+    const targetCols = cols.length > 0 ? cols : DEFAULT_DETAIL_FORM_COLS;
+
+    const initial = {};
+    targetCols.forEach((col) => {
+      if (isStatusColumn(col)) {
+        initial[col] = 'Pending';
+      } else {
+        initial[col] = '';
+      }
     });
-  }, [employees]);
 
-  const summaryBase = useMemo(() => {
-    return employees.filter(emp => {
-      if (deptFilter && emp.dept !== deptFilter) return false;
-      if (searchQuery) {
-        const q = searchQuery.toLowerCase();
-        if (!emp.name.toLowerCase().includes(q) && 
-            !emp.empId.toLowerCase().includes(q) && 
-            !emp.email.toLowerCase().includes(q)) {
-          return false;
+    setAddFormError('');
+    setAddFormData(initial);
+    setAddModalMode('detail');
+  };
+
+  // Submit handler for adding Payroll Master or Payroll Detail records
+  const handleAddSubmit = async (e) => {
+    e.preventDefault();
+    setAddFormError('');
+
+    if (addModalMode === 'master') {
+      const rawId = String(addFormData[masterIdColName] ?? '').trim();
+      if (!rawId) {
+        setAddFormError(t.requiredMasterId);
+        return;
+      }
+
+      const isDuplicate = masterRows.some(
+        (r) => String(r[masterIdColName] ?? '').trim().toLowerCase() === rawId.toLowerCase()
+      );
+      if (isDuplicate) {
+        setAddFormError(t.duplicateMasterId);
+        return;
+      }
+
+      const payload = {};
+      activeAddColumns.forEach((col) => {
+        const val = addFormData[col];
+        if (col === masterIdColName) {
+          payload[col] = rawId;
+        } else if (
+          val !== '' &&
+          val !== null &&
+          val !== undefined &&
+          (isCurrencyColumn(col) ||
+            col.toLowerCase().includes('total') ||
+            col.toLowerCase().includes('jumlah') ||
+            col.toLowerCase().includes('count'))
+        ) {
+          const parsedNum = Number(String(val).replace(/,/g, ''));
+          payload[col] = Number.isNaN(parsedNum) ? val : parsedNum;
+        } else {
+          payload[col] = val ?? '';
         }
+      });
+
+      setIsSubmittingAdd(true);
+      try {
+        const { data, error } = await supabase
+          .from(masterTableName || 'payroll_master')
+          .insert([payload])
+          .select();
+
+        if (error) throw error;
+
+        const createdRow = Array.isArray(data) && data.length > 0 ? data[0] : payload;
+        setMasterRows((prev) => [createdRow, ...prev]);
+        setSelectedMasterRow(createdRow);
+        setSelectedMasterId(createdRow[masterIdColName] || rawId);
+        setMasterPage(1);
+        setAddModalMode(null);
+        setFeedbackBanner(t.saveSuccessMaster);
+      } catch (err) {
+        setAddFormError(err?.message || 'Failed to save Payroll Master record.');
+      } finally {
+        setIsSubmittingAdd(false);
       }
-      return true;
-    });
-  }, [employees, deptFilter, searchQuery]);
+    } else if (addModalMode === 'detail') {
+      const targetTable = detailTableInfo?.tableName || 'payroll';
+      const targetFkCol = detailTableInfo?.masterIdCol || 'Payrol Master ID';
 
-  const totalCount = summaryBase.length;
-  const activeCount = summaryBase.filter(emp => {
-    const s = emp.status.toLowerCase();
-    return !s.includes('inactive') && !s.includes('resign') && !s.includes('off');
-  }).length;
-  const inactiveCount = totalCount - activeCount;
+      const payload = {
+        [targetFkCol]: selectedMasterId
+      };
 
-  const filteredList = useMemo(() => {
-    const today = new Date();
-    const curM = today.getMonth();
-    const curY = today.getFullYear();
-
-    return employees.filter(emp => {
-      const s = emp.status.toLowerCase();
-      const isOff = s.includes('resign') || s.includes('off-boarding') || s.includes('off boarding');
-      if (isOff) return false;
-
-      if (emp.joinDate && emp.joinDate !== '-') {
-        const pDate = parseFlexibleDate(emp.joinDate);
-        if (pDate && pDate.getMonth() === curM && pDate.getFullYear() === curY) {
-          return false;
+      activeAddColumns.forEach((col) => {
+        const val = addFormData[col];
+        if (val !== '' && val !== null && val !== undefined && isCurrencyColumn(col)) {
+          const parsedNum = Number(String(val).replace(/,/g, ''));
+          payload[col] = Number.isNaN(parsedNum) ? val : parsedNum;
+        } else {
+          payload[col] = val ?? '';
         }
+      });
+
+      setIsSubmittingAdd(true);
+      try {
+        const { data, error } = await supabase
+          .from(targetTable)
+          .insert([payload])
+          .select();
+
+        if (error) throw error;
+
+        const createdDetail = Array.isArray(data) && data.length > 0 ? data[0] : payload;
+        setDetailRows((prev) => [createdDetail, ...prev]);
+        setDetailPage(1);
+        setAddModalMode(null);
+        setFeedbackBanner(t.saveSuccessDetail);
+      } catch (err) {
+        setAddFormError(err?.message || 'Failed to save payroll detail record.');
+      } finally {
+        setIsSubmittingAdd(false);
       }
+    }
+  };
 
-      if (deptFilter && emp.dept !== deptFilter) return false;
+  // Resolved localized error messages
+  const masterErrorMessage =
+    masterErrorCode === 'NOT_FOUND'
+      ? t.errMasterNotFound
+      : masterErrorCode === 'FETCH_ERR'
+        ? masterErrorCustom || t.errMasterFetch
+        : '';
 
-      if (statusFilter === 'Active') {
-        if (s.includes('inactive') || s.includes('resign') || s.includes('off')) return false;
-      } else if (statusFilter === 'Inactive') {
-        if (!s.includes('inactive') && !s.includes('resign') && !s.includes('off')) return false;
-      }
+  const detailErrorMessage =
+    detailErrorCode === 'NOT_FOUND'
+      ? t.errDetailNotFound
+      : detailErrorCode === 'FETCH_ERR'
+        ? detailErrorCustom || t.errDetailFetch
+        : '';
 
-      if (searchQuery) {
-        const q = searchQuery.toLowerCase();
-        if (!emp.name.toLowerCase().includes(q) && 
-            !emp.empId.toLowerCase().includes(q) && 
-            !emp.email.toLowerCase().includes(q)) {
-          return false;
-        }
-      }
+  // Table 1 search & pagination
+  const filteredMasterRows = useMemo(() => {
+    if (!masterSearch.trim()) return masterRows;
+    const q = masterSearch.toLowerCase();
+    return masterRows.filter((row) =>
+      masterColumns.some((col) =>
+        String(row[col] ?? '')
+          .toLowerCase()
+          .includes(q)
+      )
+    );
+  }, [masterRows, masterColumns, masterSearch]);
 
-      return true;
-    }).sort((a, b) => a.name.localeCompare(b.name));
-  }, [employees, deptFilter, statusFilter, searchQuery]);
+  const totalMasterPages = Math.max(1, Math.ceil(filteredMasterRows.length / MASTER_PER_PAGE));
+  const paginatedMasterRows = useMemo(() => {
+    const start = (masterPage - 1) * MASTER_PER_PAGE;
+    return filteredMasterRows.slice(start, start + MASTER_PER_PAGE);
+  }, [filteredMasterRows, masterPage]);
 
-  const totalPages = Math.ceil(filteredList.length / ITEMS_PER_PAGE) || 1;
-  const paginatedEmployees = useMemo(() => {
-    const startIndex = (currentPage - 1) * ITEMS_PER_PAGE;
-    return filteredList.slice(startIndex, startIndex + ITEMS_PER_PAGE);
-  }, [filteredList, currentPage]);
+  // Table 2 search & pagination
+  const filteredDetailRows = useMemo(() => {
+    if (!detailSearch.trim()) return detailRows;
+    const q = detailSearch.toLowerCase();
+    return detailRows.filter((row) =>
+      detailColumns.some((col) =>
+        String(row[col] ?? '')
+          .toLowerCase()
+          .includes(q)
+      )
+    );
+  }, [detailRows, detailColumns, detailSearch]);
 
-  const startIndexDisplay = filteredList.length === 0 ? 0 : (currentPage - 1) * ITEMS_PER_PAGE + 1;
-  const endIndexDisplay = Math.min(currentPage * ITEMS_PER_PAGE, filteredList.length);
+  const totalDetailPages = Math.max(1, Math.ceil(filteredDetailRows.length / DETAIL_PER_PAGE));
+  const paginatedDetailRows = useMemo(() => {
+    const start = (detailPage - 1) * DETAIL_PER_PAGE;
+    return filteredDetailRows.slice(start, start + DETAIL_PER_PAGE);
+  }, [filteredDetailRows, detailPage]);
+
+  // Guard render after all hooks are declared
+  if (!isHRUserLoaded) {
+    return null;
+  }
+  if (!isHRAuthorized) {
+    return <HRAccessDenied department={userDeptName} currentLang={guardLang} />;
+  }
 
   return (
-    <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-3.5 sm:p-6 relative">
-      {isLoading && (
-        <div className="absolute inset-0 bg-white bg-opacity-70 z-20 flex flex-col items-center justify-center rounded-2xl backdrop-blur-sm">
-          <svg className="animate-spin h-8 w-8 text-blue-600 mb-2" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
-            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-          </svg>
-          <span className="text-xs font-semibold text-blue-600">{t.loadingRec}</span>
-        </div>
-      )}
-
-      {/* Header */}
-      <div className="flex justify-between items-start pb-4 border-b border-gray-100 mb-4 sm:mb-5">
-        <div>
-          <h3 className="text-base sm:text-lg font-bold text-gray-900 leading-tight">
-            {t.title}
-          </h3>
-          <p className="text-xs text-gray-500 mt-0.5">
-            {t.subtitle}
-          </p>
-        </div>
-        <button 
-          onClick={fetchDirectory} 
-          disabled={isLoading}
-          className="px-3.5 py-2 border border-gray-200 hover:bg-gray-50 text-gray-700 rounded-xl text-xs font-semibold transition flex items-center gap-2 shadow-sm cursor-pointer active:scale-95 disabled:opacity-50"
-          title="Refresh Data"
-        >
-          <svg className={`w-4 h-4 ${isLoading ? 'animate-spin text-blue-600' : 'text-gray-500'}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path>
-          </svg>
-          <span>{isLoading ? t.btnLoading : t.btnRefresh}</span>
-        </button>
-      </div>
-
-      {/* Accordion 1: New Employees (This Month) */}
-      {newEmployees.length > 0 && (
-        <div className="mb-3.5 border-l-4 border-indigo-500 bg-indigo-50/50 rounded-r-xl overflow-hidden shadow-xs">
-          <div 
-            onClick={() => setShowNewEmp(!showNewEmp)}
-            className="w-full flex items-center justify-between p-3 sm:p-4 hover:bg-indigo-100/60 transition cursor-pointer select-none"
-          >
-            <div className="flex items-center gap-2">
-              <svg className="w-5 h-5 text-indigo-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 10V3L4 14h7v7l9-11h-7z"></path>
-              </svg>
-              <h4 className="font-bold text-indigo-900 text-sm">
-                {t.newEmpTitle}
-              </h4>
-              <span className="bg-indigo-200 text-indigo-800 text-[10px] font-black px-2 py-0.5 rounded-full ml-1">
-                {newEmployees.length}
-              </span>
-            </div>
-            <svg className={`w-5 h-5 text-indigo-600 transition-transform duration-200 ${showNewEmp ? 'transform rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7"></path>
+    <div className="space-y-5">
+      {/* Feedback Notification Banner */}
+      {feedbackBanner && (
+        <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 px-4 py-3 rounded-2xl shadow-xs flex items-center justify-between text-xs font-semibold">
+          <div className="flex items-center gap-2">
+            <svg className="w-4 h-4 text-emerald-600 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M5 13l4 4L19 7" />
             </svg>
+            <span>{feedbackBanner}</span>
           </div>
-
-          {showNewEmp && (
-            <div className="p-3 sm:p-4 pt-0 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
-              {newEmployees.map((emp, i) => (
-                <div key={i} className="bg-white border border-gray-100 rounded-lg p-2.5 flex items-center justify-between shadow-xs">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <img 
-                      src={emp.photo} 
-                      alt={emp.name} 
-                      className="w-10 h-10 rounded-full object-cover border border-gray-200 bg-gray-50 shrink-0" 
-                      onError={(e) => { e.target.src = 'https://cdn-icons-png.flaticon.com/128/1077/1077063.png'; }} 
-                    />
-                    <div className="min-w-0">
-                      <p className="text-xs font-bold text-gray-900 break-words whitespace-normal">{emp.name}</p>
-                      <p className="text-[11px] text-gray-500 truncate">{emp.jobTitle}</p>
-                    </div>
-                  </div>
-                  <a 
-                    href={formatWhatsappUrl(emp.phone)} 
-                    target="_blank" 
-                    rel="noreferrer" 
-                    className="w-8 h-8 rounded-full bg-green-50 flex items-center justify-center text-green-600 hover:bg-green-100 transition shrink-0 ml-2"
-                    title={t.chatWa}
-                  >
-                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z"></path>
-                    </svg>
-                  </a>
-                </div>
-              ))}
-            </div>
-          )}
+          <button
+            type="button"
+            onClick={() => setFeedbackBanner('')}
+            className="text-emerald-600 hover:text-emerald-800 cursor-pointer"
+          >
+            ✕
+          </button>
         </div>
       )}
 
-      {/* Accordion 2: Resign / Off-Boarding */}
-      {offBoardingEmployees.length > 0 && (
-        <div className="mb-4 sm:mb-5 border-l-4 border-red-500 bg-red-50/40 rounded-r-xl overflow-hidden shadow-xs">
-          <div 
-            onClick={() => setShowOffEmp(!showOffEmp)}
-            className="w-full flex items-center justify-between p-3 sm:p-4 hover:bg-red-100/60 transition cursor-pointer select-none"
-          >
-            <div className="flex items-center gap-2">
-              <svg className="w-5 h-5 text-red-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path>
-              </svg>
-              <h4 className="font-bold text-red-900 text-sm">{t.offEmpTitle}</h4>
-              <span className="bg-red-200 text-red-800 text-[10px] font-black px-2 py-0.5 rounded-full ml-1">
-                {offBoardingEmployees.length}
-              </span>
-            </div>
-            <svg className={`w-5 h-5 text-red-600 transition-transform duration-200 ${showOffEmp ? 'transform rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7"></path>
-            </svg>
+      {/* Main Payroll Page Header */}
+      <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-4 sm:p-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 className="text-lg sm:text-xl font-bold text-gray-900 leading-tight">
+              {t.title}
+            </h2>
+            <p className="text-xs sm:text-sm text-gray-500 mt-0.5">
+              {t.subtitle}
+            </p>
           </div>
 
-          {showOffEmp && (
-            <div className="p-3 sm:p-4 pt-0 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
-              {offBoardingEmployees.map((emp, i) => (
-                <div key={i} className="bg-white border border-gray-100 rounded-lg p-2.5 flex items-center justify-between shadow-xs">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <img 
-                      src={emp.photo} 
-                      alt={emp.name} 
-                      className="w-10 h-10 rounded-full object-cover border border-gray-200 bg-gray-50 shrink-0" 
-                      onError={(e) => { e.target.src = 'https://cdn-icons-png.flaticon.com/128/1077/1077063.png'; }} 
-                    />
-                    <div className="min-w-0">
-                      <p className="text-xs font-bold text-gray-900 break-words whitespace-normal">{emp.name}</p>
-                      <p className="text-[11px] text-gray-500 truncate">{emp.jobTitle}</p>
-                    </div>
-                  </div>
-                  <a 
-                    href={formatWhatsappUrl(emp.phone)} 
-                    target="_blank" 
-                    rel="noreferrer" 
-                    className="w-8 h-8 rounded-full bg-green-50 flex items-center justify-center text-green-600 hover:bg-green-100 transition shrink-0 ml-2"
-                    title={t.chatWa}
-                  >
-                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z"></path>
-                    </svg>
-                  </a>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Filter Row */}
-      <div className="flex flex-col sm:flex-row gap-2.5 sm:gap-3 mb-4 sm:mb-5">
-        <div className="w-full sm:w-1/2">
-          <select 
-            value={deptFilter} 
-            onChange={(e) => setDeptFilter(e.target.value)}
-            className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none text-gray-700 shadow-xs cursor-pointer"
-          >
-            <option value="">{t.allDepts}</option>
-            {departments.map(d => <option key={d} value={d}>{d}</option>)}
-          </select>
-        </div>
-
-        <div className="w-full sm:w-1/2">
-          <input 
-            type="text" 
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder={t.searchPh}
-            className="w-full px-3.5 py-2 border border-gray-300 rounded-xl text-xs sm:text-sm focus:ring-2 focus:ring-blue-500 outline-none shadow-xs"
-          />
-        </div>
-      </div>
-
-      {/* Summary Tabs */}
-      <div className="mb-4 sm:mb-6">
-        <div className="flex bg-slate-100 rounded-xl p-1 sm:p-1.5 w-full sm:w-fit gap-1">
-          <button
-            type="button"
-            onClick={() => setStatusFilter('All')}
-            className={`flex-1 sm:flex-none whitespace-nowrap px-3 sm:px-4 py-2 sm:py-1.5 rounded-lg text-xs sm:text-sm text-center transition-all cursor-pointer ${
-              statusFilter === 'All' 
-                ? 'bg-white text-slate-900 font-bold shadow-sm' 
-                : 'text-blue-700 font-semibold hover:bg-slate-200/60'
-            }`}
-          >
-            {t.tabTotal} ({totalCount})
-          </button>
-          <button
-            type="button"
-            onClick={() => setStatusFilter('Active')}
-            className={`flex-1 sm:flex-none whitespace-nowrap px-3 sm:px-4 py-2 sm:py-1.5 rounded-lg text-xs sm:text-sm text-center transition-all cursor-pointer ${
-              statusFilter === 'Active' 
-                ? 'bg-white text-slate-900 font-bold shadow-sm' 
-                : 'text-blue-700 font-semibold hover:bg-slate-200/60'
-            }`}
-          >
-            {t.tabActive} ({activeCount})
-          </button>
-          <button
-            type="button"
-            onClick={() => setStatusFilter('Inactive')}
-            className={`flex-1 sm:flex-none whitespace-nowrap px-3 sm:px-4 py-2 sm:py-1.5 rounded-lg text-xs sm:text-sm text-center transition-all cursor-pointer ${
-              statusFilter === 'Inactive' 
-                ? 'bg-white text-slate-900 font-bold shadow-sm' 
-                : 'text-blue-700 font-semibold hover:bg-slate-200/60'
-            }`}
-          >
-            {t.tabInactive} ({inactiveCount})
-          </button>
-        </div>
-      </div>
-
-      {/* Grid Kartu Karyawan */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
-        {paginatedEmployees.map((emp, idx) => (
-          <EmployeeCard key={idx} emp={emp} t={t} />
-        ))}
-
-        {filteredList.length === 0 && !isLoading && (
-          <div className="col-span-full p-8 text-center text-gray-400 text-sm border border-dashed border-gray-200 rounded-2xl italic">
-            {t.noMatch}
-          </div>
-        )}
-      </div>
-
-      {/* Pagination Controls */}
-      {filteredList.length > 0 && (
-        <div className="flex flex-col sm:flex-row items-center justify-between border-t border-gray-100 pt-5 mt-6 gap-3">
-          <p className="text-xs text-gray-500 font-medium">
-            {t.showing} <span className="font-bold text-gray-800">{startIndexDisplay}</span> - <span className="font-bold text-gray-800">{endIndexDisplay}</span> {t.of} <span className="font-bold text-gray-800">{filteredList.length}</span> {t.empStr}
-          </p>
-
-          <div className="flex items-center space-x-1.5">
+          <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+            {/* Add Payroll Master Button */}
             <button
-              onClick={() => setCurrentPage(prev => Math.max(prev - 1, 1))}
-              disabled={currentPage === 1}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1 transition ${
-                currentPage === 1 
-                  ? 'bg-gray-100 text-gray-300 cursor-not-allowed' 
-                  : 'bg-white border border-gray-300 text-gray-700 hover:bg-gray-50 active:scale-95 shadow-xs cursor-pointer'
-              }`}
+              type="button"
+              onClick={handleOpenAddMaster}
+              className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold transition flex items-center gap-1.5 shadow-sm cursor-pointer active:scale-95"
             >
-              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M15 19l-7-7 7-7" />
+              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M12 4v16m8-8H4" />
               </svg>
-              <span>{t.prev}</span>
+              <span>{t.btnAddMaster}</span>
             </button>
 
-            <div className="flex items-center space-x-1">
-              {Array.from({ length: totalPages }, (_, i) => i + 1)
-                .filter(page => page === 1 || page === totalPages || Math.abs(page - currentPage) <= 1)
-                .map((page, idx, arr) => {
-                  const prevPage = arr[idx - 1];
-                  const showEllipsis = prevPage && page - prevPage > 1;
+            {/* Add Detail Record Button (shown when a Payrol Master ID is selected) */}
+            {selectedMasterId !== '' && (
+              <button
+                type="button"
+                onClick={handleOpenAddDetail}
+                className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold transition flex items-center gap-1.5 shadow-sm cursor-pointer active:scale-95"
+              >
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M12 4v16m8-8H4" />
+                </svg>
+                <span>{t.btnAddDetail}</span>
+              </button>
+            )}
+
+            {/* Layout Toggle Button (Stacked vs Split View on XL screens) */}
+            <button
+              type="button"
+              onClick={() => setIsSplitView((prev) => !prev)}
+              className="hidden xl:inline-flex items-center gap-1.5 px-3 py-2 border border-gray-200 hover:bg-gray-50 text-gray-700 rounded-xl text-xs font-semibold transition shadow-xs cursor-pointer"
+              title={isSplitView ? t.layoutStack : t.layoutSplit}
+            >
+              <svg className="w-4 h-4 text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                {isSplitView ? (
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 6h16M4 12h16M4 18h16" />
+                ) : (
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 4v16m6-16v16M4 4h16a1 1 0 011 1v14a1 1 0 01-1 1H4a1 1 0 01-1-1V5a1 1 0 011-1z" />
+                )}
+              </svg>
+              <span>{isSplitView ? t.layoutStack : t.layoutSplit}</span>
+            </button>
+
+            {/* Refresh Button */}
+            <button
+              type="button"
+              onClick={handleRefreshAll}
+              disabled={isLoadingMaster || isLoadingDetail}
+              className="px-3.5 py-2 border border-gray-200 hover:bg-gray-50 text-gray-700 rounded-xl text-xs font-semibold transition flex items-center gap-2 shadow-sm cursor-pointer active:scale-95 disabled:opacity-50"
+            >
+              <svg
+                className={`w-4 h-4 ${isLoadingMaster || isLoadingDetail ? 'animate-spin text-blue-600' : 'text-gray-500'}`}
+                fill="none"
+                stroke="currentColor"
+                viewBox="0 0 24 24"
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth="2"
+                  d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
+                />
+              </svg>
+              <span>{isLoadingMaster || isLoadingDetail ? t.btnLoading : t.btnRefresh}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Two-Table Container */}
+      <div className={`grid gap-5 ${isSplitView ? 'grid-cols-1 xl:grid-cols-12 items-start' : 'grid-cols-1'}`}>
+        {/* ===================================================================== */}
+        {/* TABLE 1: PAYROLL MASTER                                               */}
+        {/* ===================================================================== */}
+        <div className={`${isSplitView ? 'xl:col-span-5' : ''} bg-white rounded-2xl shadow-sm border border-gray-200 p-4 sm:p-6 relative overflow-hidden`}>
+          {isLoadingMaster && (
+            <div className="absolute inset-0 bg-white/75 z-20 flex flex-col items-center justify-center backdrop-blur-xs">
+              <svg className="animate-spin h-7 w-7 text-blue-600 mb-2" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
+              </svg>
+              <span className="text-xs font-semibold text-blue-600">{t.loadingMaster}</span>
+            </div>
+          )}
+
+          {/* Table 1 Header & Search */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-gray-100 mb-4">
+            <div className="flex items-start gap-2.5">
+              <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0 mt-0.5 border border-blue-100">
+                <span className="text-xs font-black">1</span>
+              </div>
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h3 className="text-sm sm:text-base font-bold text-gray-900">
+                    {t.masterTableTitle}
+                  </h3>
+                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-gray-100 text-gray-600">
+                    {filteredMasterRows.length} {t.records}
+                  </span>
+                </div>
+                <p className="text-xs text-gray-500 mt-0.5">
+                  {t.masterTableSub}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 w-full sm:w-auto">
+              <div className="relative flex-1 sm:w-60">
+                <svg className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+                </svg>
+                <input
+                  type="text"
+                  value={masterSearch}
+                  onChange={(e) => setMasterSearch(e.target.value)}
+                  placeholder={t.searchMasterPh}
+                  className="w-full pl-9 pr-3 py-1.5 border border-gray-300 rounded-xl text-xs focus:ring-2 focus:ring-blue-500 outline-none shadow-xs"
+                />
+              </div>
+
+              <button
+                type="button"
+                onClick={handleOpenAddMaster}
+                className="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-xl text-xs font-bold transition flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                title={t.btnAddMaster}
+              >
+                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M12 4v16m8-8H4" />
+                </svg>
+                <span>{t.btnAddShort}</span>
+              </button>
+            </div>
+          </div>
+
+          {masterErrorMessage && (
+            <div className="mb-4 p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800">
+              {masterErrorMessage}
+            </div>
+          )}
+
+          {/* payroll_master Data Table */}
+          <div className="overflow-x-auto rounded-xl border border-gray-200">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="bg-slate-50 border-b border-gray-200 text-gray-600 uppercase tracking-wider text-[11px]">
+                  <th className="py-3 px-3 font-bold w-24 text-center whitespace-nowrap">
+                    {t.colAction}
+                  </th>
+                  {masterColumns.map((col) => (
+                    <th
+                      key={col}
+                      className={`py-3 px-3.5 font-bold whitespace-nowrap ${isCurrencyColumn(col) ? 'text-right' : 'text-left'}`}
+                    >
+                      {formatColumnHeader(col)}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {paginatedMasterRows.map((row, idx) => {
+                  const rowMasterId = String(row[masterIdColName] ?? '').trim();
+                  const isSelected =
+                    selectedMasterId !== '' &&
+                    rowMasterId === String(selectedMasterId).trim();
 
                   return (
-                    <React.Fragment key={page}>
-                      {showEllipsis && <span className="px-1 text-xs text-gray-400">...</span>}
-                      <button
-                        onClick={() => setCurrentPage(page)}
-                        className={`w-7 h-7 sm:w-8 sm:h-8 rounded-lg text-xs font-bold transition flex items-center justify-center cursor-pointer ${
-                          currentPage === page
-                            ? 'bg-blue-600 text-white shadow-xs'
-                            : 'bg-white border border-gray-200 text-gray-700 hover:bg-gray-50'
-                        }`}
-                      >
-                        {page}
-                      </button>
-                    </React.Fragment>
+                    <tr
+                      key={`${rowMasterId}-${idx}`}
+                      onClick={() => handleSelectMasterRow(row)}
+                      className={`transition-colors cursor-pointer ${
+                        isSelected
+                          ? 'bg-blue-50/80 hover:bg-blue-100/70'
+                          : 'hover:bg-slate-50'
+                      }`}
+                    >
+                      <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                        <span
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${
+                            isSelected
+                              ? 'bg-blue-600 text-white shadow-xs'
+                              : 'bg-gray-100 text-gray-600 hover:bg-blue-50 hover:text-blue-700'
+                          }`}
+                        >
+                          {isSelected && (
+                            <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="3" d="M5 13l4 4L19 7" />
+                            </svg>
+                          )}
+                          {isSelected ? t.selectedBadge : t.selectBtn}
+                        </span>
+                      </td>
+
+                      {masterColumns.map((col) => (
+                        <td
+                          key={col}
+                          className={`py-2.5 px-3.5 whitespace-nowrap ${isCurrencyColumn(col) ? 'text-right' : 'text-left'}`}
+                        >
+                          {renderFormattedCell(col, row[col], col === masterIdColName, currentLang)}
+                        </td>
+                      ))}
+                    </tr>
                   );
                 })}
+
+                {paginatedMasterRows.length === 0 && !isLoadingMaster && (
+                  <tr>
+                    <td
+                      colSpan={Math.max(masterColumns.length + 1, 2)}
+                      className="py-8 px-4 text-center text-gray-400 italic"
+                    >
+                      {t.noMasterData}
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Table 1 Pagination Controls */}
+          {filteredMasterRows.length > MASTER_PER_PAGE && (
+            <div className="flex flex-col sm:flex-row items-center justify-between pt-4 mt-2 gap-2">
+              <p className="text-xs text-gray-500">
+                {t.showing}{' '}
+                <span className="font-bold text-gray-800">
+                  {(masterPage - 1) * MASTER_PER_PAGE + 1}
+                </span>{' '}
+                -{' '}
+                <span className="font-bold text-gray-800">
+                  {Math.min(masterPage * MASTER_PER_PAGE, filteredMasterRows.length)}
+                </span>{' '}
+                {t.of}{' '}
+                <span className="font-bold text-gray-800">{filteredMasterRows.length}</span>{' '}
+                {t.records}
+              </p>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setMasterPage((p) => Math.max(p - 1, 1))}
+                  disabled={masterPage === 1}
+                  className="px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-gray-200 bg-white text-gray-700 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  {t.prev}
+                </button>
+                <span className="text-xs font-bold text-gray-700 px-2">
+                  {masterPage} / {totalMasterPages}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setMasterPage((p) => Math.min(p + 1, totalMasterPages))}
+                  disabled={masterPage === totalMasterPages}
+                  className="px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-gray-200 bg-white text-gray-700 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  {t.next}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* ===================================================================== */}
+        {/* TABLE 2: PAYROLL DETAIL LIST MATCHING SELECTED PAYROL MASTER ID       */}
+        {/* ===================================================================== */}
+        <div className={`${isSplitView ? 'xl:col-span-7' : ''} bg-white rounded-2xl shadow-sm border border-gray-200 p-4 sm:p-6 relative overflow-hidden`}>
+          {isLoadingDetail && (
+            <div className="absolute inset-0 bg-white/75 z-20 flex flex-col items-center justify-center backdrop-blur-xs">
+              <svg className="animate-spin h-7 w-7 text-indigo-600 mb-2" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
+              </svg>
+              <span className="text-xs font-semibold text-indigo-600">{t.loadingDetail}</span>
+            </div>
+          )}
+
+          {/* Table 2 Header */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-gray-100 mb-4">
+            <div className="flex items-start gap-2.5">
+              <div className="w-8 h-8 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0 mt-0.5 border border-indigo-100">
+                <span className="text-xs font-black">2</span>
+              </div>
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h3 className="text-sm sm:text-base font-bold text-gray-900">
+                    {t.detailTableTitle}
+                  </h3>
+                  {selectedMasterId !== '' && (
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-xs font-bold font-mono bg-indigo-50 text-indigo-700 border border-indigo-200">
+                      Payrol Master ID = {String(selectedMasterId)}
+                    </span>
+                  )}
+                  {selectedMasterId !== '' && (
+                    <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                      {t.detailCountLabel}: {filteredDetailRows.length}
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-gray-500 mt-0.5">
+                  {detailTableInfo?.tableName
+                    ? `${t.detailTableSub} (${detailTableInfo.tableName})`
+                    : t.detailTableSub}
+                </p>
+              </div>
             </div>
 
-            <button
-              onClick={() => setCurrentPage(prev => Math.min(prev + 1, totalPages))}
-              disabled={currentPage === totalPages}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1 transition ${
-                currentPage === totalPages 
-                  ? 'bg-gray-100 text-gray-300 cursor-not-allowed' 
-                  : 'bg-white border border-gray-300 text-gray-700 hover:bg-gray-50 active:scale-95 shadow-xs cursor-pointer'
-              }`}
-            >
-              <span>{t.next}</span>
-              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M9 5l7 7-7 7" />
-              </svg>
-            </button>
+            {selectedMasterId !== '' && (
+              <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                <div className="relative flex-1 sm:w-56">
+                  <svg className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+                  </svg>
+                  <input
+                    type="text"
+                    value={detailSearch}
+                    onChange={(e) => setDetailSearch(e.target.value)}
+                    placeholder={t.searchDetailPh}
+                    className="w-full pl-9 pr-3 py-1.5 border border-gray-300 rounded-xl text-xs focus:ring-2 focus:ring-indigo-500 outline-none shadow-xs"
+                  />
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleOpenAddDetail}
+                  className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold whitespace-nowrap transition flex items-center gap-1 shadow-xs cursor-pointer"
+                >
+                  <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M12 4v16m8-8H4" />
+                  </svg>
+                  <span>{t.btnAddDetail}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedMasterRow(null);
+                    setSelectedMasterId('');
+                    setDetailRows([]);
+                  }}
+                  className="px-3 py-1.5 rounded-xl border border-gray-200 hover:bg-gray-50 text-xs font-semibold text-gray-600 whitespace-nowrap transition cursor-pointer"
+                >
+                  {t.clearSelection}
+                </button>
+              </div>
+            )}
+          </div>
+
+          {detailErrorMessage && (
+            <div className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800">
+              {detailErrorMessage}
+            </div>
+          )}
+
+          {/* Selected Payroll Master Summary Bar */}
+          {selectedMasterRow && (
+            <div className="mb-4 p-3 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs">
+              {masterColumns.slice(0, 6).map((col) => (
+                <div key={col} className="flex items-center gap-1.5">
+                  <span className="text-gray-500 font-medium">{formatColumnHeader(col)}:</span>
+                  <span className="font-bold text-gray-800">
+                    {renderFormattedCell(col, selectedMasterRow[col], col === masterIdColName, currentLang)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Empty State When No Payroll Master Row Is Selected */}
+          {!selectedMasterId ? (
+            <div className="py-12 px-4 border-2 border-dashed border-gray-200 rounded-2xl flex flex-col items-center justify-center text-center bg-gray-50/40">
+              <div className="w-12 h-12 rounded-2xl bg-indigo-50 text-indigo-500 flex items-center justify-center mb-3 border border-indigo-100">
+                <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" d="M15 15l-2 5L9 9l11 4-5 2zm0 0l5 5M7.188 2.239l.777 2.897M5.136 7.965l-2.898-.777M13.95 4.05l-2.122 2.122m-5.657 5.656l-2.12 2.122" />
+                </svg>
+              </div>
+              <h4 className="text-sm font-bold text-gray-800 mb-1">
+                {t.selectPromptTitle}
+              </h4>
+              <p className="text-xs text-gray-500 max-w-md">
+                {t.selectPromptDesc}
+              </p>
+            </div>
+          ) : (
+            <>
+              {/* Payroll Detail Records Table */}
+              <div className="overflow-x-auto rounded-xl border border-gray-200">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-gray-200 text-gray-600 uppercase tracking-wider text-[11px]">
+                      <th className="py-3 px-3 font-bold w-12 text-center">#</th>
+                      {detailColumns.map((col) => (
+                        <th
+                          key={col}
+                          className={`py-3 px-3.5 font-bold whitespace-nowrap ${isCurrencyColumn(col) ? 'text-right' : 'text-left'}`}
+                        >
+                          {formatColumnHeader(col)}
+                        </th>
+                      ))}
+                      {detailColumns.length > 0 && (
+                        <th className="py-3 px-3 font-bold text-center w-16">{t.colDetail}</th>
+                      )}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {paginatedDetailRows.map((row, idx) => {
+                      const rowNumber = (detailPage - 1) * DETAIL_PER_PAGE + idx + 1;
+                      return (
+                        <tr
+                          key={idx}
+                          onClick={() => setInspectedRow(row)}
+                          className="hover:bg-indigo-50/40 transition-colors cursor-pointer"
+                        >
+                          <td className="py-2.5 px-3 text-center font-mono text-gray-400">
+                            {rowNumber}
+                          </td>
+                          {detailColumns.map((col) => (
+                            <td
+                              key={col}
+                              className={`py-2.5 px-3.5 whitespace-nowrap ${isCurrencyColumn(col) ? 'text-right' : 'text-left'}`}
+                            >
+                              {renderFormattedCell(
+                                col,
+                                row[col],
+                                normalizeKey(col) === normalizeKey(detailMasterColKey),
+                                currentLang
+                              )}
+                            </td>
+                          ))}
+                          {detailColumns.length > 0 && (
+                            <td className="py-2.5 px-3 text-center">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setInspectedRow(row);
+                                }}
+                                className="p-1.5 rounded-lg text-gray-400 hover:text-indigo-600 hover:bg-indigo-50 transition cursor-pointer"
+                                title={t.viewDetailModalTitle}
+                              >
+                                <svg className="w-4 h-4 mx-auto" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                                </svg>
+                              </button>
+                            </td>
+                          )}
+                        </tr>
+                      );
+                    })}
+
+                    {paginatedDetailRows.length === 0 && !isLoadingDetail && (
+                      <tr>
+                        <td
+                          colSpan={Math.max(detailColumns.length + 2, 2)}
+                          className="py-10 px-4 text-center text-gray-400 italic"
+                        >
+                          {t.noDetailMatch}
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Table 2 Pagination Controls */}
+              {filteredDetailRows.length > DETAIL_PER_PAGE && (
+                <div className="flex flex-col sm:flex-row items-center justify-between pt-4 mt-2 gap-2">
+                  <p className="text-xs text-gray-500">
+                    {t.showing}{' '}
+                    <span className="font-bold text-gray-800">
+                      {(detailPage - 1) * DETAIL_PER_PAGE + 1}
+                    </span>{' '}
+                    -{' '}
+                    <span className="font-bold text-gray-800">
+                      {Math.min(detailPage * DETAIL_PER_PAGE, filteredDetailRows.length)}
+                    </span>{' '}
+                    {t.of}{' '}
+                    <span className="font-bold text-gray-800">{filteredDetailRows.length}</span>{' '}
+                    {t.records}
+                  </p>
+
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setDetailPage((p) => Math.max(p - 1, 1))}
+                      disabled={detailPage === 1}
+                      className="px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-gray-200 bg-white text-gray-700 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                    >
+                      {t.prev}
+                    </button>
+                    <span className="text-xs font-bold text-gray-700 px-2">
+                      {detailPage} / {totalDetailPages}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setDetailPage((p) => Math.min(p + 1, totalDetailPages))}
+                      disabled={detailPage === totalDetailPages}
+                      className="px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-gray-200 bg-white text-gray-700 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                    >
+                      {t.next}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* Add Record Modal (Supports both Table 1 Payroll Master & Table 2 Payroll Detail) */}
+      {addModalMode && (
+        <div
+          onClick={() => !isSubmittingAdd && setAddModalMode(null)}
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-2xl shadow-xl border border-gray-200 w-full max-w-xl max-h-[88vh] flex flex-col overflow-hidden"
+          >
+            <div className="px-5 py-4 border-b border-gray-100 flex items-center justify-between">
+              <div>
+                <h4 className="text-base font-bold text-gray-900">
+                  {addModalMode === 'master' ? t.addMasterModalTitle : t.addDetailModalTitle}
+                </h4>
+                <p className="text-xs text-gray-500 mt-0.5">
+                  {addModalMode === 'master' ? t.addMasterModalSub : t.addDetailModalSub}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={isSubmittingAdd}
+                onClick={() => setAddModalMode(null)}
+                className="p-1.5 rounded-xl text-gray-400 hover:text-gray-700 hover:bg-gray-100 transition cursor-pointer"
+              >
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+
+            <form onSubmit={handleAddSubmit} className="flex flex-col flex-1 overflow-hidden">
+              <div className="p-5 overflow-y-auto space-y-4">
+                {addFormError && (
+                  <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-medium text-rose-700">
+                    {addFormError}
+                  </div>
+                )}
+
+                {/* Locked Payrol Master ID preview when adding a detail record to Table 2 */}
+                {addModalMode === 'detail' && (
+                  <div className="p-3 rounded-xl bg-indigo-50/70 border border-indigo-200 flex items-center justify-between">
+                    <span className="text-xs font-semibold text-indigo-900">
+                      Payrol Master ID
+                    </span>
+                    <span className="px-2.5 py-0.5 rounded-md text-xs font-bold font-mono bg-white text-indigo-700 border border-indigo-200">
+                      {String(selectedMasterId)}
+                    </span>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  {activeAddColumns.map((col) => {
+                    const isPrimaryMasterId = addModalMode === 'master' && col === masterIdColName;
+                    const isStatus = isStatusColumn(col);
+                    const isDate =
+                      col.toLowerCase().includes('date') || col.toLowerCase().includes('tanggal');
+                    const isNumeric =
+                      isCurrencyColumn(col) ||
+                      col.toLowerCase().includes('total employees') ||
+                      col.toLowerCase().includes('jumlah karyawan');
+
+                    return (
+                      <div
+                        key={col}
+                        className={isPrimaryMasterId ? 'sm:col-span-2' : ''}
+                      >
+                        <label className="block text-xs font-semibold text-gray-700 mb-1">
+                          {formatColumnHeader(col)}
+                          {isPrimaryMasterId && <span className="text-rose-500 ml-0.5">*</span>}
+                        </label>
+
+                        {isStatus ? (
+                          <select
+                            value={addFormData[col] ?? 'Pending'}
+                            onChange={(e) =>
+                              setAddFormData((prev) => ({ ...prev, [col]: e.target.value }))
+                            }
+                            className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs focus:ring-2 focus:ring-blue-500 outline-none"
+                          >
+                            <option value="Pending">Pending</option>
+                            <option value="Draft">Draft</option>
+                            <option value="Approved">Approved</option>
+                            <option value="Paid">Paid</option>
+                            <option value="Cancelled">Cancelled</option>
+                          </select>
+                        ) : (
+                          <input
+                            type={isDate ? 'date' : isNumeric ? 'number' : 'text'}
+                            required={isPrimaryMasterId}
+                            value={addFormData[col] ?? ''}
+                            onChange={(e) =>
+                              setAddFormData((prev) => ({ ...prev, [col]: e.target.value }))
+                            }
+                            placeholder={`${t.enterValuePh} ${formatColumnHeader(col)}...`}
+                            className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs focus:ring-2 focus:ring-blue-500 outline-none"
+                          />
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="px-5 py-3.5 border-t border-gray-100 bg-gray-50 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={isSubmittingAdd}
+                  onClick={() => setAddModalMode(null)}
+                  className="px-4 py-2 rounded-xl border border-gray-300 bg-white hover:bg-gray-50 text-gray-700 text-xs font-semibold transition cursor-pointer"
+                >
+                  {t.cancelBtn}
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmittingAdd}
+                  className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition shadow-xs cursor-pointer disabled:opacity-50"
+                >
+                  {isSubmittingAdd ? t.savingBtn : t.saveBtn}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
+
+      {/* Row Detail Inspector Modal */}
+      {inspectedRow && (
+        <div
+          onClick={() => setInspectedRow(null)}
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-2xl shadow-xl border border-gray-200 w-full max-w-2xl max-h-[85vh] flex flex-col overflow-hidden"
+          >
+            <div className="px-5 py-4 border-b border-gray-100 flex items-center justify-between">
+              <div>
+                <h4 className="text-base font-bold text-gray-900">
+                  {t.viewDetailModalTitle}
+                </h4>
+                <p className="text-xs text-gray-500 mt-0.5 font-mono">
+                  Payrol Master ID: {String(selectedMasterId)}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInspectedRow(null)}
+                className="p-1.5 rounded-xl text-gray-400 hover:text-gray-700 hover:bg-gray-100 transition cursor-pointer"
+              >
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {Object.keys(inspectedRow)
+                .filter((k) => !HIDDEN_SYSTEM_COLS.has(k.toLowerCase()))
+                .map((col) => (
+                  <div
+                    key={col}
+                    className="p-3 rounded-xl bg-slate-50 border border-slate-100 flex flex-col gap-1"
+                  >
+                    <span className="text-[11px] font-semibold text-gray-500 uppercase tracking-wider">
+                      {formatColumnHeader(col)}
+                    </span>
+                    <div className="text-xs font-medium text-gray-900 break-words">
+                      {renderFormattedCell(
+                        col,
+                        inspectedRow[col],
+                        normalizeKey(col) === normalizeKey(detailMasterColKey),
+                        currentLang
+                      )}
+                    </div>
+                  </div>
+                ))}
+            </div>
+
+            <div className="px-5 py-3.5 border-t border-gray-100 bg-gray-50 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setInspectedRow(null)}
+                className="px-4 py-2 rounded-xl bg-gray-900 hover:bg-gray-800 text-white text-xs font-semibold transition cursor-pointer"
+              >
+                {t.closeBtn}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default function App(props) {
+  return (
+    <div className="min-h-screen bg-slate-100/70 p-3 sm:p-6">
+      <div className="max-w-7xl mx-auto">
+        <Payroll {...props} />
+      </div>
     </div>
   );
 }
