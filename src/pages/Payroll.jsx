@@ -527,6 +527,46 @@ function getDaysInMonth(year, monthIndex0) {
   return new Date(year, monthIndex0 + 1, 0).getDate();
 }
 
+// Mem-parsing nilai angka baik yang berupa number murni maupun string berformat Rupiah/ribuan/persen
+function parseNumericFlexible(val, fallback = 0) {
+  if (val === null || val === undefined || val === '') return fallback;
+  if (typeof val === 'number') return Number.isNaN(val) ? fallback : val;
+  if (typeof val === 'boolean') return val ? 1 : 0;
+
+  let str = String(val).trim();
+  if (!str) return fallback;
+
+  // Hilangkan label mata uang atau spasi
+  str = str.replace(/idr|rp|\s+/gi, '');
+
+  // Jika ada koma dan titik, tentukan separator desimal vs ribuan
+  if (str.includes(',') && str.includes('.')) {
+    if (str.lastIndexOf('.') > str.lastIndexOf(',')) {
+      // Format US: 1,000,000.50
+      str = str.replace(/,/g, '');
+    } else {
+      // Format ID: 1.000.000,50
+      str = str.replace(/\./g, '').replace(',', '.');
+    }
+  } else if (str.includes('.')) {
+    // Jika titik dipakai sebagai pemisah ribuan seperti 5.000.000 atau 10.500
+    const parts = str.split('.');
+    if (parts.length > 2 || (parts.length === 2 && parts[1].length === 3)) {
+      str = parts.join('');
+    }
+  } else if (str.includes(',')) {
+    const parts = str.split(',');
+    if (parts.length > 2 || (parts.length === 2 && parts[1].length === 3)) {
+      str = parts.join('');
+    } else {
+      str = str.replace(',', '.');
+    }
+  }
+
+  const parsed = Number(str);
+  return Number.isNaN(parsed) ? fallback : parsed;
+}
+
 // Badge status yang membaca langsung nilai kolom status secara aman
 function StatusBadge({ statusValue }) {
   const safeInput =
@@ -579,49 +619,75 @@ function computePayrollForEmployee(emp, masterDateStr, monthNum, yearNum, lookup
   const religion = String(getFieldValue(emp, ['Religion', 'religion'], '')).trim();
   const jobGrade = String(getFieldValue(emp, ['Job Grade', 'job_grade'], '')).trim();
   const eligibleServiceCharge = getFieldValue(emp, ['Eligible for Service Charge?', 'eligible_for_service_charge'], '');
-  const bpjsTkStatus = String(getFieldValue(emp, ['BPJS Ketenagakerjaan Status', 'bpjs_tk_status'], '')).trim();
-  const bpjsKesStatus = String(getFieldValue(emp, ['BPJS Kesehatan Status', 'bpjs_kes_status'], '')).trim();
-  const terCategory = String(getFieldValue(emp, ['TER', 'ter', 'TER Category'], '')).trim();
-  const taxAllowanceFlag =
-    String(getFieldValue(emp, ['Tax Allowance?', 'tax_allowance'], '')).toLowerCase() === 'true';
+  const bpjsTkStatus = String(
+    getFieldValue(emp, ['BPJS Ketenagakerjaan Status', 'bpjs_ketenagakerjaan_status', 'bpjs_tk_status'], '')
+  ).trim();
+  const bpjsKesStatus = String(
+    getFieldValue(emp, ['BPJS Kesehatan Status', 'bpjs_kesehatan_status', 'bpjs_kes_status'], '')
+  ).trim();
+  const terCategory = String(getFieldValue(emp, ['TER', 'ter', 'TER Category', 'Jenis TER'], '')).trim();
+  const rawTaxAllowanceFlag = String(getFieldValue(emp, ['Tax Allowance?', 'tax_allowance', 'Tax Allowance'], '')).trim().toLowerCase();
+  const taxAllowanceFlag = rawTaxAllowanceFlag === 'true' || rawTaxAllowanceFlag === 'yes' || rawTaxAllowanceFlag === '1';
 
   const joinDate = parseDateValue(getFieldValue(emp, ['Join Date', 'join_date', 'joindate'], ''));
   const lastWorkingDate = parseDateValue(getFieldValue(emp, ['Last Working Date', 'last_working_date'], ''));
-  const monthsSinceJoinRaw = Number(getFieldValue(emp, ['Months Since Join Date', 'months_since_join_date'], 0));
-  const monthsSinceJoin = Number.isNaN(monthsSinceJoinRaw) ? 0 : monthsSinceJoinRaw;
-  const daysWorked1stMonthRaw = Number(
-    getFieldValue(emp, ['No of days worked on 1st Month', 'no_of_days_worked_on_1st_month'], 0)
+  const rawMonthsSinceJoinField = getFieldValue(emp, ['Months Since Join Date', 'months_since_join_date'], '');
+  const hasMonthsSinceJoinField =
+    rawMonthsSinceJoinField !== null &&
+    rawMonthsSinceJoinField !== undefined &&
+    String(rawMonthsSinceJoinField).trim() !== '';
+  const monthsSinceJoinRaw = parseNumericFlexible(rawMonthsSinceJoinField, 0);
+  const monthsSinceJoin = hasMonthsSinceJoinField
+    ? monthsSinceJoinRaw
+    : joinDate
+      ? Math.max(0, (yearNum - joinDate.getFullYear()) * 12 + (monthNum - (joinDate.getMonth() + 1)))
+      : 1;
+  const daysWorked1stMonth = parseNumericFlexible(
+    getFieldValue(emp, ['No of days worked on 1st Month', 'no_of_days_worked_on_1st_month'], 0),
+    0
   );
-  const daysWorked1stMonth = Number.isNaN(daysWorked1stMonthRaw) ? 0 : daysWorked1stMonthRaw;
 
   const rawBasicSalaryField = getFieldValue(emp, ['Basic Salary', 'basic_salary'], '');
   const isBasicSalaryBlank =
     rawBasicSalaryField === null ||
     rawBasicSalaryField === undefined ||
     String(rawBasicSalaryField).trim() === '';
-  const baseBasicSalary = Number(rawBasicSalaryField) || 0;
-  const proratedBasic1stMonth =
-    Number(getFieldValue(emp, ['Prorated Basic Salary 1st Month', 'prorated_basic_salary_1st_month'], 0)) || 0;
-  const basicSalaryLastMonth =
-    Number(getFieldValue(emp, ['Basic Salary Last Month', 'basic_salary_last_month'], 0)) || 0;
-  const baseTravelAllow =
-    Number(getFieldValue(emp, ['Travel & Communication Allowance', 'travel_communication_allowance'], 0)) || 0;
-  const baseMealAllow = Number(getFieldValue(emp, ['Meal Allowance', 'meal_allowance'], 0)) || 0;
-  const otherAllowances = Number(getFieldValue(emp, ['Other Allowances', 'other_allowances'], 0)) || 0;
-  const basePositionAllow = Number(getFieldValue(emp, ['Position Allowance', 'position_allowance'], 0)) || 0;
-  const bonus = Number(getFieldValue(emp, ['Bonus', 'bonus'], 0)) || 0;
+  const baseBasicSalary = parseNumericFlexible(rawBasicSalaryField, 0);
+  const proratedBasic1stMonth = parseNumericFlexible(
+    getFieldValue(emp, ['Prorated Basic Salary 1st Month', 'prorated_basic_salary_1st_month'], baseBasicSalary),
+    baseBasicSalary
+  );
+  const basicSalaryLastMonth = parseNumericFlexible(
+    getFieldValue(emp, ['Basic Salary Last Month', 'basic_salary_last_month'], baseBasicSalary),
+    baseBasicSalary
+  );
+  const baseTravelAllow = parseNumericFlexible(
+    getFieldValue(emp, ['Travel & Communication Allowance', 'travel_communication_allowance'], 0),
+    0
+  );
+  const baseMealAllow = parseNumericFlexible(getFieldValue(emp, ['Meal Allowance', 'meal_allowance'], 0), 0);
+  const otherAllowances = parseNumericFlexible(getFieldValue(emp, ['Other Allowances', 'other_allowances'], 0), 0);
+  const basePositionAllow = parseNumericFlexible(
+    getFieldValue(emp, ['Position Allowance', 'position_allowance'], 0),
+    0
+  );
+  const bonus = parseNumericFlexible(getFieldValue(emp, ['Bonus', 'bonus'], 0), 0);
 
   const now = new Date();
   const curMonth = now.getMonth() + 1;
   const curYear = now.getFullYear();
   const masterDate = parseDateValue(masterDateStr) || now;
   const prevMonthDays = getDaysInMonth(masterDate.getFullYear(), masterDate.getMonth() - 1);
-  const joinedAfterCutoff = Boolean(
-    joinDate &&
-      joinDate.getDate() > 20 &&
-      joinDate.getMonth() + 1 === curMonth &&
-      joinDate.getFullYear() === curYear
-  );
+  const rawJoinedAfterCutoff = getFieldValue(emp, ['Joined after Cutoff Date?', 'joined_after_cutoff'], '');
+  const joinedAfterCutoff =
+    String(rawJoinedAfterCutoff).trim() !== ''
+      ? ['true', 'yes', '1'].includes(String(rawJoinedAfterCutoff).trim().toLowerCase())
+      : Boolean(
+          joinDate &&
+            joinDate.getDate() > 20 &&
+            joinDate.getMonth() + 1 === curMonth &&
+            joinDate.getFullYear() === curYear
+        );
 
   let basicSalary = 0;
   const statusLower = empStatus.toLowerCase();
@@ -631,7 +697,7 @@ function computePayrollForEmployee(emp, masterDateStr, monthNum, yearNum, lookup
     } else if (joinDate && joinDate.getMonth() + 1 === curMonth && joinDate.getDate() > 20) {
       basicSalary = 0;
     } else {
-      basicSalary = proratedBasic1stMonth;
+      basicSalary = proratedBasic1stMonth > 0 ? proratedBasic1stMonth : baseBasicSalary;
     }
   } else if (statusLower.includes('off-boarding') || statusLower.includes('off boarding')) {
     if (lastWorkingDate) {
@@ -735,15 +801,16 @@ function computePayrollForEmployee(emp, masterDateStr, monthNum, yearNum, lookup
     return rEmail === empEmail.toLowerCase() && rMonth === monthNum && rYear === yearNum;
   });
   const serviceCharge = matchedSc
-    ? Number(getFieldValue(matchedSc, ['Rounded Amount', 'rounded_amount', 'amount'], 0)) || 0
+    ? parseNumericFlexible(getFieldValue(matchedSc, ['Rounded Amount', 'rounded_amount', 'amount'], 0), 0)
     : 0;
 
   const getBpjsRule = (bpjsName) => {
+    const targetNorm = bpjsName.toLowerCase().trim();
     return (
       bpjsRows.find((r) => {
-        const rYear = Number(getFieldValue(r, ['Year', 'year'], 0));
-        const rName = String(getFieldValue(r, ['BPJS Name', 'bpjs_name', 'name'], '')).trim();
-        return rYear === yearNum && rName === bpjsName;
+        const rYear = parseNumericFlexible(getFieldValue(r, ['Year', 'year'], 0), 0);
+        const rName = String(getFieldValue(r, ['BPJS Name', 'bpjs_name', 'name'], '')).trim().toLowerCase();
+        return rYear === yearNum && (rName === targetNorm || rName.includes(targetNorm.split(' ')[0].toLowerCase()));
       }) || {}
     );
   };
@@ -751,17 +818,26 @@ function computePayrollForEmployee(emp, masterDateStr, monthNum, yearNum, lookup
   const calcBpjsAmount = (bpjsName, sideKey, applyMaxCap, allowEmptyString) => {
     if (joinedAfterCutoff) return 0;
     const rule = getBpjsRule(bpjsName);
-    const minVal = Number(getFieldValue(rule, ['Minimum', 'minimum'], 0)) || 0;
-    const maxVal = Number(getFieldValue(rule, ['Maximum', 'maximum'], Infinity));
-    const pct = Number(getFieldValue(rule, [sideKey, sideKey.toLowerCase().replace(/\s+/g, '_')], 0)) || 0;
+    const minVal = parseNumericFlexible(getFieldValue(rule, ['Minimum', 'minimum'], 0), 0);
+    const rawMax = getFieldValue(rule, ['Maximum', 'maximum'], '');
+    const maxVal =
+      rawMax !== null && rawMax !== undefined && String(rawMax).trim() !== ''
+        ? parseNumericFlexible(rawMax, Infinity)
+        : Infinity;
+    const pct = parseNumericFlexible(
+      getFieldValue(rule, [sideKey, sideKey.toLowerCase().replace(/[^a-z0-9]/g, '_')], 0),
+      0
+    );
 
     if (bpjsName === 'JHT (Jaminan Hari Tua)') {
-      if (!(bpjsTkStatus === 'Active' && empType !== 'DW Contract')) return allowEmptyString ? '' : 0;
+      if (!(bpjsTkStatus.toLowerCase() === 'active' && empType.toLowerCase() !== 'dw contract')) {
+        return allowEmptyString ? '' : 0;
+      }
       const base = basicSalary <= minVal ? minVal : basicSalary;
       return (base * pct) / 100;
     }
     if (bpjsName === 'JP (Jaminan Pensiun)') {
-      if (!(bpjsTkStatus === 'Active' && nationality === 'Indonesian' && empType !== 'DW Contract')) {
+      if (!(bpjsTkStatus.toLowerCase() === 'active' && nationality.toLowerCase() === 'indonesian' && empType.toLowerCase() !== 'dw contract')) {
         return allowEmptyString ? '' : 0;
       }
       let base = basicSalary;
@@ -770,13 +846,13 @@ function computePayrollForEmployee(emp, masterDateStr, monthNum, yearNum, lookup
       return (base * pct) / 100;
     }
     if (bpjsName === 'BPJS Health/Jaminan Kesehatan') {
-      if (bpjsKesStatus !== 'Active') return allowEmptyString ? '' : 0;
+      if (bpjsKesStatus.toLowerCase() !== 'active') return allowEmptyString ? '' : 0;
       let base = basicSalary;
       if (basicSalary <= minVal) base = minVal;
       else if (applyMaxCap && basicSalary >= maxVal) base = maxVal;
       return (base * pct) / 100;
     }
-    if (bpjsTkStatus !== 'Active') return allowEmptyString ? '' : 0;
+    if (bpjsTkStatus.toLowerCase() !== 'active') return allowEmptyString ? '' : 0;
     const base = basicSalary <= minVal ? minVal : basicSalary;
     return (base * pct) / 100;
   };
@@ -799,20 +875,20 @@ function computePayrollForEmployee(emp, masterDateStr, monthNum, yearNum, lookup
   const jkk = Number(jkkRaw) || 0;
 
   const matchedThrDate = thrDatesRows.find((r) => {
-    const rMonth = Number(getFieldValue(r, ['Month', 'month'], 0));
-    const rYear = Number(getFieldValue(r, ['Year', 'year'], 0));
-    const rRel = String(getFieldValue(r, ['Religion', 'religion'], '')).trim();
-    const rSt = String(getFieldValue(r, ['Status', 'status'], '')).trim();
-    return rMonth === monthNum && rYear === yearNum && rRel === religion && rSt === 'Approved';
+    const rMonth = parseNumericFlexible(getFieldValue(r, ['Month', 'month'], 0), 0);
+    const rYear = parseNumericFlexible(getFieldValue(r, ['Year', 'year'], 0), 0);
+    const rRel = String(getFieldValue(r, ['Religion', 'religion'], '')).trim().toLowerCase();
+    const rSt = String(getFieldValue(r, ['Status', 'status'], '')).trim().toLowerCase();
+    return rMonth === monthNum && rYear === yearNum && rRel === religion.toLowerCase() && rSt === 'approved';
   });
   let thrAmount = '';
   if (matchedThrDate) {
     const matchedThrPay = thrPaymentsRows.find((r) => {
       const rEmail = String(getFieldValue(r, ['Employee Email', 'employee_email', 'email'], '')).trim().toLowerCase();
-      const rYear = Number(getFieldValue(r, ['Year', 'year'], 0));
+      const rYear = parseNumericFlexible(getFieldValue(r, ['Year', 'year'], 0), 0);
       return rEmail === empEmail.toLowerCase() && rYear === yearNum;
     });
-    thrAmount = matchedThrPay ? Number(getFieldValue(matchedThrPay, ['Amount', 'amount'], 0)) || 0 : 0;
+    thrAmount = matchedThrPay ? parseNumericFlexible(getFieldValue(matchedThrPay, ['Amount', 'amount'], 0), 0) : 0;
   }
 
   // Position Allowance: "" when condition does not match, numeric when matched
@@ -834,12 +910,18 @@ function computePayrollForEmployee(emp, masterDateStr, monthNum, yearNum, lookup
 
   const netAmount = basicSalary + mealAllowance + travelAllowance + serviceCharge + jkk + jkm + bpjsHealthComp;
   const matchedTax = incomeTaxRows.find((r) => {
-    const jenis = String(getFieldValue(r, ['Jenis TER', 'jenis_ter', 'ter'], '')).trim();
-    const fromVal = Number(getFieldValue(r, ['From', 'from'], -Infinity));
-    const toVal = Number(getFieldValue(r, ['To', 'to'], Infinity));
-    return jenis === terCategory && fromVal <= netAmount && toVal >= netAmount;
+    const jenis = String(getFieldValue(r, ['Jenis TER', 'jenis_ter', 'ter'], '')).trim().toLowerCase();
+    const fromVal = parseNumericFlexible(getFieldValue(r, ['From', 'from'], -Infinity), -Infinity);
+    const rawTo = getFieldValue(r, ['To', 'to'], '');
+    const toVal =
+      rawTo !== null && rawTo !== undefined && String(rawTo).trim() !== ''
+        ? parseNumericFlexible(rawTo, Infinity)
+        : Infinity;
+    return jenis === terCategory.toLowerCase() && fromVal <= netAmount && toVal >= netAmount;
   });
-  const terArt21 = matchedTax ? Number(getFieldValue(matchedTax, ['Percentage', 'percentage'], 0)) || 0 : 0;
+  const terArt21 = matchedTax
+    ? parseNumericFlexible(getFieldValue(matchedTax, ['Percentage', 'percentage'], 0), 0)
+    : 0;
   // Normalisasi persentase TER jika disimpan dalam bentuk angka persen (misalnya 5 -> 0.05) maupun desimal (0.05)
   const terRateFactor = terArt21 > 1 ? terArt21 / 100 : terArt21;
   const grossUpCalc = terRateFactor > 0 && terRateFactor < 1 ? netAmount / (1 - terRateFactor) : netAmount;
@@ -873,8 +955,12 @@ function computePayrollForEmployee(emp, masterDateStr, monthNum, yearNum, lookup
     (jpEmployee + jhtEmployee + bpjsHealthEmp + incomeTaxArt21);
 
   const jpRule = getBpjsRule('JP (Jaminan Pensiun)');
-  const jpMin = Number(getFieldValue(jpRule, ['Minimum', 'minimum'], 0)) || 0;
-  const jpMax = Number(getFieldValue(jpRule, ['Maximum', 'maximum'], Infinity));
+  const jpMin = parseNumericFlexible(getFieldValue(jpRule, ['Minimum', 'minimum'], 0), 0);
+  const rawJpMax = getFieldValue(jpRule, ['Maximum', 'maximum'], '');
+  const jpMax =
+    rawJpMax !== null && rawJpMax !== undefined && String(rawJpMax).trim() !== ''
+      ? parseNumericFlexible(rawJpMax, Infinity)
+      : Infinity;
   let bpjsTkRate = 0;
   if (!joinedAfterCutoff) {
     if (basicSalary <= jpMin) bpjsTkRate = jpMin;
@@ -883,8 +969,12 @@ function computePayrollForEmployee(emp, masterDateStr, monthNum, yearNum, lookup
   }
 
   const kesRule = getBpjsRule('BPJS Health/Jaminan Kesehatan');
-  const kesMin = Number(getFieldValue(kesRule, ['Minimum', 'minimum'], 0)) || 0;
-  const kesMax = Number(getFieldValue(kesRule, ['Maximum', 'maximum'], Infinity));
+  const kesMin = parseNumericFlexible(getFieldValue(kesRule, ['Minimum', 'minimum'], 0), 0);
+  const rawKesMax = getFieldValue(kesRule, ['Maximum', 'maximum'], '');
+  const kesMax =
+    rawKesMax !== null && rawKesMax !== undefined && String(rawKesMax).trim() !== ''
+      ? parseNumericFlexible(rawKesMax, Infinity)
+      : Infinity;
   let bpjsKesRate = 0;
   if (!joinedAfterCutoff) {
     if (basicSalary <= kesMin) bpjsKesRate = kesMin;
