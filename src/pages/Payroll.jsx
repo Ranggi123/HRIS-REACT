@@ -998,8 +998,11 @@ function PayrollContent() {
         if (Array.isArray(rows) && rows.length > 0) {
           return sanitizeRowsArray(rows);
         }
-      } catch {
-        // Abaikan tabel referensi opsional yang tidak tersedia
+      } catch (err) {
+        // Stop probing variants immediately when the table does not exist (404)
+        if (err && err.status === 404) {
+          break;
+        }
       }
     }
     return [];
@@ -1150,11 +1153,11 @@ function PayrollContent() {
       });
 
       const [bpjsRows, thrDatesRows, thrPaymentsRows, serviceChargeRows, incomeTaxRows] = await Promise.all([
-        safeFetchOptionalTable(['BPJS', 'bpjs']),
-        safeFetchOptionalTable(['THR Dates', 'thr_dates']),
-        safeFetchOptionalTable(['THR Payments', 'thr_payments']),
-        safeFetchOptionalTable(['Service Charge Payments', 'service_charge_payments']),
-        safeFetchOptionalTable(['INCOME_TAX', 'income_tax']),
+        safeFetchOptionalTable(['bpjs', 'BPJS']),
+        safeFetchOptionalTable(['thr_dates', 'THR Dates']),
+        safeFetchOptionalTable(['thr_payments', 'THR Payments']),
+        safeFetchOptionalTable(['service_charge_payments', 'Service Charge Payments']),
+        safeFetchOptionalTable(['income_tax', 'INCOME_TAX']),
       ]);
 
       const existingPayrollSample = await safeFetchOptionalTable([DETAIL_TABLE]);
