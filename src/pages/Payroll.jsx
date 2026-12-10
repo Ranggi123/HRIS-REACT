@@ -6,11 +6,11 @@ const SUPABASE_ANON_KEY =
 
 const MASTER_TABLE = 'payroll_master';
 const DETAIL_TABLE_CANDIDATES = [
+  'payroll',
   'payroll_detail',
   'payroll_details',
   'payroll_items',
   'payroll_list',
-  'payroll',
   'payrol_detail',
   'payrol_details',
 ];
@@ -209,6 +209,42 @@ function getStoredAccessToken() {
     // Ignore storage access errors in restricted sandboxes
   }
   return SUPABASE_ANON_KEY;
+}
+
+// Fetch available table names from Supabase PostgREST OpenAPI spec to avoid 404 requests
+let cachedAvailableTables = null;
+
+async function getAvailableSupabaseTables() {
+  if (Array.isArray(cachedAvailableTables)) {
+    return cachedAvailableTables;
+  }
+
+  try {
+    const token = getStoredAccessToken();
+    const response = await fetch(`${SUPABASE_URL}/rest/v1/`, {
+      method: 'GET',
+      headers: {
+        apikey: SUPABASE_ANON_KEY,
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/openapi+json, application/json',
+      },
+    });
+
+    if (!response.ok) {
+      return null;
+    }
+
+    const spec = await response.json();
+    const paths = spec && typeof spec.paths === 'object' ? Object.keys(spec.paths) : [];
+    const tables = paths
+      .map((p) => p.replace(/^\/+/, '').split('/')[0])
+      .filter((name) => Boolean(name) && !name.startsWith('rpc'));
+
+    cachedAvailableTables = Array.from(new Set(tables));
+    return cachedAvailableTables;
+  } catch {
+    return null;
+  }
 }
 
 // Fetch all rows from a Supabase table using paginated ranges
@@ -472,7 +508,8 @@ export default function Payroll() {
 
   const [masterRows, setMasterRows] = useState([]);
   const [selectedMasterId, setSelectedMasterId] = useState('');
-  const [detailTableName, setDetailTableName] = useState(DETAIL_TABLE_CANDIDATES[0]);
+  const [detailTableName, setDetailTableName] = useState('payroll');
+  const [resolvedDetailTableRef, setResolvedDetailTableRef] = useState('');
   const [detailRows, setDetailRows] = useState([]);
 
   const [isLoadingMaster, setIsLoadingMaster] = useState(false);
@@ -519,6 +556,7 @@ export default function Payroll() {
     Date: monthBounds.todayStr,
     status: 'Pending',
   });
+
   const [detailForm, setDetailForm] = useState({
     'Employee Name': '',
     Department: '',
@@ -529,12 +567,22 @@ export default function Payroll() {
     status: '',
   });
 
-  // Row inspection modal
   const [inspectedRow, setInspectedRow] = useState(null);
 
-  // Detect best detail table containing Payrol Master ID column
+  // Detect best detail table containing Payrol Master ID column without triggering unnecessary 404s
   const resolveDetailTable = useCallback(async () => {
-    for (const candidate of DETAIL_TABLE_CANDIDATES) {
+    if (resolvedDetailTableRef) {
+      return resolvedDetailTableRef;
+    }
+
+    const availableTables = await getAvailableSupabaseTables();
+    const candidatePool = Array.isArray(availableTables) && availableTables.length > 0
+      ? DETAIL_TABLE_CANDIDATES.filter((cand) =>
+          availableTables.some((tbl) => tbl.toLowerCase() === cand.toLowerCase())
+        )
+      : DETAIL_TABLE_CANDIDATES;
+
+    for (const candidate of candidatePool) {
       try {
         const rows = await fetchAllTableRows(candidate, 50);
         if (Array.isArray(rows)) {
@@ -546,6 +594,7 @@ export default function Payroll() {
             );
           if (hasMasterIdCol) {
             setDetailTableName(candidate);
+            setResolvedDetailTableRef(candidate);
             return candidate;
           }
         }
@@ -553,8 +602,12 @@ export default function Payroll() {
         // Try next candidate table name
       }
     }
-    return detailTableName;
-  }, [detailTableName]);
+
+    const fallbackTable = candidatePool[0] || 'payroll';
+    setDetailTableName(fallbackTable);
+    setResolvedDetailTableRef(fallbackTable);
+    return fallbackTable;
+  }, [resolvedDetailTableRef]);
 
   // Load payroll_master sorted newest first by Created On
   const loadPayrollMaster = useCallback(async (keepSelectedId = '') => {
