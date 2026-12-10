@@ -5,15 +5,7 @@ const SUPABASE_ANON_KEY =
   'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImxmZXhweXFtamZreW12YmFjd2VvIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTA2MzA3OTEsImV4cCI6MjEwNjIwNjc5MX0._e53PLDxsbN0aYM1mqSxLkVGnS0X85D9FYBvb1sQIWY';
 
 const MASTER_TABLE = 'payroll_master';
-const DETAIL_TABLE_CANDIDATES = [
-  'payroll',
-  'payroll_detail',
-  'payroll_details',
-  'payroll_items',
-  'payroll_list',
-  'payrol_detail',
-  'payrol_details',
-];
+const DETAIL_TABLE = 'payroll';
 
 const MASTER_ID_KEYS = [
   'Payrol Master ID',
@@ -508,8 +500,7 @@ export default function Payroll() {
 
   const [masterRows, setMasterRows] = useState([]);
   const [selectedMasterId, setSelectedMasterId] = useState('');
-  const [detailTableName, setDetailTableName] = useState('payroll');
-  const [resolvedDetailTableRef, setResolvedDetailTableRef] = useState('');
+  const [detailTableName, setDetailTableName] = useState(DETAIL_TABLE);
   const [detailRows, setDetailRows] = useState([]);
 
   const [isLoadingMaster, setIsLoadingMaster] = useState(false);
@@ -569,45 +560,11 @@ export default function Payroll() {
 
   const [inspectedRow, setInspectedRow] = useState(null);
 
-  // Detect best detail table containing Payrol Master ID column without triggering unnecessary 404s
+  // Use the payroll table directly to avoid 404 lookups on non-existent candidate tables
   const resolveDetailTable = useCallback(async () => {
-    if (resolvedDetailTableRef) {
-      return resolvedDetailTableRef;
-    }
-
-    const availableTables = await getAvailableSupabaseTables();
-    const candidatePool = Array.isArray(availableTables) && availableTables.length > 0
-      ? DETAIL_TABLE_CANDIDATES.filter((cand) =>
-          availableTables.some((tbl) => tbl.toLowerCase() === cand.toLowerCase())
-        )
-      : DETAIL_TABLE_CANDIDATES;
-
-    for (const candidate of candidatePool) {
-      try {
-        const rows = await fetchAllTableRows(candidate, 50);
-        if (Array.isArray(rows)) {
-          const hasMasterIdCol =
-            rows.length === 0 ||
-            Boolean(getFieldValue(rows[0], MASTER_ID_KEYS, null)) ||
-            Object.keys(rows[0] || {}).some((k) =>
-              k.toLowerCase().replace(/[\s_-]/g, '').includes('masterid')
-            );
-          if (hasMasterIdCol) {
-            setDetailTableName(candidate);
-            setResolvedDetailTableRef(candidate);
-            return candidate;
-          }
-        }
-      } catch {
-        // Try next candidate table name
-      }
-    }
-
-    const fallbackTable = candidatePool[0] || 'payroll';
-    setDetailTableName(fallbackTable);
-    setResolvedDetailTableRef(fallbackTable);
-    return fallbackTable;
-  }, [resolvedDetailTableRef]);
+    setDetailTableName(DETAIL_TABLE);
+    return DETAIL_TABLE;
+  }, []);
 
   // Load payroll_master sorted newest first by Created On
   const loadPayrollMaster = useCallback(async (keepSelectedId = '') => {
