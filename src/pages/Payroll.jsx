@@ -949,6 +949,7 @@ function PayrollContent() {
   const [isAddMasterOpen, setIsAddMasterOpen] = useState(false);
   const [inspectedRow, setInspectedRow] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
+  const missingOptionalTablesRef = React.useRef(new Set());
 
   const monthBounds = useMemo(() => {
     const now = new Date();
@@ -993,15 +994,18 @@ function PayrollContent() {
 
   const safeFetchOptionalTable = useCallback(async (tableNames) => {
     for (const name of tableNames) {
+      const normalizedTableKey = String(name || '').trim().toLowerCase();
+      if (missingOptionalTablesRef.current.has(normalizedTableKey)) {
+        continue;
+      }
       try {
         const rows = await fetchAllRows(name);
         if (Array.isArray(rows) && rows.length > 0) {
           return sanitizeRowsArray(rows);
         }
       } catch (err) {
-        // Stop probing variants immediately when the table does not exist (404)
         if (err && err.status === 404) {
-          break;
+          missingOptionalTablesRef.current.add(normalizedTableKey);
         }
       }
     }
