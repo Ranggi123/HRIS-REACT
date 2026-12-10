@@ -604,7 +604,7 @@ export default function Payroll() {
           detailTitle: 'Tabel 2: Rincian Daftar Payroll',
           detailSubtitleSelected: 'Menampilkan data dengan Payrol Master ID =',
           detailSubtitleEmpty:
-            'Pilih salah satu baris pada tabel Payroll Master di atas untuk melihat daftar rinciannya',
+            'Pilih salah satu baris pada panel Payroll Master untuk melihat daftar rinciannya',
           searchMasterPh: 'Cari di Payroll Master...',
           searchDetailPh: 'Cari karyawan atau rincian payroll...',
           allStatus: 'Semua Status',
@@ -624,6 +624,8 @@ export default function Payroll() {
           prev: 'Sebelumnya',
           next: 'Selanjutnya',
           sortedNewest: 'Urut Created On Terbaru',
+          splitView: 'Tampilan Split',
+          stackView: 'Tampilan Atas-Bawah',
           modalDetailTitle: 'Detail Data Payroll',
           modalAddMasterTitle: 'Tambah Data Payroll Master',
           modalAddDetailTitle: 'Tambah Data Rincian Payroll',
@@ -648,7 +650,7 @@ export default function Payroll() {
           detailTitle: 'Table 2: Payroll Detail Records',
           detailSubtitleSelected: 'Showing records where Payrol Master ID =',
           detailSubtitleEmpty:
-            'Select a row from the Payroll Master table above to view its linked payroll list',
+            'Select a row from the Payroll Master panel to view its linked payroll list',
           searchMasterPh: 'Search Payroll Master...',
           searchDetailPh: 'Search employee or payroll details...',
           allStatus: 'All Status',
@@ -668,6 +670,8 @@ export default function Payroll() {
           prev: 'Previous',
           next: 'Next',
           sortedNewest: 'Sorted by Created On',
+          splitView: 'Split View',
+          stackView: 'Stacked View',
           modalDetailTitle: 'Payroll Record Details',
           modalAddMasterTitle: 'Add Payroll Master Record',
           modalAddDetailTitle: 'Add Payroll Detail Record',
@@ -713,6 +717,7 @@ export default function Payroll() {
   const [formError, setFormError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [toastMessage, setToastMessage] = useState('');
+  const [layoutMode, setLayoutMode] = useState('split'); // 'split' | 'stack'
 
   const showToast = useCallback((msg) => {
     setToastMessage(msg);
@@ -1234,7 +1239,7 @@ export default function Payroll() {
       : Math.min(detailPage * effectiveDetailLimit, filteredDetailRows.length);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {/* Toast Notification */}
       {toastMessage && (
         <div className="fixed bottom-5 right-5 z-50 bg-slate-900 text-white px-4 py-3 rounded-xl shadow-lg text-xs sm:text-sm font-medium flex items-center gap-2.5">
@@ -1244,7 +1249,7 @@ export default function Payroll() {
       )}
 
       {/* Main Page Header (No duplicate Add buttons here; Add buttons live in each table) */}
-      <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-4 sm:p-6">
+      <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-4 sm:p-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <div className="flex items-center gap-2.5 flex-wrap">
@@ -1259,87 +1264,51 @@ export default function Payroll() {
             <p className="text-xs sm:text-sm text-gray-500 mt-1">{t.pageSubtitle}</p>
           </div>
 
-          <button
-            type="button"
-            onClick={handleRefreshAll}
-            disabled={isLoadingMaster || isLoadingDetail}
-            className="self-start sm:self-auto px-4 py-2 border border-gray-200 hover:bg-gray-50 text-gray-700 rounded-xl text-xs font-semibold transition flex items-center gap-2 shadow-xs cursor-pointer disabled:opacity-50"
-          >
-            <svg
-              className={`w-4 h-4 ${
-                isLoadingMaster || isLoadingDetail ? 'animate-spin text-blue-600' : 'text-gray-500'
-              }`}
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth="2"
-                d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
-              />
-            </svg>
-            <span>{isLoadingMaster || isLoadingDetail ? t.btnLoading : t.btnRefresh}</span>
-          </button>
-        </div>
-      </div>
-
-      {/* ==================================================================== */}
-      {/* TABLE 1: PAYROLL MASTER                                              */}
-      {/* ==================================================================== */}
-      <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-4 sm:p-6 relative">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-4 border-b border-gray-100 mb-4">
-          <div className="flex items-start gap-3">
-            <div className="w-9 h-9 rounded-xl bg-blue-50 border border-blue-100 flex items-center justify-center text-blue-600 shrink-0 mt-0.5">
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth="2"
-                  d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
-                />
-              </svg>
-            </div>
-            <div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <h3 className="text-base font-bold text-gray-900">{t.masterTitle}</h3>
-                <span className="px-2 py-0.5 text-[11px] font-bold rounded-full bg-slate-100 text-slate-700">
-                  {filteredMasterRows.length}
-                </span>
-              </div>
-              <p className="text-xs text-gray-500 mt-0.5">{t.masterSubtitle}</p>
-            </div>
-          </div>
-
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
-            {/* Dynamic Status Filter from 'status' column */}
-            {masterStatusCol && masterStatusOptions.length > 0 && (
-              <select
-                value={masterStatusFilter}
-                onChange={(e) => setMasterStatusFilter(e.target.value)}
-                className="px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs font-medium text-gray-700 focus:ring-2 focus:ring-blue-500 outline-none cursor-pointer"
+          <div className="flex items-center gap-2 self-start sm:self-auto">
+            {/* Toggle Split / Stacked Layout */}
+            <div className="hidden lg:inline-flex bg-slate-100 p-1 rounded-xl border border-gray-200">
+              <button
+                type="button"
+                onClick={() => setLayoutMode('split')}
+                title={t.splitView}
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer ${
+                  layoutMode === 'split'
+                    ? 'bg-white text-blue-700 shadow-xs'
+                    : 'text-gray-600 hover:text-gray-900'
+                }`}
               >
-                <option value="All">{t.allStatus}</option>
-                {masterStatusOptions.map((st) => (
-                  <option key={st} value={st}>
-                    {st}
-                  </option>
-                ))}
-              </select>
-            )}
+                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 4H5a2 2 0 00-2 2v12a2 2 0 002 2h4m0-16v16m0-16h10a2 2 0 012 2v12a2 2 0 01-2 2H9" />
+                </svg>
+                <span>{t.splitView}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setLayoutMode('stack')}
+                title={t.stackView}
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer ${
+                  layoutMode === 'stack'
+                    ? 'bg-white text-blue-700 shadow-xs'
+                    : 'text-gray-600 hover:text-gray-900'
+                }`}
+              >
+                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 6h16M4 12h16M4 18h16" />
+                </svg>
+                <span>{t.stackView}</span>
+              </button>
+            </div>
 
-            {/* Search Input */}
-            <div className="relative min-w-[220px]">
-              <input
-                type="text"
-                value={masterSearch}
-                onChange={(e) => setMasterSearch(e.target.value)}
-                placeholder={t.searchMasterPh}
-                className="w-full pl-9 pr-3 py-2 border border-gray-300 rounded-xl text-xs focus:ring-2 focus:ring-blue-500 outline-none"
-              />
+            <button
+              type="button"
+              onClick={handleRefreshAll}
+              disabled={isLoadingMaster || isLoadingDetail}
+              className="px-4 py-2 border border-gray-200 hover:bg-gray-50 text-gray-700 rounded-xl text-xs font-semibold transition flex items-center gap-2 shadow-xs cursor-pointer disabled:opacity-50"
+            >
               <svg
-                className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2"
+                className={`w-4 h-4 ${
+                  isLoadingMaster || isLoadingDetail ? 'animate-spin text-blue-600' : 'text-gray-500'
+                }`}
                 fill="none"
                 stroke="currentColor"
                 viewBox="0 0 24 24"
@@ -1348,236 +1317,78 @@ export default function Payroll() {
                   strokeLinecap="round"
                   strokeLinejoin="round"
                   strokeWidth="2"
-                  d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"
+                  d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
                 />
               </svg>
-            </div>
-
-            {/* Table 1 + Add Button */}
-            <button
-              type="button"
-              onClick={openAddMasterModal}
-              className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold transition flex items-center justify-center gap-1.5 shadow-xs cursor-pointer shrink-0"
-            >
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M12 4v16m8-8H4" />
-              </svg>
-              <span>{t.btnAdd}</span>
+              <span>{isLoadingMaster || isLoadingDetail ? t.btnLoading : t.btnRefresh}</span>
             </button>
           </div>
         </div>
-
-        {masterError && (
-          <div className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium">
-            {masterError}
-          </div>
-        )}
-
-        <div className="overflow-x-auto border border-gray-200 rounded-xl">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="bg-slate-50 border-b border-gray-200 text-[11px] font-bold text-slate-600 uppercase tracking-wider">
-                <th className="py-3 px-3.5 whitespace-nowrap">{t.colSelection}</th>
-                {masterColumns.map((col) => (
-                  <th key={col} className="py-3 px-3.5 whitespace-nowrap">
-                    {formatColumnHeader(col)}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-100 text-xs">
-              {isLoadingMaster ? (
-                <tr>
-                  <td
-                    colSpan={Math.max(masterColumns.length + 1, 2)}
-                    className="py-10 text-center text-gray-500 font-medium"
-                  >
-                    {t.btnLoading}
-                  </td>
-                </tr>
-              ) : paginatedMasterRows.length === 0 ? (
-                <tr>
-                  <td
-                    colSpan={Math.max(masterColumns.length + 1, 2)}
-                    className="py-10 text-center text-gray-400 italic"
-                  >
-                    {t.noMasterData}
-                  </td>
-                </tr>
-              ) : (
-                paginatedMasterRows.map((row, idx) => {
-                  const rowIdVal = String(row?.[masterIdColName] ?? '').trim();
-                  const isSelected =
-                    selectedMasterIdValue !== '' &&
-                    rowIdVal.toLowerCase() === selectedMasterIdValue.toLowerCase();
-
-                  return (
-                    <tr
-                      key={`${rowIdVal}-${idx}`}
-                      onClick={() => handleSelectMasterRow(row)}
-                      className={`transition-colors cursor-pointer ${
-                        isSelected
-                          ? 'bg-blue-50/80 hover:bg-blue-50'
-                          : 'hover:bg-slate-50'
-                      }`}
-                    >
-                      <td className="py-3 px-3.5 whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleSelectMasterRow(row);
-                          }}
-                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
-                            isSelected
-                              ? 'bg-blue-600 text-white shadow-xs'
-                              : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                          }`}
-                        >
-                          {isSelected ? `✓ ${t.selectedBadge}` : t.selectBtn}
-                        </button>
-                      </td>
-
-                      {masterColumns.map((col) => {
-                        const rawVal = row?.[col];
-                        const isMasterId = col === masterIdColName;
-                        const isStatus = masterStatusCol && col === masterStatusCol;
-
-                        return (
-                          <td key={col} className="py-3 px-3.5 whitespace-nowrap text-gray-700">
-                            {isMasterId ? (
-                              <span className="font-mono font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded-md">
-                                {formatDisplayValue(col, rawVal, currentLang)}
-                              </span>
-                            ) : isStatus ? (
-                              <span
-                                className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${getStatusBadgeClasses(
-                                  rawVal
-                                )}`}
-                              >
-                                {formatDisplayValue(col, rawVal, currentLang)}
-                              </span>
-                            ) : (
-                              <span
-                                className={
-                                  isCurrencyColumn(col) ? 'font-semibold text-gray-900 font-mono' : ''
-                                }
-                              >
-                                {formatDisplayValue(col, rawVal, currentLang)}
-                              </span>
-                            )}
-                          </td>
-                        );
-                      })}
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-
-        {/* Table 1 Pagination & Rows Per Page */}
-        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-4 mt-2">
-          <div className="flex items-center gap-3 text-xs text-gray-500">
-            <span>
-              {t.showing} <strong className="text-gray-800">{masterStartIdx}</strong> -{' '}
-              <strong className="text-gray-800">{masterEndIdx}</strong> {t.of}{' '}
-              <strong className="text-gray-800">{filteredMasterRows.length}</strong> {t.records}
-            </span>
-            <div className="flex items-center gap-1.5">
-              <span>{t.rowsPerPage}</span>
-              <select
-                value={masterPageSize}
-                onChange={(e) =>
-                  setMasterPageSize(e.target.value === 'All' ? 'All' : Number(e.target.value))
-                }
-                className="px-2 py-1 border border-gray-300 rounded-lg text-xs bg-white text-gray-700 cursor-pointer"
-              >
-                {PAGE_SIZE_OPTIONS.map((opt) => (
-                  <option key={String(opt)} value={opt}>
-                    {opt === 'All' ? t.allRows : opt}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          {masterPageSize !== 'All' && totalMasterPages > 1 && (
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setMasterPage((p) => Math.max(1, p - 1))}
-                disabled={masterPage === 1}
-                className="px-3 py-1.5 rounded-lg border border-gray-300 text-xs font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-40 cursor-pointer"
-              >
-                {t.prev}
-              </button>
-              <span className="px-2.5 text-xs font-bold text-gray-700">
-                {masterPage} / {totalMasterPages}
-              </span>
-              <button
-                type="button"
-                onClick={() => setMasterPage((p) => Math.min(totalMasterPages, p + 1))}
-                disabled={masterPage === totalMasterPages}
-                className="px-3 py-1.5 rounded-lg border border-gray-300 text-xs font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-40 cursor-pointer"
-              >
-                {t.next}
-              </button>
-            </div>
-          )}
-        </div>
       </div>
 
-      {/* ==================================================================== */}
-      {/* TABLE 2: LINKED PAYROLL LIST BY PAYROL MASTER ID                     */}
-      {/* ==================================================================== */}
-      <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-4 sm:p-6">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-4 border-b border-gray-100 mb-4">
-          <div className="flex items-start gap-3">
-            <div className="w-9 h-9 rounded-xl bg-indigo-50 border border-indigo-100 flex items-center justify-center text-indigo-600 shrink-0 mt-0.5">
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth="2"
-                  d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"
-                />
-              </svg>
-            </div>
-            <div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <h3 className="text-base font-bold text-gray-900">{t.detailTitle}</h3>
-                {selectedMasterIdValue && (
-                  <span className="font-mono text-xs font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2.5 py-0.5 rounded-full">
-                    {selectedMasterIdValue}
-                  </span>
-                )}
-                <span className="px-2 py-0.5 text-[11px] font-bold rounded-full bg-slate-100 text-slate-700">
-                  {filteredDetailRows.length}
-                </span>
+      {/* SPLIT CONTAINER FOR TABLE 1 & TABLE 2 */}
+      <div
+        className={
+          layoutMode === 'split'
+            ? 'grid grid-cols-1 lg:grid-cols-12 gap-4 items-start'
+            : 'space-y-6'
+        }
+      >
+        {/* ==================================================================== */}
+        {/* TABLE 1: PAYROLL MASTER (LEFT PANEL IN SPLIT VIEW)                   */}
+        {/* ==================================================================== */}
+        <div
+          className={`${
+            layoutMode === 'split' ? 'lg:col-span-5' : ''
+          } bg-white rounded-2xl shadow-sm border border-gray-200 p-4 sm:p-5 relative flex flex-col min-w-0`}
+        >
+          <div className="flex flex-col gap-3 pb-3.5 border-b border-gray-100 mb-3.5">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <div className="w-8 h-8 rounded-xl bg-blue-50 border border-blue-100 flex items-center justify-center text-blue-600 shrink-0 mt-0.5">
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth="2"
+                      d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
+                    />
+                  </svg>
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h3 className="text-sm sm:text-base font-bold text-gray-900">{t.masterTitle}</h3>
+                    <span className="px-2 py-0.5 text-[11px] font-bold rounded-full bg-slate-100 text-slate-700">
+                      {filteredMasterRows.length}
+                    </span>
+                  </div>
+                  <p className="text-xs text-gray-500 mt-0.5 truncate">{t.masterSubtitle}</p>
+                </div>
               </div>
-              <p className="text-xs text-gray-500 mt-0.5">
-                {selectedMasterIdValue
-                  ? `${t.detailSubtitleSelected} ${selectedMasterIdValue}${
-                      detailTableName ? ` (${detailTableName})` : ''
-                    }`
-                  : t.detailSubtitleEmpty}
-              </p>
-            </div>
-          </div>
 
-          {selectedMasterIdValue && (
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
-              {/* Dynamic Status Filter from Table 2 'status' column */}
-              {detailStatusCol && detailStatusOptions.length > 0 && (
+              {/* Table 1 + Add Button */}
+              <button
+                type="button"
+                onClick={openAddMasterModal}
+                className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold transition flex items-center justify-center gap-1.5 shadow-xs cursor-pointer shrink-0"
+              >
+                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M12 4v16m8-8H4" />
+                </svg>
+                <span>{t.btnAdd}</span>
+              </button>
+            </div>
+
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+              {/* Dynamic Status Filter from 'status' column */}
+              {masterStatusCol && masterStatusOptions.length > 0 && (
                 <select
-                  value={detailStatusFilter}
-                  onChange={(e) => setDetailStatusFilter(e.target.value)}
-                  className="px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs font-medium text-gray-700 focus:ring-2 focus:ring-indigo-500 outline-none cursor-pointer"
+                  value={masterStatusFilter}
+                  onChange={(e) => setMasterStatusFilter(e.target.value)}
+                  className="px-3 py-1.5 bg-white border border-gray-300 rounded-xl text-xs font-medium text-gray-700 focus:ring-2 focus:ring-blue-500 outline-none cursor-pointer sm:w-36 shrink-0"
                 >
                   <option value="All">{t.allStatus}</option>
-                  {detailStatusOptions.map((st) => (
+                  {masterStatusOptions.map((st) => (
                     <option key={st} value={st}>
                       {st}
                     </option>
@@ -1586,16 +1397,16 @@ export default function Payroll() {
               )}
 
               {/* Search Input */}
-              <div className="relative min-w-[220px]">
+              <div className="relative flex-1 min-w-0">
                 <input
                   type="text"
-                  value={detailSearch}
-                  onChange={(e) => setDetailSearch(e.target.value)}
-                  placeholder={t.searchDetailPh}
-                  className="w-full pl-9 pr-3 py-2 border border-gray-300 rounded-xl text-xs focus:ring-2 focus:ring-indigo-500 outline-none"
+                  value={masterSearch}
+                  onChange={(e) => setMasterSearch(e.target.value)}
+                  placeholder={t.searchMasterPh}
+                  className="w-full pl-8 pr-3 py-1.5 border border-gray-300 rounded-xl text-xs focus:ring-2 focus:ring-blue-500 outline-none"
                 />
                 <svg
-                  className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2"
+                  className="w-3.5 h-3.5 text-gray-400 absolute left-2.5 top-1/2 -translate-y-1/2"
                   fill="none"
                   stroke="currentColor"
                   viewBox="0 0 24 24"
@@ -1608,81 +1419,89 @@ export default function Payroll() {
                   />
                 </svg>
               </div>
+            </div>
+          </div>
 
-              {/* Table 2 + Add Button */}
-              <button
-                type="button"
-                onClick={openAddDetailModal}
-                className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold transition flex items-center justify-center gap-1.5 shadow-xs cursor-pointer shrink-0"
-              >
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M12 4v16m8-8H4" />
-                </svg>
-                <span>{t.btnAdd}</span>
-              </button>
+          {masterError && (
+            <div className="mb-3 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium">
+              {masterError}
             </div>
           )}
-        </div>
 
-        {detailError && (
-          <div className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium">
-            {detailError}
-          </div>
-        )}
-
-        {!selectedMasterIdValue ? (
-          <div className="p-10 text-center text-gray-400 text-sm border border-dashed border-gray-200 rounded-xl">
-            {t.selectPrompt}
-          </div>
-        ) : (
-          <>
-            <div className="overflow-x-auto border border-gray-200 rounded-xl">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="bg-slate-50 border-b border-gray-200 text-[11px] font-bold text-slate-600 uppercase tracking-wider">
-                    {detailColumns.map((col) => (
-                      <th key={col} className="py-3 px-3.5 whitespace-nowrap">
-                        {formatColumnHeader(col)}
-                      </th>
-                    ))}
-                    <th className="py-3 px-3.5 whitespace-nowrap text-right">{t.colAction}</th>
+          <div className="overflow-auto max-h-[62vh] border border-gray-200 rounded-xl">
+            <table className="w-full text-left border-collapse">
+              <thead className="sticky top-0 z-10 bg-slate-50 shadow-2xs">
+                <tr className="border-b border-gray-200 text-[11px] font-bold text-slate-600 uppercase tracking-wider">
+                  <th className="py-2.5 px-3 whitespace-nowrap bg-slate-50">{t.colSelection}</th>
+                  {masterColumns.map((col) => (
+                    <th key={col} className="py-2.5 px-3 whitespace-nowrap bg-slate-50">
+                      {formatColumnHeader(col)}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100 text-xs">
+                {isLoadingMaster ? (
+                  <tr>
+                    <td
+                      colSpan={Math.max(masterColumns.length + 1, 2)}
+                      className="py-10 text-center text-gray-500 font-medium"
+                    >
+                      {t.btnLoading}
+                    </td>
                   </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-100 text-xs">
-                  {isLoadingDetail ? (
-                    <tr>
-                      <td
-                        colSpan={Math.max(detailColumns.length + 1, 2)}
-                        className="py-10 text-center text-gray-500 font-medium"
-                      >
-                        {t.btnLoading}
-                      </td>
-                    </tr>
-                  ) : paginatedDetailRows.length === 0 ? (
-                    <tr>
-                      <td
-                        colSpan={Math.max(detailColumns.length + 1, 2)}
-                        className="py-10 text-center text-gray-400 italic"
-                      >
-                        {t.noDetailData}
-                      </td>
-                    </tr>
-                  ) : (
-                    paginatedDetailRows.map((row, idx) => (
+                ) : paginatedMasterRows.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={Math.max(masterColumns.length + 1, 2)}
+                      className="py-10 text-center text-gray-400 italic"
+                    >
+                      {t.noMasterData}
+                    </td>
+                  </tr>
+                ) : (
+                  paginatedMasterRows.map((row, idx) => {
+                    const rowIdVal = String(row?.[masterIdColName] ?? '').trim();
+                    const isSelected =
+                      selectedMasterIdValue !== '' &&
+                      rowIdVal.toLowerCase() === selectedMasterIdValue.toLowerCase();
+
+                    return (
                       <tr
-                        key={idx}
-                        onClick={() => setInspectRow(row)}
-                        className="hover:bg-slate-50 transition-colors cursor-pointer"
+                        key={`${rowIdVal}-${idx}`}
+                        onClick={() => handleSelectMasterRow(row)}
+                        className={`transition-colors cursor-pointer ${
+                          isSelected
+                            ? 'bg-blue-50/80 hover:bg-blue-50'
+                            : 'hover:bg-slate-50'
+                        }`}
                       >
-                        {detailColumns.map((col) => {
+                        <td className="py-2.5 px-3 whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleSelectMasterRow(row);
+                            }}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                              isSelected
+                                ? 'bg-blue-600 text-white shadow-xs'
+                                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                            }`}
+                          >
+                            {isSelected ? `✓ ${t.selectedBadge}` : t.selectBtn}
+                          </button>
+                        </td>
+
+                        {masterColumns.map((col) => {
                           const rawVal = row?.[col];
-                          const isFkCol = col === detailMasterColKey;
-                          const isStatus = detailStatusCol && col === detailStatusCol;
+                          const isMasterId = col === masterIdColName;
+                          const isStatus = masterStatusCol && col === masterStatusCol;
 
                           return (
-                            <td key={col} className="py-3 px-3.5 whitespace-nowrap text-gray-700">
-                              {isFkCol ? (
-                                <span className="font-mono font-semibold text-indigo-700 bg-indigo-50 border border-indigo-100 px-2 py-0.5 rounded-md">
+                            <td key={col} className="py-2.5 px-3 whitespace-nowrap text-gray-700">
+                              {isMasterId ? (
+                                <span className="font-mono font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded-md">
                                   {formatDisplayValue(col, rawVal, currentLang)}
                                 </span>
                               ) : isStatus ? (
@@ -1696,9 +1515,7 @@ export default function Payroll() {
                               ) : (
                                 <span
                                   className={
-                                    isCurrencyColumn(col)
-                                      ? 'font-semibold text-gray-900 font-mono'
-                                      : ''
+                                    isCurrencyColumn(col) ? 'font-semibold text-gray-900 font-mono' : ''
                                   }
                                 >
                                   {formatDisplayValue(col, rawVal, currentLang)}
@@ -1707,77 +1524,326 @@ export default function Payroll() {
                             </td>
                           );
                         })}
-                        <td className="py-3 px-3.5 whitespace-nowrap text-right">
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setInspectRow(row);
-                            }}
-                            className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-[11px] transition cursor-pointer"
-                          >
-                            {t.viewDetail}
-                          </button>
-                        </td>
                       </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Table 1 Pagination & Rows Per Page */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-3 mt-1">
+            <div className="flex flex-wrap items-center gap-2.5 text-xs text-gray-500">
+              <span>
+                {t.showing} <strong className="text-gray-800">{masterStartIdx}</strong> -{' '}
+                <strong className="text-gray-800">{masterEndIdx}</strong> {t.of}{' '}
+                <strong className="text-gray-800">{filteredMasterRows.length}</strong>
+              </span>
+              <div className="flex items-center gap-1">
+                <span>{t.rowsPerPage}</span>
+                <select
+                  value={masterPageSize}
+                  onChange={(e) =>
+                    setMasterPageSize(e.target.value === 'All' ? 'All' : Number(e.target.value))
+                  }
+                  className="px-2 py-1 border border-gray-300 rounded-lg text-xs bg-white text-gray-700 cursor-pointer"
+                >
+                  {PAGE_SIZE_OPTIONS.map((opt) => (
+                    <option key={String(opt)} value={opt}>
+                      {opt === 'All' ? t.allRows : opt}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
 
-            {/* Table 2 Pagination & Rows Per Page */}
-            <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-4 mt-2">
-              <div className="flex items-center gap-3 text-xs text-gray-500">
-                <span>
-                  {t.showing} <strong className="text-gray-800">{detailStartIdx}</strong> -{' '}
-                  <strong className="text-gray-800">{detailEndIdx}</strong> {t.of}{' '}
-                  <strong className="text-gray-800">{filteredDetailRows.length}</strong> {t.records}
+            {masterPageSize !== 'All' && totalMasterPages > 1 && (
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setMasterPage((p) => Math.max(1, p - 1))}
+                  disabled={masterPage === 1}
+                  className="px-2.5 py-1 rounded-lg border border-gray-300 text-xs font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-40 cursor-pointer"
+                >
+                  {t.prev}
+                </button>
+                <span className="px-2 text-xs font-bold text-gray-700">
+                  {masterPage}/{totalMasterPages}
                 </span>
-                <div className="flex items-center gap-1.5">
-                  <span>{t.rowsPerPage}</span>
-                  <select
-                    value={detailPageSize}
-                    onChange={(e) =>
-                      setDetailPageSize(e.target.value === 'All' ? 'All' : Number(e.target.value))
-                    }
-                    className="px-2 py-1 border border-gray-300 rounded-lg text-xs bg-white text-gray-700 cursor-pointer"
-                  >
-                    {PAGE_SIZE_OPTIONS.map((opt) => (
-                      <option key={String(opt)} value={opt}>
-                        {opt === 'All' ? t.allRows : opt}
-                      </option>
-                    ))}
-                  </select>
+                <button
+                  type="button"
+                  onClick={() => setMasterPage((p) => Math.min(totalMasterPages, p + 1))}
+                  disabled={masterPage === totalMasterPages}
+                  className="px-2.5 py-1 rounded-lg border border-gray-300 text-xs font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-40 cursor-pointer"
+                >
+                  {t.next}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* ==================================================================== */}
+        {/* TABLE 2: LINKED PAYROLL LIST BY PAYROL MASTER ID (RIGHT PANEL)       */}
+        {/* ==================================================================== */}
+        <div
+          className={`${
+            layoutMode === 'split' ? 'lg:col-span-7' : ''
+          } bg-white rounded-2xl shadow-sm border border-gray-200 p-4 sm:p-5 flex flex-col min-w-0`}
+        >
+          <div className="flex flex-col gap-3 pb-3.5 border-b border-gray-100 mb-3.5">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <div className="w-8 h-8 rounded-xl bg-indigo-50 border border-indigo-100 flex items-center justify-center text-indigo-600 shrink-0 mt-0.5">
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth="2"
+                      d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"
+                    />
+                  </svg>
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h3 className="text-sm sm:text-base font-bold text-gray-900">{t.detailTitle}</h3>
+                    {selectedMasterIdValue && (
+                      <span className="font-mono text-xs font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded-full">
+                        {selectedMasterIdValue}
+                      </span>
+                    )}
+                    <span className="px-2 py-0.5 text-[11px] font-bold rounded-full bg-slate-100 text-slate-700">
+                      {filteredDetailRows.length}
+                    </span>
+                  </div>
+                  <p className="text-xs text-gray-500 mt-0.5 truncate">
+                    {selectedMasterIdValue
+                      ? `${t.detailSubtitleSelected} ${selectedMasterIdValue}${
+                          detailTableName ? ` (${detailTableName})` : ''
+                        }`
+                      : t.detailSubtitleEmpty}
+                  </p>
                 </div>
               </div>
 
-              {detailPageSize !== 'All' && totalDetailPages > 1 && (
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setDetailPage((p) => Math.max(1, p - 1))}
-                    disabled={detailPage === 1}
-                    className="px-3 py-1.5 rounded-lg border border-gray-300 text-xs font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-40 cursor-pointer"
-                  >
-                    {t.prev}
-                  </button>
-                  <span className="px-2.5 text-xs font-bold text-gray-700">
-                    {detailPage} / {totalDetailPages}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setDetailPage((p) => Math.min(totalDetailPages, p + 1))}
-                    disabled={detailPage === totalDetailPages}
-                    className="px-3 py-1.5 rounded-lg border border-gray-300 text-xs font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-40 cursor-pointer"
-                  >
-                    {t.next}
-                  </button>
-                </div>
+              {/* Table 2 + Add Button */}
+              {selectedMasterIdValue && (
+                <button
+                  type="button"
+                  onClick={openAddDetailModal}
+                  className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold transition flex items-center justify-center gap-1.5 shadow-xs cursor-pointer shrink-0"
+                >
+                  <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M12 4v16m8-8H4" />
+                  </svg>
+                  <span>{t.btnAdd}</span>
+                </button>
               )}
             </div>
-          </>
-        )}
+
+            {selectedMasterIdValue && (
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                {/* Dynamic Status Filter from Table 2 'status' column */}
+                {detailStatusCol && detailStatusOptions.length > 0 && (
+                  <select
+                    value={detailStatusFilter}
+                    onChange={(e) => setDetailStatusFilter(e.target.value)}
+                    className="px-3 py-1.5 bg-white border border-gray-300 rounded-xl text-xs font-medium text-gray-700 focus:ring-2 focus:ring-indigo-500 outline-none cursor-pointer sm:w-36 shrink-0"
+                  >
+                    <option value="All">{t.allStatus}</option>
+                    {detailStatusOptions.map((st) => (
+                      <option key={st} value={st}>
+                        {st}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                {/* Search Input */}
+                <div className="relative flex-1 min-w-0">
+                  <input
+                    type="text"
+                    value={detailSearch}
+                    onChange={(e) => setDetailSearch(e.target.value)}
+                    placeholder={t.searchDetailPh}
+                    className="w-full pl-8 pr-3 py-1.5 border border-gray-300 rounded-xl text-xs focus:ring-2 focus:ring-indigo-500 outline-none"
+                  />
+                  <svg
+                    className="w-3.5 h-3.5 text-gray-400 absolute left-2.5 top-1/2 -translate-y-1/2"
+                    fill="none"
+                    stroke="currentColor"
+                    viewBox="0 0 24 24"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth="2"
+                      d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"
+                    />
+                  </svg>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {detailError && (
+            <div className="mb-3 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium">
+              {detailError}
+            </div>
+          )}
+
+          {!selectedMasterIdValue ? (
+            <div className="p-10 text-center text-gray-400 text-sm border border-dashed border-gray-200 rounded-xl">
+              {t.selectPrompt}
+            </div>
+          ) : (
+            <>
+              <div className="overflow-auto max-h-[62vh] border border-gray-200 rounded-xl">
+                <table className="w-full text-left border-collapse">
+                  <thead className="sticky top-0 z-10 bg-slate-50 shadow-2xs">
+                    <tr className="border-b border-gray-200 text-[11px] font-bold text-slate-600 uppercase tracking-wider">
+                      {detailColumns.map((col) => (
+                        <th key={col} className="py-2.5 px-3 whitespace-nowrap bg-slate-50">
+                          {formatColumnHeader(col)}
+                        </th>
+                      ))}
+                      <th className="py-2.5 px-3 whitespace-nowrap text-right bg-slate-50">
+                        {t.colAction}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100 text-xs">
+                    {isLoadingDetail ? (
+                      <tr>
+                        <td
+                          colSpan={Math.max(detailColumns.length + 1, 2)}
+                          className="py-10 text-center text-gray-500 font-medium"
+                        >
+                          {t.btnLoading}
+                        </td>
+                      </tr>
+                    ) : paginatedDetailRows.length === 0 ? (
+                      <tr>
+                        <td
+                          colSpan={Math.max(detailColumns.length + 1, 2)}
+                          className="py-10 text-center text-gray-400 italic"
+                        >
+                          {t.noDetailData}
+                        </td>
+                      </tr>
+                    ) : (
+                      paginatedDetailRows.map((row, idx) => (
+                        <tr
+                          key={idx}
+                          onClick={() => setInspectRow(row)}
+                          className="hover:bg-slate-50 transition-colors cursor-pointer"
+                        >
+                          {detailColumns.map((col) => {
+                            const rawVal = row?.[col];
+                            const isFkCol = col === detailMasterColKey;
+                            const isStatus = detailStatusCol && col === detailStatusCol;
+
+                            return (
+                              <td key={col} className="py-2.5 px-3 whitespace-nowrap text-gray-700">
+                                {isFkCol ? (
+                                  <span className="font-mono font-semibold text-indigo-700 bg-indigo-50 border border-indigo-100 px-2 py-0.5 rounded-md">
+                                    {formatDisplayValue(col, rawVal, currentLang)}
+                                  </span>
+                                ) : isStatus ? (
+                                  <span
+                                    className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${getStatusBadgeClasses(
+                                      rawVal
+                                    )}`}
+                                  >
+                                    {formatDisplayValue(col, rawVal, currentLang)}
+                                  </span>
+                                ) : (
+                                  <span
+                                    className={
+                                      isCurrencyColumn(col)
+                                        ? 'font-semibold text-gray-900 font-mono'
+                                        : ''
+                                    }
+                                  >
+                                    {formatDisplayValue(col, rawVal, currentLang)}
+                                  </span>
+                                )}
+                              </td>
+                            );
+                          })}
+                          <td className="py-2.5 px-3 whitespace-nowrap text-right">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setInspectRow(row);
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-[11px] transition cursor-pointer"
+                            >
+                              {t.viewDetail}
+                            </button>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Table 2 Pagination & Rows Per Page */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-3 mt-1">
+                <div className="flex flex-wrap items-center gap-2.5 text-xs text-gray-500">
+                  <span>
+                    {t.showing} <strong className="text-gray-800">{detailStartIdx}</strong> -{' '}
+                    <strong className="text-gray-800">{detailEndIdx}</strong> {t.of}{' '}
+                    <strong className="text-gray-800">{filteredDetailRows.length}</strong>
+                  </span>
+                  <div className="flex items-center gap-1">
+                    <span>{t.rowsPerPage}</span>
+                    <select
+                      value={detailPageSize}
+                      onChange={(e) =>
+                        setDetailPageSize(e.target.value === 'All' ? 'All' : Number(e.target.value))
+                      }
+                      className="px-2 py-1 border border-gray-300 rounded-lg text-xs bg-white text-gray-700 cursor-pointer"
+                    >
+                      {PAGE_SIZE_OPTIONS.map((opt) => (
+                        <option key={String(opt)} value={opt}>
+                          {opt === 'All' ? t.allRows : opt}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {detailPageSize !== 'All' && totalDetailPages > 1 && (
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setDetailPage((p) => Math.max(1, p - 1))}
+                      disabled={detailPage === 1}
+                      className="px-2.5 py-1 rounded-lg border border-gray-300 text-xs font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-40 cursor-pointer"
+                    >
+                      {t.prev}
+                    </button>
+                    <span className="px-2 text-xs font-bold text-gray-700">
+                      {detailPage}/{totalDetailPages}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setDetailPage((p) => Math.min(totalDetailPages, p + 1))}
+                      disabled={detailPage === totalDetailPages}
+                      className="px-2.5 py-1 rounded-lg border border-gray-300 text-xs font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-40 cursor-pointer"
+                    >
+                      {t.next}
+                    </button>
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+        </div>
       </div>
 
       {/* ==================================================================== */}
