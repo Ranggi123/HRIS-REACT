@@ -962,7 +962,36 @@ function PayrollContent() {
   const [isAddMasterOpen, setIsAddMasterOpen] = useState(false);
   const [inspectedRow, setInspectedRow] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
-  const missingOptionalTablesRef = React.useRef(new Set());
+  const missingOptionalTablesRef = React.useRef(
+    (() => {
+      try {
+        const raw = window.sessionStorage.getItem('payroll_missing_optional_tables');
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            return new Set(parsed.map((item) => String(item).trim().toLowerCase()).filter(Boolean));
+          }
+        }
+      } catch {
+        // Abaikan jika sessionStorage tidak tersedia
+      }
+      return new Set();
+    })()
+  );
+
+  const markOptionalTableMissing = useCallback((tableName) => {
+    const key = String(tableName || '').trim().toLowerCase();
+    if (!key) return;
+    missingOptionalTablesRef.current.add(key);
+    try {
+      window.sessionStorage.setItem(
+        'payroll_missing_optional_tables',
+        JSON.stringify(Array.from(missingOptionalTablesRef.current))
+      );
+    } catch {
+      // Abaikan jika sessionStorage tidak tersedia
+    }
+  }, []);
 
   const monthBounds = useMemo(() => {
     const now = new Date();
@@ -1008,7 +1037,7 @@ function PayrollContent() {
   const safeFetchOptionalTable = useCallback(async (tableNames) => {
     for (const name of tableNames) {
       const normalizedTableKey = String(name || '').trim().toLowerCase();
-      if (missingOptionalTablesRef.current.has(normalizedTableKey)) {
+      if (!normalizedTableKey || missingOptionalTablesRef.current.has(normalizedTableKey)) {
         continue;
       }
       try {
@@ -1016,14 +1045,16 @@ function PayrollContent() {
         if (Array.isArray(rows) && rows.length > 0) {
           return sanitizeRowsArray(rows);
         }
+        // Jika tabel kosong atau tidak memiliki data, tetap lanjutkan atau catat bila perlu
       } catch (err) {
-        if (err && err.status === 404) {
-          missingOptionalTablesRef.current.add(normalizedTableKey);
+        if (!err || err.status === 404 || err.status === 400 || /not found|does not exist/i.test(String(err.message || ''))) {
+          markOptionalTableMissing(normalizedTableKey);
         }
       }
     }
     return [];
-  }, [fetchAllRows]);
+  }, [fetchAllRows, markOptionalTableMissing]);
+
   const loadMasterData = useCallback(
     async (keepSelectedId = '') => {
       setIsLoadingMaster(true);
