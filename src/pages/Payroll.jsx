@@ -1,4 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+// NOTE FOR LOCAL PROJECT: If your Supabase URL & Key are hardcoded inside ../lib/supabase,
+// uncomment the import below and remove `const supabase = createStandaloneSupabase();`
+// import { supabase } from '../lib/supabase';
 
 // ============================================================================
 // DEMO FALLBACK DATA (USED IN PREVIEW WHEN SUPABASE IS NOT CONFIGURED)
@@ -190,12 +193,18 @@ const getSupabaseCredentials = () => {
       winEnv.SUPABASE_URL ||
       metaEnv.VITE_SUPABASE_URL ||
       metaEnv.REACT_APP_SUPABASE_URL ||
+      metaEnv.NEXT_PUBLIC_SUPABASE_URL ||
       lsUrl ||
       '';
     const key =
       winEnv.SUPABASE_ANON_KEY ||
+      winEnv.SUPABASE_KEY ||
       metaEnv.VITE_SUPABASE_ANON_KEY ||
+      metaEnv.VITE_SUPABASE_KEY ||
+      metaEnv.VITE_SUPABASE_PUBLISHABLE_KEY ||
       metaEnv.REACT_APP_SUPABASE_ANON_KEY ||
+      metaEnv.REACT_APP_SUPABASE_KEY ||
+      metaEnv.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
       lsKey ||
       '';
 
@@ -206,7 +215,18 @@ const getSupabaseCredentials = () => {
 };
 
 /**
- * Standalone Supabase client adapter supporting .from().select().insert().eq().ilike().limit()
+ * Checks whether a live Supabase client or valid REST credentials are active
+ */
+const hasLiveSupabaseConnection = () => {
+  if (typeof window !== 'undefined' && window.supabase && typeof window.supabase.from === 'function') {
+    return true;
+  }
+  const { url, key } = getSupabaseCredentials();
+  return Boolean(url && key);
+};
+
+/**
+ * Standalone Supabase client adapter supporting .from().select().insert().eq().ilike().range().limit()
  */
 const createStandaloneSupabase = () => {
   if (typeof window !== 'undefined' && window.supabase && typeof window.supabase.from === 'function') {
@@ -221,7 +241,9 @@ const createStandaloneSupabase = () => {
         insertPayload: null,
         selectCols: '*',
         filters: [],
-        limitCount: null
+        limitCount: null,
+        rangeFrom: null,
+        rangeTo: null
       };
 
       const executeQuery = async () => {
@@ -253,7 +275,10 @@ const createStandaloneSupabase = () => {
 
             const params = new URLSearchParams();
             params.set('select', state.selectCols.replace(/"/g, ''));
-            if (state.limitCount) {
+            if (state.rangeFrom !== null && state.rangeTo !== null) {
+              params.set('offset', String(state.rangeFrom));
+              params.set('limit', String(state.rangeTo - state.rangeFrom + 1));
+            } else if (state.limitCount) {
               params.set('limit', String(state.limitCount));
             }
             state.filters.forEach((f) => {
@@ -314,7 +339,9 @@ const createStandaloneSupabase = () => {
           })
         );
 
-        if (state.limitCount) {
+        if (state.rangeFrom !== null && state.rangeTo !== null) {
+          result = result.slice(state.rangeFrom, state.rangeTo + 1);
+        } else if (state.limitCount) {
           result = result.slice(0, state.limitCount);
         }
 
@@ -337,6 +364,11 @@ const createStandaloneSupabase = () => {
         },
         ilike(col, val) {
           state.filters.push({ type: 'ilike', col, val });
+          return builder;
+        },
+        range(from, to) {
+          state.rangeFrom = from;
+          state.rangeTo = to;
           return builder;
         },
         limit(n) {
@@ -502,8 +534,10 @@ const HIDDEN_SYSTEM_COLS = new Set([
   'updated_at'
 ]);
 
-const MASTER_PER_PAGE = 6;
-const DETAIL_PER_PAGE = 10;
+const DEFAULT_MASTER_PER_PAGE = 25;
+const DEFAULT_DETAIL_PER_PAGE = 50;
+const PAGE_SIZE_OPTIONS = [10, 25, 50, 100, 'All'];
+const SUPABASE_BATCH_SIZE = 1000;
 
 // Default columns used when adding records to an empty table
 const DEFAULT_MASTER_FORM_COLS = [
@@ -722,6 +756,8 @@ const extractOrderedColumns = (rows, masterIdKey) => {
 export function Payroll(props) {
   const context = props?.context || (typeof window !== 'undefined' && window.__OUTLET_CONTEXT__) || {};
   const currentUser = props?.currentUser || context.currentUser || null;
+  const activeSupabase = props?.supabaseClient || context?.supabase || supabase;
+  const isDemoMode = !props?.supabaseClient && !context?.supabase && !hasLiveSupabaseConnection();
 
   // Default language is English ('en'); switches to 'id' automatically when TopNav toggles language
   const currentLang = props?.currentLang || context.currentLang || 'en';
@@ -758,6 +794,8 @@ export function Payroll(props) {
     showing: 'Menampilkan',
     of: 'dari',
     records: 'data',
+    rowsPerPage: 'Baris:',
+    optAll: 'Semua',
     prev: 'Sebelumnya',
     next: 'Selanjutnya',
     colAction: 'Pilih',
@@ -770,6 +808,7 @@ export function Payroll(props) {
     layoutStack: 'Tampilan Atas-Bawah',
     layoutSplit: 'Tampilan Berdampingan',
     detailCountLabel: 'Total Baris',
+    demoModeBadge: 'Mode Preview Demo (3 data contoh) — Hubungkan ../lib/supabase atau .env di proyek lokal untuk memuat seluruh data asli.',
     errMasterNotFound: 'Tabel payroll_master tidak ditemukan atau belum dapat diakses.',
     errMasterFetch: 'Terjadi kesalahan saat memuat data payroll_master.',
     errDetailNotFound: 'Tabel daftar rincian payroll dengan kolom Payrol Master ID tidak ditemukan.',
@@ -810,6 +849,8 @@ export function Payroll(props) {
     showing: 'Showing',
     of: 'of',
     records: 'records',
+    rowsPerPage: 'Rows:',
+    optAll: 'All',
     prev: 'Previous',
     next: 'Next',
     colAction: 'Selection',
@@ -822,6 +863,7 @@ export function Payroll(props) {
     layoutStack: 'Stacked View',
     layoutSplit: 'Split View',
     detailCountLabel: 'Total Rows',
+    demoModeBadge: 'Demo Preview Mode (3 sample rows) — Connect ../lib/supabase or .env in your local project to load all database records.',
     errMasterNotFound: 'Table payroll_master was not found or is currently inaccessible.',
     errMasterFetch: 'An error occurred while loading payroll_master records.',
     errDetailNotFound: 'Payroll detail table containing Payrol Master ID column was not found.',
@@ -850,6 +892,7 @@ export function Payroll(props) {
   const [masterSearch, setMasterSearch] = useState('');
   const [masterStatusFilter, setMasterStatusFilter] = useState('All');
   const [masterPage, setMasterPage] = useState(1);
+  const [masterPageSize, setMasterPageSize] = useState(DEFAULT_MASTER_PER_PAGE);
 
   // Active selection from Table 1
   const [selectedMasterRow, setSelectedMasterRow] = useState(null);
@@ -864,6 +907,7 @@ export function Payroll(props) {
   const [detailSearch, setDetailSearch] = useState('');
   const [detailStatusFilter, setDetailStatusFilter] = useState('All');
   const [detailPage, setDetailPage] = useState(1);
+  const [detailPageSize, setDetailPageSize] = useState(DEFAULT_DETAIL_PER_PAGE);
 
   // UI state (layout mode, row inspector modal, and Add Record modal)
   const [isSplitView, setIsSplitView] = useState(false);
@@ -920,7 +964,7 @@ export function Payroll(props) {
       for (const tbl of TABLE_PAYROLL_DETAIL) {
         if (normalizeKey(tbl) === normExcluded) continue;
 
-        const { data, error } = await supabase.from(tbl).select('*').limit(1);
+        const { data, error } = await activeSupabase.from(tbl).select('*').limit(1);
         if (!error && Array.isArray(data)) {
           if (data.length > 0) {
             const matchedKey = findActualKey(data[0], MASTER_ID_CANDIDATES);
@@ -931,7 +975,7 @@ export function Payroll(props) {
             }
           } else if (!fallbackEmptyCandidate) {
             for (const colCand of MASTER_ID_CANDIDATES) {
-              const { error: colErr } = await supabase.from(tbl).select(colCand).limit(1);
+              const { error: colErr } = await activeSupabase.from(tbl).select(colCand).limit(1);
               if (!colErr) {
                 fallbackEmptyCandidate = { tableName: tbl, masterIdCol: colCand };
                 break;
@@ -948,7 +992,44 @@ export function Payroll(props) {
 
       return null;
     },
-    [detailTableInfo]
+    [detailTableInfo, activeSupabase]
+  );
+
+  /**
+   * Fetches all rows in batches of 1,000 so Supabase PostgREST row cap does not truncate data
+   */
+  const fetchAllBatches = useCallback(
+    async (buildQueryFn) => {
+      let allRows = [];
+      let offset = 0;
+      const maxSafetyRows = 20000;
+
+      while (offset < maxSafetyRows) {
+        let query = buildQueryFn();
+        if (typeof query.range === 'function') {
+          query = query.range(offset, offset + SUPABASE_BATCH_SIZE - 1);
+        } else {
+          query = query.limit(SUPABASE_BATCH_SIZE);
+        }
+
+        const { data, error } = await query;
+        if (error) {
+          return { data: allRows.length > 0 ? allRows : null, error };
+        }
+        if (!Array.isArray(data) || data.length === 0) {
+          break;
+        }
+
+        allRows = allRows.concat(data);
+        if (data.length < SUPABASE_BATCH_SIZE || typeof query.range !== 'function') {
+          break;
+        }
+        offset += SUPABASE_BATCH_SIZE;
+      }
+
+      return { data: allRows, error: null };
+    },
+    []
   );
 
   /**
@@ -970,7 +1051,7 @@ export function Payroll(props) {
       let tableFound = false;
 
       for (const tbl of TABLE_PAYROLL_MASTER) {
-        const { data, error } = await supabase.from(tbl).select('*').limit(2000);
+        const { data, error } = await fetchAllBatches(() => activeSupabase.from(tbl).select('*'));
         if (!error && Array.isArray(data)) {
           fetchedRows = data;
           resolvedTable = tbl;
@@ -998,11 +1079,14 @@ export function Payroll(props) {
       if (userCompany && fetchedRows.length > 0) {
         const compCol = findActualKey(fetchedRows[0], ['company', 'Company Name', 'companyuid', 'company_uid']);
         if (compCol) {
-          filteredByCompany = fetchedRows.filter((row) => {
+          const companyMatches = fetchedRows.filter((row) => {
             const rowComp = String(row[compCol] ?? '').trim().toLowerCase();
             if (!rowComp) return true;
             return rowComp === userCompany || rowComp.includes(userCompany) || userCompany.includes(rowComp);
           });
+          if (companyMatches.length > 0) {
+            filteredByCompany = companyMatches;
+          }
         }
       }
 
@@ -1029,7 +1113,7 @@ export function Payroll(props) {
     } finally {
       setIsLoadingMaster(false);
     }
-  }, [currentUser, selectedMasterId, discoverDetailTable]);
+  }, [currentUser, selectedMasterId, discoverDetailTable, fetchAllBatches, activeSupabase]);
 
   /**
    * Fetches Table 2 records filtered by `Payrol Master ID = selected Payrol Master ID`
@@ -1056,18 +1140,14 @@ export function Payroll(props) {
         const { tableName, masterIdCol } = targetInfo;
         const cleanId = String(targetMasterId).trim();
 
-        let { data, error } = await supabase
-          .from(tableName)
-          .select('*')
-          .eq(masterIdCol, cleanId)
-          .limit(2000);
+        let { data, error } = await fetchAllBatches(() =>
+          activeSupabase.from(tableName).select('*').eq(masterIdCol, cleanId)
+        );
 
         if (!error && (!data || data.length === 0)) {
-          const fallbackRes = await supabase
-            .from(tableName)
-            .select('*')
-            .ilike(masterIdCol, cleanId)
-            .limit(2000);
+          const fallbackRes = await fetchAllBatches(() =>
+            activeSupabase.from(tableName).select('*').ilike(masterIdCol, cleanId)
+          );
           if (!fallbackRes.error && Array.isArray(fallbackRes.data) && fallbackRes.data.length > 0) {
             data = fallbackRes.data;
           }
@@ -1086,7 +1166,7 @@ export function Payroll(props) {
         setIsLoadingDetail(false);
       }
     },
-    [discoverDetailTable, masterTableName]
+    [discoverDetailTable, masterTableName, fetchAllBatches, activeSupabase]
   );
 
   // Initial load for Payroll Master
@@ -1103,14 +1183,14 @@ export function Payroll(props) {
     }
   }, [selectedMasterId, masterTableName, fetchPayrollDetailsByMasterId]);
 
-  // Reset pagination when search terms, status filter, or selection change
+  // Reset pagination when search terms, status filter, page size, or selection change
   useEffect(() => {
     setMasterPage(1);
-  }, [masterSearch, masterStatusFilter]);
+  }, [masterSearch, masterStatusFilter, masterPageSize]);
 
   useEffect(() => {
     setDetailPage(1);
-  }, [detailSearch, detailStatusFilter, selectedMasterId]);
+  }, [detailSearch, detailStatusFilter, selectedMasterId, detailPageSize]);
 
   // Dynamic columns for Table 1 & Table 2
   const masterColumns = useMemo(
@@ -1311,7 +1391,7 @@ export function Payroll(props) {
 
       setIsSubmittingAdd(true);
       try {
-        const { data, error } = await supabase
+        const { data, error } = await activeSupabase
           .from(masterTableName || 'payroll_master')
           .insert([payload])
           .select();
@@ -1350,7 +1430,7 @@ export function Payroll(props) {
 
       setIsSubmittingAdd(true);
       try {
-        const { data, error } = await supabase
+        const { data, error } = await activeSupabase
           .from(targetTable)
           .insert([payload])
           .select();
@@ -1404,11 +1484,17 @@ export function Payroll(props) {
     });
   }, [masterRows, masterColumns, masterSearch, masterStatusFilter, masterStatusCol]);
 
-  const totalMasterPages = Math.max(1, Math.ceil(filteredMasterRows.length / MASTER_PER_PAGE));
+  const effectiveMasterLimit =
+    masterPageSize === 'All'
+      ? Math.max(filteredMasterRows.length, 1)
+      : Number(masterPageSize) || DEFAULT_MASTER_PER_PAGE;
+
+  const totalMasterPages = Math.max(1, Math.ceil(filteredMasterRows.length / effectiveMasterLimit));
   const paginatedMasterRows = useMemo(() => {
-    const start = (masterPage - 1) * MASTER_PER_PAGE;
-    return filteredMasterRows.slice(start, start + MASTER_PER_PAGE);
-  }, [filteredMasterRows, masterPage]);
+    if (masterPageSize === 'All') return filteredMasterRows;
+    const start = (masterPage - 1) * effectiveMasterLimit;
+    return filteredMasterRows.slice(start, start + effectiveMasterLimit);
+  }, [filteredMasterRows, masterPage, masterPageSize, effectiveMasterLimit]);
 
   // Table 2 search, status column filter & pagination
   const filteredDetailRows = useMemo(() => {
@@ -1429,11 +1515,17 @@ export function Payroll(props) {
     });
   }, [detailRows, detailColumns, detailSearch, detailStatusFilter, detailStatusCol]);
 
-  const totalDetailPages = Math.max(1, Math.ceil(filteredDetailRows.length / DETAIL_PER_PAGE));
+  const effectiveDetailLimit =
+    detailPageSize === 'All'
+      ? Math.max(filteredDetailRows.length, 1)
+      : Number(detailPageSize) || DEFAULT_DETAIL_PER_PAGE;
+
+  const totalDetailPages = Math.max(1, Math.ceil(filteredDetailRows.length / effectiveDetailLimit));
   const paginatedDetailRows = useMemo(() => {
-    const start = (detailPage - 1) * DETAIL_PER_PAGE;
-    return filteredDetailRows.slice(start, start + DETAIL_PER_PAGE);
-  }, [filteredDetailRows, detailPage]);
+    if (detailPageSize === 'All') return filteredDetailRows;
+    const start = (detailPage - 1) * effectiveDetailLimit;
+    return filteredDetailRows.slice(start, start + effectiveDetailLimit);
+  }, [filteredDetailRows, detailPage, detailPageSize, effectiveDetailLimit]);
 
   // Guard render after all hooks are declared
   if (!isHRUserLoaded) {
@@ -1445,6 +1537,16 @@ export function Payroll(props) {
 
   return (
     <div className="space-y-5">
+      {/* Demo Mode Indicator when live Supabase credentials are not detected */}
+      {isDemoMode && (
+        <div className="bg-amber-50 border border-amber-200 text-amber-800 px-4 py-2.5 rounded-2xl text-xs font-medium flex items-center gap-2">
+          <svg className="w-4 h-4 text-amber-600 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+          </svg>
+          <span>{t.demoModeBadge}</span>
+        </div>
+      )}
+
       {/* Feedback Notification Banner */}
       {feedbackBanner && (
         <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 px-4 py-3 rounded-2xl shadow-xs flex items-center justify-between text-xs font-semibold">
@@ -1679,7 +1781,12 @@ export function Payroll(props) {
                           key={col}
                           className={`py-2.5 px-3.5 whitespace-nowrap ${isCurrencyColumn(col) ? 'text-right' : 'text-left'}`}
                         >
-                          {renderFormattedCell(col, row[col], col === masterIdColName, currentLang)}
+                          {renderFormattedCell(
+                            col,
+                            row[col],
+                            col === masterIdColName,
+                            currentLang
+                          )}
                         </td>
                       ))}
                     </tr>
@@ -1700,44 +1807,65 @@ export function Payroll(props) {
             </table>
           </div>
 
-          {/* Table 1 Pagination Controls */}
-          {filteredMasterRows.length > MASTER_PER_PAGE && (
-            <div className="flex flex-col sm:flex-row items-center justify-between pt-4 mt-2 gap-2">
-              <p className="text-xs text-gray-500">
-                {t.showing}{' '}
-                <span className="font-bold text-gray-800">
-                  {(masterPage - 1) * MASTER_PER_PAGE + 1}
-                </span>{' '}
-                -{' '}
-                <span className="font-bold text-gray-800">
-                  {Math.min(masterPage * MASTER_PER_PAGE, filteredMasterRows.length)}
-                </span>{' '}
-                {t.of}{' '}
-                <span className="font-bold text-gray-800">{filteredMasterRows.length}</span>{' '}
-                {t.records}
-              </p>
+          {/* Table 1 Pagination & Rows Per Page Controls */}
+          {filteredMasterRows.length > 0 && (
+            <div className="flex flex-col sm:flex-row items-center justify-between pt-4 mt-2 gap-2.5">
+              <div className="flex items-center gap-3 flex-wrap">
+                <p className="text-xs text-gray-500">
+                  {t.showing}{' '}
+                  <span className="font-bold text-gray-800">
+                    {(masterPage - 1) * effectiveMasterLimit + 1}
+                  </span>{' '}
+                  -{' '}
+                  <span className="font-bold text-gray-800">
+                    {Math.min(masterPage * effectiveMasterLimit, filteredMasterRows.length)}
+                  </span>{' '}
+                  {t.of}{' '}
+                  <span className="font-bold text-gray-800">{filteredMasterRows.length}</span>{' '}
+                  {t.records}
+                </p>
 
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setMasterPage((p) => Math.max(p - 1, 1))}
-                  disabled={masterPage === 1}
-                  className="px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-gray-200 bg-white text-gray-700 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-                >
-                  {t.prev}
-                </button>
-                <span className="text-xs font-bold text-gray-700 px-2">
-                  {masterPage} / {totalMasterPages}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setMasterPage((p) => Math.min(p + 1, totalMasterPages))}
-                  disabled={masterPage === totalMasterPages}
-                  className="px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-gray-200 bg-white text-gray-700 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-                >
-                  {t.next}
-                </button>
+                <div className="flex items-center gap-1.5 text-xs text-gray-600">
+                  <span>{t.rowsPerPage}</span>
+                  <select
+                    value={masterPageSize}
+                    onChange={(e) =>
+                      setMasterPageSize(e.target.value === 'All' ? 'All' : Number(e.target.value))
+                    }
+                    className="px-2 py-1 border border-gray-200 rounded-lg bg-white text-xs font-semibold text-gray-700 outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
+                  >
+                    {PAGE_SIZE_OPTIONS.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt === 'All' ? t.optAll : opt}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
+
+              {totalMasterPages > 1 && (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setMasterPage((p) => Math.max(p - 1, 1))}
+                    disabled={masterPage === 1}
+                    className="px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-gray-200 bg-white text-gray-700 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                  >
+                    {t.prev}
+                  </button>
+                  <span className="text-xs font-bold text-gray-700 px-2">
+                    {masterPage} / {totalMasterPages}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setMasterPage((p) => Math.min(p + 1, totalMasterPages))}
+                    disabled={masterPage === totalMasterPages}
+                    className="px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-gray-200 bg-white text-gray-700 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                  >
+                    {t.next}
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -1918,7 +2046,7 @@ export function Payroll(props) {
                   </thead>
                   <tbody className="divide-y divide-gray-100">
                     {paginatedDetailRows.map((row, idx) => {
-                      const rowNumber = (detailPage - 1) * DETAIL_PER_PAGE + idx + 1;
+                      const rowNumber = (detailPage - 1) * effectiveDetailLimit + idx + 1;
                       return (
                         <tr
                           key={idx}
@@ -1967,7 +2095,7 @@ export function Payroll(props) {
                       <tr>
                         <td
                           colSpan={Math.max(detailColumns.length + 2, 2)}
-                          className="py-10 px-4 text-center text-gray-400 italic"
+                          className="py-8 px-4 text-center text-gray-400 italic"
                         >
                           {t.noDetailMatch}
                         </td>
@@ -1977,44 +2105,65 @@ export function Payroll(props) {
                 </table>
               </div>
 
-              {/* Table 2 Pagination Controls */}
-              {filteredDetailRows.length > DETAIL_PER_PAGE && (
-                <div className="flex flex-col sm:flex-row items-center justify-between pt-4 mt-2 gap-2">
-                  <p className="text-xs text-gray-500">
-                    {t.showing}{' '}
-                    <span className="font-bold text-gray-800">
-                      {(detailPage - 1) * DETAIL_PER_PAGE + 1}
-                    </span>{' '}
-                    -{' '}
-                    <span className="font-bold text-gray-800">
-                      {Math.min(detailPage * DETAIL_PER_PAGE, filteredDetailRows.length)}
-                    </span>{' '}
-                    {t.of}{' '}
-                    <span className="font-bold text-gray-800">{filteredDetailRows.length}</span>{' '}
-                    {t.records}
-                  </p>
+              {/* Table 2 Pagination & Rows Per Page Controls */}
+              {filteredDetailRows.length > 0 && (
+                <div className="flex flex-col sm:flex-row items-center justify-between pt-4 mt-2 gap-2.5">
+                  <div className="flex items-center gap-3 flex-wrap">
+                    <p className="text-xs text-gray-500">
+                      {t.showing}{' '}
+                      <span className="font-bold text-gray-800">
+                        {(detailPage - 1) * effectiveDetailLimit + 1}
+                      </span>{' '}
+                      -{' '}
+                      <span className="font-bold text-gray-800">
+                        {Math.min(detailPage * effectiveDetailLimit, filteredDetailRows.length)}
+                      </span>{' '}
+                      {t.of}{' '}
+                      <span className="font-bold text-gray-800">{filteredDetailRows.length}</span>{' '}
+                      {t.records}
+                    </p>
 
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setDetailPage((p) => Math.max(p - 1, 1))}
-                      disabled={detailPage === 1}
-                      className="px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-gray-200 bg-white text-gray-700 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-                    >
-                      {t.prev}
-                    </button>
-                    <span className="text-xs font-bold text-gray-700 px-2">
-                      {detailPage} / {totalDetailPages}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setDetailPage((p) => Math.min(p + 1, totalDetailPages))}
-                      disabled={detailPage === totalDetailPages}
-                      className="px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-gray-200 bg-white text-gray-700 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-                    >
-                      {t.next}
-                    </button>
+                    <div className="flex items-center gap-1.5 text-xs text-gray-600">
+                      <span>{t.rowsPerPage}</span>
+                      <select
+                        value={detailPageSize}
+                        onChange={(e) =>
+                          setDetailPageSize(e.target.value === 'All' ? 'All' : Number(e.target.value))
+                        }
+                        className="px-2 py-1 border border-gray-200 rounded-lg bg-white text-xs font-semibold text-gray-700 outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
+                      >
+                        {PAGE_SIZE_OPTIONS.map((opt) => (
+                          <option key={opt} value={opt}>
+                            {opt === 'All' ? t.optAll : opt}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
                   </div>
+
+                  {totalDetailPages > 1 && (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setDetailPage((p) => Math.max(p - 1, 1))}
+                        disabled={detailPage === 1}
+                        className="px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-gray-200 bg-white text-gray-700 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                      >
+                        {t.prev}
+                      </button>
+                      <span className="text-xs font-bold text-gray-700 px-2">
+                        {detailPage} / {totalDetailPages}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setDetailPage((p) => Math.min(p + 1, totalDetailPages))}
+                        disabled={detailPage === totalDetailPages}
+                        className="px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-gray-200 bg-white text-gray-700 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                      >
+                        {t.next}
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
             </>
