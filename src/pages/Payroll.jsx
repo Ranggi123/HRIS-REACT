@@ -594,7 +594,12 @@ function computePayrollForEmployee(emp, masterDateStr, monthNum, yearNum, lookup
   );
   const daysWorked1stMonth = Number.isNaN(daysWorked1stMonthRaw) ? 0 : daysWorked1stMonthRaw;
 
-  const baseBasicSalary = Number(getFieldValue(emp, ['Basic Salary', 'basic_salary'], 0)) || 0;
+  const rawBasicSalaryField = getFieldValue(emp, ['Basic Salary', 'basic_salary'], '');
+  const isBasicSalaryBlank =
+    rawBasicSalaryField === null ||
+    rawBasicSalaryField === undefined ||
+    String(rawBasicSalaryField).trim() === '';
+  const baseBasicSalary = Number(rawBasicSalaryField) || 0;
   const proratedBasic1stMonth =
     Number(getFieldValue(emp, ['Prorated Basic Salary 1st Month', 'prorated_basic_salary_1st_month'], 0)) || 0;
   const basicSalaryLastMonth =
@@ -810,7 +815,8 @@ function computePayrollForEmployee(emp, masterDateStr, monthNum, yearNum, lookup
     thrAmount = matchedThrPay ? Number(getFieldValue(matchedThrPay, ['Amount', 'amount'], 0)) || 0 : 0;
   }
 
-  let positionAllowance = 0;
+  // Position Allowance: "" when condition does not match, numeric when matched
+  let positionAllowance = '';
   if (
     (statusLower.includes('off-boarding') || statusLower.includes('off boarding')) &&
     lastWorkingDate &&
@@ -824,6 +830,7 @@ function computePayrollForEmployee(emp, masterDateStr, monthNum, yearNum, lookup
   } else if (statusLower === 'active' && monthsSinceJoin > 1) {
     positionAllowance = basePositionAllow;
   }
+  const positionAllowanceNum = Number(positionAllowance) || 0;
 
   const netAmount = basicSalary + mealAllowance + travelAllowance + serviceCharge + jkk + jkm + bpjsHealthComp;
   const matchedTax = incomeTaxRows.find((r) => {
@@ -833,23 +840,28 @@ function computePayrollForEmployee(emp, masterDateStr, monthNum, yearNum, lookup
     return jenis === terCategory && fromVal <= netAmount && toVal >= netAmount;
   });
   const terArt21 = matchedTax ? Number(getFieldValue(matchedTax, ['Percentage', 'percentage'], 0)) || 0 : 0;
-  const incomeTaxArt21 = terArt21 > 0 && terArt21 < 1 ? netAmount * terArt21 : (netAmount * terArt21) / 100;
+  // Normalisasi persentase TER jika disimpan dalam bentuk angka persen (misalnya 5 -> 0.05) maupun desimal (0.05)
+  const terRateFactor = terArt21 > 1 ? terArt21 / 100 : terArt21;
+  const grossUpCalc = terRateFactor > 0 && terRateFactor < 1 ? netAmount / (1 - terRateFactor) : netAmount;
+  // Income Tax Art. 21 = [Gross Up Calculation] * [TER Art. 21]
+  const incomeTaxArt21 = grossUpCalc * terRateFactor;
   const taxAllowance = taxAllowanceFlag ? incomeTaxArt21 : 0;
-  const grossUpCalc = terArt21 > 0 && terArt21 < 1 ? netAmount / (1 - terArt21) : netAmount;
 
   const thrNum = Number(thrAmount) || 0;
   const totalBruto =
     basicSalary + serviceCharge + travelAllowance + mealAllowance + thrNum + bonus + otherAllowances + bpjsHealthComp;
-  const totalGrossIncome =
-    basicSalary !== 0 || mealAllowance !== 0 || travelAllowance !== 0
-      ? basicSalary +
-        mealAllowance +
-        travelAllowance +
-        otherAllowances +
-        taxAllowance +
-        positionAllowance -
-        (jpEmployee + jhtEmployee + bpjsHealthEmp + incomeTaxArt21)
-      : '';
+
+  // Total Gross Income: IF(ISNOTBLANK([Basic Salary]), ... , "")
+  const totalGrossIncome = !isBasicSalaryBlank
+    ? basicSalary +
+      mealAllowance +
+      travelAllowance +
+      otherAllowances +
+      taxAllowance +
+      positionAllowanceNum -
+      (jpEmployee + jhtEmployee + bpjsHealthEmp + incomeTaxArt21)
+    : '';
+
   const takeHomePay =
     basicSalary +
     serviceCharge +
@@ -857,7 +869,7 @@ function computePayrollForEmployee(emp, masterDateStr, monthNum, yearNum, lookup
     travelAllowance +
     otherAllowances +
     taxAllowance +
-    positionAllowance -
+    positionAllowanceNum -
     (jpEmployee + jhtEmployee + bpjsHealthEmp + incomeTaxArt21);
 
   const jpRule = getBpjsRule('JP (Jaminan Pensiun)');
@@ -899,6 +911,7 @@ function computePayrollForEmployee(emp, masterDateStr, monthNum, yearNum, lookup
     'JHT Employee': jhtEmployeeRaw,
     'JP Employee': jpEmployeeRaw,
     'BPJS Health/Jaminan Kesehatan Employee': bpjsHealthEmpRaw,
+    'Income Tax Art. 21': incomeTaxArt21,
     'TAKE HOME PAY': takeHomePay,
     'JHT Company': jhtCompanyRaw,
     'JP Company': jpCompanyRaw,
