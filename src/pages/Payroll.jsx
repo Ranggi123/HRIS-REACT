@@ -6,6 +6,12 @@ const SUPABASE_ANON_KEY =
 
 const MASTER_TABLE = 'payroll_master';
 const DETAIL_TABLE = 'payroll';
+const EMPLOYEE_TABLE = 'employee_directory';
+const SERVICE_CHARGE_TABLE = 'Service Charge Payments';
+const BPJS_TABLE = 'BPJS';
+const THR_DATES_TABLE = 'THR Dates';
+const THR_PAYMENTS_TABLE = 'THR Payments';
+const INCOME_TAX_TABLE = 'INCOME_TAX';
 
 const MASTER_ID_KEYS = [
   'Payrol Master ID',
@@ -273,7 +279,668 @@ async function insertTableRow(tableName, payload) {
   return Array.isArray(inserted) ? inserted[0] : inserted;
 }
 
-// Format numeric values as currency or clean display strings
+// Batch-insert rows into a Supabase table, stripping unknown columns on 400 errors if needed
+async function insertTableRows(tableName, rows) {
+  if (!Array.isArray(rows) || rows.length === 0) return [];
+  const token = getStoredAccessToken();
+  const url = `${SUPABASE_URL}/rest/v1/${encodeURIComponent(tableName)}`;
+
+  let payloadRows = rows;
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        apikey: SUPABASE_ANON_KEY,
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+        Prefer: 'return=representation',
+      },
+      body: JSON.stringify(payloadRows),
+    });
+
+    if (response.ok) {
+      const inserted = await response.json();
+      return Array.isArray(inserted) ? inserted : [inserted];
+    }
+
+    const errText = await response.text().catch(() => response.statusText);
+    const colMatch =
+      errText.match(/column\s+"([^"]+)"/i) ||
+      errText.match(/'([^']+)'\s+column/i) ||
+      errText.match(/Could not find the '([^']+)' column/i);
+
+    if (colMatch && colMatch[1] && payloadRows.some((r) => Object.prototype.hasOwnProperty.call(r, colMatch[1]))) {
+      const missingKey = colMatch[1];
+      payloadRows = payloadRows.map((r) => {
+        const next = { ...r };
+        delete next[missingKey];
+        return next;
+      });
+      continue;
+    }
+
+    throw new Error(errText || `Failed to insert into ${tableName}`);
+  }
+
+  return [];
+}
+
+// Safe table fetcher that returns [] if an optional lookup table does not exist
+async function safeFetchOptionalTable(tableName) {
+  try {
+    return await fetchAllTableRows(tableName, 1000);
+  } catch {
+    return [];
+  }
+}
+
+// Parse numeric helper
+function toNum(val, fallback = 0) {
+  if (val === null || val === undefined || val === '') return fallback;
+  if (typeof val === 'boolean') return val ? 1 : 0;
+  const cleaned = typeof val === 'string' ? val.replace(/[^0-9.-]/g, '') : val;
+  const n = Number(cleaned);
+  return Number.isNaN(n) ? fallback : n;
+}
+
+// Parse boolean helper
+function toBool(val) {
+  if (typeof val === 'boolean') return val;
+  if (val === null || val === undefined) return false;
+  const s = String(val).trim().toLowerCase();
+  return s === 'true' || s === 'yes' || s === 'y' || s === '1' || s === 'active';
+}
+
+// Parse date string/Date safely into { year, month (1..12), day (1..31), valid }
+function parseDateParts(input) {
+  if (!input) return { valid: false, year: 0, month: 0, day: 0 };
+  if (input instanceof Date && !Number.isNaN(input.getTime())) {
+    return {
+      valid: true,
+      year: input.getFullYear(),
+      month: input.getMonth() + 1,
+      day: input.getDate(),
+    };
+  }
+  const str = String(input).trim();
+  if (!str) return { valid: false, year: 0, month: 0, day: 0 };
+
+  const isoMatch = str.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  if (isoMatch) {
+    return {
+      valid: true,
+      year: parseInt(isoMatch[1], 10),
+      month: parseInt(isoMatch[2], 10),
+      day: parseInt(isoMatch[3], 10),
+    };
+  }
+
+  const dmyMatch = str.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})/);
+  if (dmyMatch) {
+    return {
+      valid: true,
+      year: parseInt(dmyMatch[3], 10),
+      month: parseInt(dmyMatch[2], 10),
+      day: parseInt(dmyMatch[1], 10),
+    };
+  }
+
+  const dt = new Date(str);
+  if (!Number.isNaN(dt.getTime())) {
+    return {
+      valid: true,
+      year: dt.getFullYear(),
+      month: dt.getMonth() + 1,
+      day: dt.getDate(),
+    };
+  }
+
+  return { valid: false, year: 0, month: 0, day: 0 };
+}
+
+// Days in month helper equivalent to DAY(EOMONTH(date, monthOffset))
+// month1Based: 1..12, offsetMonths: e.g. 0 or -1
+function daysInMonthWithOffset(year, month1Based, offsetMonths = 0) {
+  const dt = new Date(year, month1Based - 1 + offsetMonths + 1, 0);
+  return dt.getDate();
+}
+
+// Generate unique payroll id
+function generateUniquePayrollId(index = 0) {
+  const rand = Math.random().toString(36).slice(2, 7).toUpperCase();
+  const stamp = Date.now().toString(36).toUpperCase();
+  return `PR-${stamp}-${rand}-${index + 1}`;
+}
+
+// Build calculated payroll detail row for an Active or Off-boarding employee
+function buildPayrollRowForEmployee({
+  emp,
+  index,
+  masterId,
+  dateStr,
+  monthNum,
+  yearNum,
+  todayParts,
+  serviceChargeRows,
+  bpjsRows,
+  thrDatesRows,
+  thrPaymentsRows,
+  incomeTaxRows,
+}) {
+  const dateParts = parseDateParts(dateStr);
+  const effYear = dateParts.valid ? dateParts.year : yearNum;
+  const effMonth = dateParts.valid ? dateParts.month : monthNum;
+  const effDay = dateParts.valid ? dateParts.day : todayParts.day;
+
+  const empEmail = String(getFieldValue(emp, ['Email', 'email', 'Employee Email', 'employee_email'], '')).trim();
+  const empId = String(getFieldValue(emp, ['Employee ID', 'employee_id', 'EmployeeId', 'id'], '')).trim();
+  const empName = String(getFieldValue(emp, ['Name', 'name', 'Employee Name', 'Full Name'], '')).trim();
+  const empStatus = String(getFieldValue(emp, ['Status', 'status', 'Employee Status'], '')).trim();
+  const empStatusLower = empStatus.toLowerCase();
+
+  const joinDateParts = parseDateParts(getFieldValue(emp, ['Join Date', 'join_date', 'JoinDate'], ''));
+  const lastWorkingParts = parseDateParts(
+    getFieldValue(emp, ['Last Working Date', 'last_working_date', 'LastWorkingDate'], '')
+  );
+
+  const rawMonthsSinceJoin = getFieldValue(emp, ['Months Since Join Date', 'months_since_join_date'], '');
+  let monthsSinceJoin = toNum(rawMonthsSinceJoin, NaN);
+  if (Number.isNaN(monthsSinceJoin)) {
+    if (joinDateParts.valid) {
+      monthsSinceJoin =
+        (effYear - joinDateParts.year) * 12 + (effMonth - joinDateParts.month);
+    } else {
+      monthsSinceJoin = 2;
+    }
+  }
+
+  const empBasicSalary = toNum(getFieldValue(emp, ['Basic Salary', 'basic_salary'], 0), 0);
+  const empProratedBasic1st = toNum(
+    getFieldValue(emp, ['Prorated Basic Salary 1st Month', 'prorated_basic_salary_1st_month'], 0),
+    0
+  );
+  const empBasicLastMonth = toNum(
+    getFieldValue(emp, ['Basic Salary Last Month', 'basic_salary_last_month'], 0),
+    0
+  );
+
+  const empTravelAllow = toNum(
+    getFieldValue(
+      emp,
+      ['Travel & Communication Allowance', 'travel_communication_allowance', 'Travel Allowance'],
+      0
+    ),
+    0
+  );
+  const empMealAllow = toNum(
+    getFieldValue(emp, ['Meal Allowance', 'meal_allowance'], 0),
+    0
+  );
+  const empOtherAllow = toNum(
+    getFieldValue(emp, ['Other Allowances', 'other_allowances', 'Other Allowance'], 0),
+    0
+  );
+  const empPositionAllow = toNum(
+    getFieldValue(emp, ['Position Allowance', 'position_allowance'], 0),
+    0
+  );
+  const empDaysWorked1st = toNum(
+    getFieldValue(
+      emp,
+      ['No of days worked on 1st Month', 'no_of_days_worked_on_1st_month', 'Days Worked 1st Month'],
+      0
+    ),
+    0
+  );
+
+  const joinedAfterCutoff = toBool(
+    getFieldValue(emp, ['Joined after Cutoff Date?', 'Joined after Cutoff Date', 'joined_after_cutoff'], false)
+  );
+  const bpjsTkStatus = String(
+    getFieldValue(emp, ['BPJS Ketenagakerjaan Status', 'bpjs_ketenagakerjaan_status'], '')
+  ).trim();
+  const bpjsKesStatus = String(
+    getFieldValue(emp, ['BPJS Kesehatan Status', 'bpjs_kesehatan_status'], '')
+  ).trim();
+  const empType = String(getFieldValue(emp, ['Employee Type', 'employee_type'], '')).trim();
+  const nationality = String(getFieldValue(emp, ['Nationality', 'nationality'], '')).trim();
+  const religion = String(getFieldValue(emp, ['Religion', 'religion'], '')).trim();
+  const terCategory = String(getFieldValue(emp, ['TER', 'TER Category', 'ter'], '')).trim();
+  const hasTaxAllowance = toBool(
+    getFieldValue(emp, ['Tax Allowance?', 'Tax Allowance', 'tax_allowance'], false)
+  );
+  const bonusVal = toNum(getFieldValue(emp, ['Bonus', 'bonus'], 0), 0);
+  const jobGrade = String(getFieldValue(emp, ['Job Grade', 'job_grade'], '')).trim();
+  const eligibleServiceCharge = toBool(
+    getFieldValue(
+      emp,
+      ['Eligible for Service Charge?', 'Eligible for Service Charge', 'eligible_for_service_charge'],
+      false
+    )
+  );
+
+  const daysPrevMonth = daysInMonthWithOffset(effYear, effMonth, -1);
+
+  // 1. Basic Salary
+  let basicSalary = 0;
+  if (empStatusLower === 'active') {
+    if (monthsSinceJoin > 0) {
+      basicSalary = empBasicSalary;
+    } else if (
+      joinDateParts.valid &&
+      joinDateParts.month === todayParts.month &&
+      joinDateParts.day > 20
+    ) {
+      basicSalary = 0;
+    } else {
+      basicSalary = empProratedBasic1st;
+    }
+  } else if (empStatusLower === 'off-boarding') {
+    if (
+      lastWorkingParts.valid &&
+      lastWorkingParts.month === todayParts.month &&
+      lastWorkingParts.day <= 20
+    ) {
+      basicSalary = empBasicLastMonth;
+    } else if (
+      lastWorkingParts.valid &&
+      (lastWorkingParts.month < todayParts.month ||
+        (lastWorkingParts.month === 12 && todayParts.month === 1)) &&
+      lastWorkingParts.day > 20
+    ) {
+      basicSalary = empBasicLastMonth;
+    } else if (
+      lastWorkingParts.valid &&
+      lastWorkingParts.month === todayParts.month &&
+      lastWorkingParts.day > 20
+    ) {
+      basicSalary = empBasicSalary;
+    } else if (lastWorkingParts.valid && lastWorkingParts.month > todayParts.month) {
+      basicSalary = empBasicSalary;
+    } else {
+      basicSalary = 0;
+    }
+  }
+
+  // 2. Travel & Communication Allowance
+  let travelAllowance = 0;
+  if (empStatusLower === 'active') {
+    if (monthsSinceJoin > 0) {
+      travelAllowance = empTravelAllow;
+    } else if (
+      joinDateParts.valid &&
+      joinDateParts.month === todayParts.month &&
+      joinDateParts.day > 20
+    ) {
+      travelAllowance = 0;
+    } else {
+      travelAllowance = (empTravelAllow / daysPrevMonth) * empDaysWorked1st;
+    }
+  } else if (empStatusLower === 'off-boarding') {
+    if (
+      lastWorkingParts.valid &&
+      lastWorkingParts.month === todayParts.month &&
+      lastWorkingParts.day <= 20
+    ) {
+      travelAllowance =
+        (empTravelAllow / daysPrevMonth) * (lastWorkingParts.day + daysPrevMonth - 20);
+    } else if (
+      lastWorkingParts.valid &&
+      lastWorkingParts.month < todayParts.month &&
+      lastWorkingParts.day > 20
+    ) {
+      travelAllowance = (empTravelAllow / daysPrevMonth) * (lastWorkingParts.day - 20);
+    } else if (
+      lastWorkingParts.valid &&
+      lastWorkingParts.month === todayParts.month &&
+      lastWorkingParts.day > 20
+    ) {
+      travelAllowance = empTravelAllow;
+    } else if (lastWorkingParts.valid && lastWorkingParts.month > todayParts.month) {
+      travelAllowance = empTravelAllow;
+    } else {
+      travelAllowance = 0;
+    }
+  }
+
+  // 3. Meal Allowance
+  let mealAllowance = 0;
+  if (empStatusLower === 'active') {
+    if (monthsSinceJoin > 0) {
+      mealAllowance = empMealAllow;
+    } else if (
+      joinDateParts.valid &&
+      joinDateParts.month === todayParts.month &&
+      joinDateParts.day > 20
+    ) {
+      mealAllowance = 0;
+    } else {
+      mealAllowance = (empMealAllow / daysPrevMonth) * empDaysWorked1st;
+    }
+  } else if (empStatusLower === 'off-boarding') {
+    if (
+      lastWorkingParts.valid &&
+      lastWorkingParts.month === todayParts.month &&
+      lastWorkingParts.day <= 20
+    ) {
+      mealAllowance =
+        (empMealAllow * (lastWorkingParts.day + daysPrevMonth - 20)) / daysPrevMonth;
+    } else if (
+      lastWorkingParts.valid &&
+      lastWorkingParts.month < todayParts.month &&
+      lastWorkingParts.day > 20
+    ) {
+      mealAllowance = (empMealAllow * (lastWorkingParts.day - 20)) / daysPrevMonth;
+    } else if (
+      lastWorkingParts.valid &&
+      lastWorkingParts.month === todayParts.month &&
+      lastWorkingParts.day > 20
+    ) {
+      mealAllowance = empMealAllow;
+    } else if (lastWorkingParts.valid && lastWorkingParts.month > todayParts.month) {
+      mealAllowance = empMealAllow;
+    } else {
+      mealAllowance = 0;
+    }
+  }
+
+  // 4. Days in Month Until Resign Date
+  let daysUntilResign = 0;
+  if (lastWorkingParts.valid) {
+    if (
+      lastWorkingParts.year === todayParts.year &&
+      lastWorkingParts.month === todayParts.month &&
+      lastWorkingParts.day < 20
+    ) {
+      const eomLastWorking = daysInMonthWithOffset(
+        lastWorkingParts.year,
+        lastWorkingParts.month,
+        0
+      );
+      daysUntilResign = lastWorkingParts.day + eomLastWorking - 20;
+    } else if (
+      lastWorkingParts.year === todayParts.year &&
+      lastWorkingParts.month === todayParts.month - 1 &&
+      lastWorkingParts.day > 20
+    ) {
+      daysUntilResign = lastWorkingParts.day - 20;
+    }
+  }
+
+  // 5. Day Service Charge
+  let dayServiceCharge = 0;
+  if (lastWorkingParts.valid) {
+    const eomLastWorking = daysInMonthWithOffset(
+      lastWorkingParts.year,
+      lastWorkingParts.month,
+      0
+    );
+    if (
+      lastWorkingParts.year === effYear &&
+      lastWorkingParts.month === effMonth &&
+      lastWorkingParts.day !== eomLastWorking
+    ) {
+      dayServiceCharge = lastWorkingParts.day;
+    } else if (monthsSinceJoin <= 1 && joinDateParts.valid) {
+      const eomJoin = daysInMonthWithOffset(joinDateParts.year, joinDateParts.month, 0);
+      dayServiceCharge = eomJoin - joinDateParts.day + 1;
+    }
+  } else if (monthsSinceJoin <= 1 && joinDateParts.valid) {
+    const eomJoin = daysInMonthWithOffset(joinDateParts.year, joinDateParts.month, 0);
+    dayServiceCharge = eomJoin - joinDateParts.day + 1;
+  }
+
+  // 6. Service Charge from Service Charge Payments
+  const matchedSc = (serviceChargeRows || []).find((sc) => {
+    const scEmail = String(getFieldValue(sc, ['Employee Email', 'employee_email', 'email'], '')).trim();
+    const scMonth = toNum(getFieldValue(sc, ['Month', 'month'], 0), 0);
+    const scYear = toNum(getFieldValue(sc, ['Year', 'year'], 0), 0);
+    return (
+      empEmail &&
+      scEmail.toLowerCase() === empEmail.toLowerCase() &&
+      scMonth === effMonth &&
+      scYear === effYear
+    );
+  });
+  const serviceCharge = matchedSc
+    ? toNum(getFieldValue(matchedSc, ['Rounded Amount', 'rounded_amount', 'Amount', 'amount'], 0), 0)
+    : 0;
+
+  // BPJS rate helper
+  const getBpjsRule = (bpjsName) => {
+    const found = (bpjsRows || []).find((b) => {
+      const bYear = toNum(getFieldValue(b, ['Year', 'year'], 0), 0);
+      const bName = String(getFieldValue(b, ['BPJS Name', 'bpjs_name', 'name'], '')).trim();
+      return bYear === effYear && bName === bpjsName;
+    });
+    return {
+      min: found ? toNum(getFieldValue(found, ['Minimum', 'minimum'], 0), 0) : 0,
+      max: found ? toNum(getFieldValue(found, ['Maximum', 'maximum'], Infinity), Infinity) : Infinity,
+      empPct: found ? toNum(getFieldValue(found, ['Employee %', 'employee_%', 'employee_pct'], 0), 0) : 0,
+      compPct: found ? toNum(getFieldValue(found, ['Company %', 'company_%', 'company_pct'], 0), 0) : 0,
+    };
+  };
+
+  const jhtRule = getBpjsRule('JHT (Jaminan Hari Tua)');
+  const jpRule = getBpjsRule('JP (Jaminan Pensiun)');
+  const kesRule = getBpjsRule('BPJS Health/Jaminan Kesehatan');
+  const jkmRule = getBpjsRule('JKM (Jaminan Kematian)');
+  const jkkRule = getBpjsRule('JKK (Jaminan Kecelakaan Kerja)');
+
+  const isNonDw = empType.toLowerCase() !== 'dw contract';
+  const isTkActive = bpjsTkStatus.toLowerCase() === 'active';
+  const isIndonesian = nationality.toLowerCase() === 'indonesian';
+  const isKesActive = bpjsKesStatus.toLowerCase() === 'active';
+
+  // 7. JHT Employee & Company
+  let jhtEmployee = 0;
+  let jhtCompany = 0;
+  if (!joinedAfterCutoff) {
+    if (isTkActive && isNonDw) {
+      const baseJht = basicSalary <= jhtRule.min ? jhtRule.min : basicSalary;
+      jhtEmployee = (baseJht * jhtRule.empPct) / 100;
+      jhtCompany = (baseJht * jhtRule.compPct) / 100;
+    }
+  }
+
+  // 8. JP Employee & Company
+  let jpEmployee = 0;
+  let jpCompany = 0;
+  if (!joinedAfterCutoff) {
+    if (isTkActive && isIndonesian && isNonDw) {
+      let baseJp = basicSalary;
+      if (basicSalary <= jpRule.min) baseJp = jpRule.min;
+      else if (basicSalary >= jpRule.max) baseJp = jpRule.max;
+      jpEmployee = (baseJp * jpRule.empPct) / 100;
+      jpCompany = (baseJp * jpRule.compPct) / 100;
+    }
+  }
+
+  // 9. BPJS Health/Jaminan Kesehatan Employee & Company
+  let bpjsHealthEmployee = 0;
+  let bpjsHealthCompany = 0;
+  if (!joinedAfterCutoff) {
+    if (isKesActive) {
+      let baseKes = basicSalary;
+      if (basicSalary <= kesRule.min) baseKes = kesRule.min;
+      else if (basicSalary >= kesRule.max) baseKes = kesRule.max;
+      bpjsHealthEmployee = (baseKes * kesRule.empPct) / 100;
+      bpjsHealthCompany = (baseKes * kesRule.compPct) / 100;
+    }
+  }
+
+  // 10. JKM & JKK Company
+  let jkmCompany = 0;
+  let jkkCompany = 0;
+  if (!joinedAfterCutoff && isTkActive) {
+    const baseJkm = basicSalary <= jkmRule.min ? jkmRule.min : basicSalary;
+    jkmCompany = (baseJkm * jkmRule.compPct) / 100;
+
+    const baseJkk = basicSalary <= jkkRule.min ? jkkRule.min : basicSalary;
+    jkkCompany = (baseJkk * jkkRule.compPct) / 100;
+  }
+
+  // 11. Religious Holiday Allowance / THR
+  const approvedThrDate = (thrDatesRows || []).find((td) => {
+    const tdReligion = String(getFieldValue(td, ['Religion', 'religion'], '')).trim();
+    const tdYear = toNum(getFieldValue(td, ['Year', 'year'], 0), 0);
+    const tdStatus = String(getFieldValue(td, ['Status', 'status'], '')).trim().toLowerCase();
+    return (
+      religion &&
+      tdReligion.toLowerCase() === religion.toLowerCase() &&
+      tdYear === effYear &&
+      tdStatus === 'approved'
+    );
+  });
+  const thrMonth = approvedThrDate ? toNum(getFieldValue(approvedThrDate, ['Month', 'month'], 0), 0) : 0;
+  let thrAmount = 0;
+  if (thrMonth > 0 && effMonth === thrMonth) {
+    const matchedThrPay = (thrPaymentsRows || []).find((tp) => {
+      const tpEmail = String(getFieldValue(tp, ['Employee Email', 'employee_email', 'email'], '')).trim();
+      const tpYear = toNum(getFieldValue(tp, ['Year', 'year'], 0), 0);
+      return empEmail && tpEmail.toLowerCase() === empEmail.toLowerCase() && tpYear === effYear;
+    });
+    thrAmount = matchedThrPay
+      ? toNum(getFieldValue(matchedThrPay, ['Amount', 'amount'], 0), 0)
+      : 0;
+  }
+
+  // 12. Position Allowance
+  let positionAllowance = 0;
+  if (
+    empStatusLower === 'off-boarding' &&
+    lastWorkingParts.valid &&
+    lastWorkingParts.month === todayParts.month
+  ) {
+    const eomLw = daysInMonthWithOffset(lastWorkingParts.year, lastWorkingParts.month, 0);
+    positionAllowance = (empPositionAllow / eomLw) * lastWorkingParts.day;
+  } else if (empStatusLower === 'active' && monthsSinceJoin === 1 && joinDateParts.valid) {
+    const eomJoin = daysInMonthWithOffset(joinDateParts.year, joinDateParts.month, 0);
+    positionAllowance = (empPositionAllow / eomJoin) * empDaysWorked1st;
+  } else if (empStatusLower === 'active' && monthsSinceJoin > 1) {
+    positionAllowance = empPositionAllow;
+  }
+
+  // 13. Net Amount & TER Art. 21 & Income Tax Art. 21 & Tax Allowance
+  const netAmount =
+    basicSalary +
+    mealAllowance +
+    travelAllowance +
+    serviceCharge +
+    jkkCompany +
+    jkmCompany +
+    bpjsHealthCompany;
+
+  const matchedTaxRule = (incomeTaxRows || []).find((it) => {
+    const jenisTer = String(getFieldValue(it, ['Jenis TER', 'jenis_ter', 'TER'], '')).trim();
+    const fromAmt = toNum(getFieldValue(it, ['From', 'from'], 0), 0);
+    const toAmt = toNum(getFieldValue(it, ['To', 'to'], Infinity), Infinity);
+    return (
+      terCategory &&
+      jenisTer.toLowerCase() === terCategory.toLowerCase() &&
+      fromAmt <= netAmount &&
+      toAmt >= netAmount
+    );
+  });
+  const terArt21 = matchedTaxRule
+    ? toNum(getFieldValue(matchedTaxRule, ['Percentage', 'percentage'], 0), 0)
+    : 0;
+
+  const incomeTaxArt21 = (netAmount * terArt21) / 100;
+  const taxAllowance = hasTaxAllowance ? incomeTaxArt21 : 0;
+
+  // 14. TAKE HOME PAY, Total Gross Income, Total Bruto, Rates, Gross Up
+  const takeHomePay =
+    basicSalary +
+    serviceCharge +
+    mealAllowance +
+    travelAllowance +
+    empOtherAllow +
+    taxAllowance +
+    positionAllowance -
+    (jpEmployee + jhtEmployee + bpjsHealthEmployee + incomeTaxArt21);
+
+  const totalGrossIncome =
+    basicSalary +
+    mealAllowance +
+    travelAllowance +
+    empOtherAllow +
+    taxAllowance +
+    positionAllowance -
+    (jpEmployee + jhtEmployee + bpjsHealthEmployee + incomeTaxArt21);
+
+  const totalBruto =
+    basicSalary +
+    serviceCharge +
+    travelAllowance +
+    mealAllowance +
+    thrAmount +
+    bonusVal +
+    empOtherAllow +
+    bpjsHealthCompany;
+
+  let bpjsTkRate = 0;
+  if (!joinedAfterCutoff) {
+    if (basicSalary <= jpRule.min) bpjsTkRate = jpRule.min;
+    else if (basicSalary >= jpRule.max) bpjsTkRate = jpRule.max;
+    else bpjsTkRate = basicSalary;
+  }
+
+  let bpjsKesRate = 0;
+  if (!joinedAfterCutoff) {
+    if (basicSalary <= kesRule.min) bpjsKesRate = kesRule.min;
+    else if (basicSalary >= kesRule.max) bpjsKesRate = kesRule.max;
+    else bpjsKesRate = basicSalary;
+  }
+
+  const denom = 1 - terArt21 / 100;
+  const grossUpCalculation = denom !== 0 ? netAmount / denom : netAmount;
+
+  return {
+    'Payrol Master ID': masterId,
+    'payroll id': generateUniquePayrollId(index),
+    'Employee Email': empEmail,
+    'Employee ID': empId,
+    'Employee Name': empName,
+    'Employee Status': empStatus,
+    Date: dateStr,
+    Month: effMonth,
+    Year: effYear,
+    'Basic Salary': basicSalary,
+    'Travel & Communication Allowance': travelAllowance,
+    'Meal Allowance': mealAllowance,
+    'Other Allowances': empOtherAllow,
+    'Months Since Join Date': monthsSinceJoin,
+    'Days in Month Until Resign Date': daysUntilResign,
+    'Day Service Charge': dayServiceCharge,
+    'Service Charge': serviceCharge,
+    'JHT Employee': jhtEmployee,
+    'JP Employee': jpEmployee,
+    'BPJS Health/Jaminan Kesehatan Employee': bpjsHealthEmployee,
+    'TAKE HOME PAY': takeHomePay,
+    'JHT Company': jhtCompany,
+    'JP Company': jpCompany,
+    'BPJS Health/Jaminan Kesehatan Company': bpjsHealthCompany,
+    'JKM (Jaminan Kematian)': jkmCompany,
+    'JKK (Jaminan Kecelakaan Kerja)': jkkCompany,
+    'Religious Holiday Allowance/THR': thrAmount,
+    'Total Gross Income': totalGrossIncome,
+    'TER Category': terCategory,
+    'TER Art. 21': terArt21,
+    'Tax Allowance': taxAllowance,
+    'Position Allowance': positionAllowance,
+    'Total Bruto': totalBruto,
+    'BPJS Ketenagakerjaan Rate': bpjsTkRate,
+    'BPJS Kesehatan Rate': bpjsKesRate,
+    'Net Amount': netAmount,
+    'Gross Up Calculation': grossUpCalculation,
+    'Job Grade': jobGrade,
+    'Eligible for Service Charge?': eligibleServiceCharge,
+    'Created On': new Date().toISOString(),
+  };
+}
+
+// Format cell values with currency styling for monetary columns while guarding objects
 function formatCellValue(key, value) {
   if (value === null || value === undefined || String(value).trim() === '') {
     return '-';
@@ -846,8 +1513,55 @@ export default function Payroll() {
           throw lastErr;
         }
 
+        // Fetch employee_directory rows where status is Active or Off-boarding and generate payroll records
+        const allEmployees = await fetchAllTableRows(EMPLOYEE_TABLE, 1000);
+        const eligibleEmployees = allEmployees.filter((emp) => {
+          const st = String(getFieldValue(emp, STATUS_KEYS, '')).trim().toLowerCase();
+          return st === 'active' || st === 'off-boarding';
+        });
+
+        if (eligibleEmployees.length > 0) {
+          const [serviceChargeRows, bpjsRows, thrDatesRows, thrPaymentsRows, incomeTaxRows] =
+            await Promise.all([
+              safeFetchOptionalTable(SERVICE_CHARGE_TABLE),
+              safeFetchOptionalTable(BPJS_TABLE),
+              safeFetchOptionalTable(THR_DATES_TABLE),
+              safeFetchOptionalTable(THR_PAYMENTS_TABLE),
+              safeFetchOptionalTable(INCOME_TAX_TABLE),
+            ]);
+
+          const todayDate = new Date();
+          const todayParts = {
+            valid: true,
+            year: todayDate.getFullYear(),
+            month: todayDate.getMonth() + 1,
+            day: todayDate.getDate(),
+          };
+
+          const generatedPayrollRows = eligibleEmployees.map((emp, idx) =>
+            buildPayrollRowForEmployee({
+              emp,
+              index: idx,
+              masterId: idVal,
+              dateStr: selectedDateStr,
+              monthNum,
+              yearNum,
+              todayParts,
+              serviceChargeRows,
+              bpjsRows,
+              thrDatesRows,
+              thrPaymentsRows,
+              incomeTaxRows,
+            })
+          );
+
+          const targetDetailTbl = await resolveDetailTable();
+          await insertTableRows(targetDetailTbl, generatedPayrollRows);
+        }
+
         setAddModalType(null);
         await loadPayrollMaster(idVal);
+        await loadPayrollDetailsByMasterId(idVal);
       }
     } catch (err) {
       setFormError(err?.message || 'Failed to save payroll master record.');
