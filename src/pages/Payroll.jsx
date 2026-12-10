@@ -203,42 +203,6 @@ function getStoredAccessToken() {
   return SUPABASE_ANON_KEY;
 }
 
-// Fetch available table names from Supabase PostgREST OpenAPI spec to avoid 404 requests
-let cachedAvailableTables = null;
-
-async function getAvailableSupabaseTables() {
-  if (Array.isArray(cachedAvailableTables)) {
-    return cachedAvailableTables;
-  }
-
-  try {
-    const token = getStoredAccessToken();
-    const response = await fetch(`${SUPABASE_URL}/rest/v1/`, {
-      method: 'GET',
-      headers: {
-        apikey: SUPABASE_ANON_KEY,
-        Authorization: `Bearer ${token}`,
-        Accept: 'application/openapi+json, application/json',
-      },
-    });
-
-    if (!response.ok) {
-      return null;
-    }
-
-    const spec = await response.json();
-    const paths = spec && typeof spec.paths === 'object' ? Object.keys(spec.paths) : [];
-    const tables = paths
-      .map((p) => p.replace(/^\/+/, '').split('/')[0])
-      .filter((name) => Boolean(name) && !name.startsWith('rpc'));
-
-    cachedAvailableTables = Array.from(new Set(tables));
-    return cachedAvailableTables;
-  } catch {
-    return null;
-  }
-}
-
 // Fetch all rows from a Supabase table using paginated ranges
 async function fetchAllTableRows(tableName, batchSize = 500) {
   const token = getStoredAccessToken();
