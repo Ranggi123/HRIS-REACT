@@ -9,40 +9,209 @@ const MASTER_TABLE = 'payroll_master';
 const DETAIL_TABLE = 'payroll';
 const EMPLOYEE_TABLE = 'employee_directory';
 
-const MASTER_ID_KEYS = ['Payrol Master ID', 'Payroll Master ID', 'payroll_master_id', 'master_id'];
-const STATUS_KEYS = ['status', 'Status', 'Employee Status', 'employee_status'];
+const MASTER_ID_KEYS = [
+  'Payrol Master ID',
+  'Payroll Master ID',
+  'payrol_master_id',
+  'payroll_master_id',
+  'payrolmasterid',
+  'payrollmasterid',
+  'master_id',
+  'id',
+];
 
-// Mengambil token sesi login pengguna jika tersedia di localStorage, dengan fallback ke anon key
+const STATUS_KEYS = ['status', 'Status', 'STATUS', 'Employee Status', 'employee_status'];
+
+function parseDateValue(val) {
+  if (!val) return null;
+  if (val instanceof Date) {
+    return Number.isNaN(val.getTime()) ? null : val;
+  }
+  const str = String(val).trim();
+  if (!str) return null;
+  const direct = new Date(str);
+  if (!Number.isNaN(direct.getTime())) return direct;
+  const isoTry = new Date(str.replace(' ', 'T'));
+  if (!Number.isNaN(isoTry.getTime())) return isoTry;
+  const dmyMatch = str.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})/);
+  if (dmyMatch) {
+    const dt = new Date(
+      parseInt(dmyMatch[3], 10),
+      parseInt(dmyMatch[2], 10) - 1,
+      parseInt(dmyMatch[1], 10)
+    );
+    return Number.isNaN(dt.getTime()) ? null : dt;
+  }
+  return null;
+}
+
+  const formatCellValue = (key, value) => {
+    if (value === null || value === undefined || value === '') return '-';
+    if (typeof value === 'object') {
+      if (React.isValidElement(value)) {
+        return '-';
+      }
+      if (
+        Object.prototype.hasOwnProperty.call(value, '$$typeof') ||
+        Object.prototype.hasOwnProperty.call(value, 'type') ||
+        Object.prototype.hasOwnProperty.call(value, 'props')
+      ) {
+        return '-';
+      }
+      try {
+        return JSON.stringify(value);
+      } catch {
+        return '-';
+      }
+    }
+    const lowerKey = String(key || '').toLowerCase();
+    const num = Number(value);
+    const isCurrencyKey =
+      lowerKey.includes('salary') ||
+      lowerKey.includes('allowance') ||
+      lowerKey.includes('charge') ||
+      lowerKey.includes('jht') ||
+      lowerKey.includes('jp') ||
+      lowerKey.includes('bpjs') ||
+      lowerKey.includes('jkm') ||
+      lowerKey.includes('jkk') ||
+      lowerKey.includes('thr') ||
+      lowerKey.includes('gross') ||
+      lowerKey.includes('bruto') ||
+      lowerKey.includes('take home') ||
+      lowerKey.includes('net amount') ||
+      lowerKey.includes('total payroll');
+
+    if (isCurrencyKey && !Number.isNaN(num) && String(value).trim() !== '') {
+      return new Intl.NumberFormat('en-US', {
+        style: 'currency',
+        currency: 'IDR',
+        maximumFractionDigits: 0,
+      }).format(num);
+    }
+    return String(value);
+  };
+
+  // Helper untuk mengecek apakah kolom merupakan kode/ID agar diberi spasi antar karakter yang nyaman dibaca
+const isCodeOrIdColumn = (colName) => {
+  const c = String(colName || '').toLowerCase();
+  return c.includes('id') || c.includes('code') || c.includes('email');
+};
+
+// Mendeteksi objek berbentuk React element mentah (misalnya hasil serialisasi JSON/data kotor)
+function isRawReactElementLike(val) {
+  if (!val || typeof val !== 'object') return false;
+  if (React.isValidElement(val)) return false;
+  return (
+    Object.prototype.hasOwnProperty.call(val, '$$typeof') ||
+    Object.prototype.hasOwnProperty.call(val, 'type') ||
+    Object.prototype.hasOwnProperty.call(val, 'props') ||
+    Object.prototype.hasOwnProperty.call(val, '_owner') ||
+    Object.prototype.hasOwnProperty.call(val, '_store')
+  );
+}
+
+// Membersihkan nilai/baris dari objek React element mentah agar aman dirender di React
+function sanitizeValueForRender(val, depth = 0) {
+  if (val === null || val === undefined) return '';
+  if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') {
+    return val;
+  }
+  if (React.isValidElement(val)) {
+    return '';
+  }
+  if (Array.isArray(val)) {
+    if (depth > 4) return [];
+    return val
+      .map((item) => sanitizeValueForRender(item, depth + 1))
+      .filter((item) => item !== null && item !== undefined);
+  }
+  if (typeof val === 'object') {
+    if (isRawReactElementLike(val)) {
+      return '';
+    }
+    if (depth > 4) return '';
+    const cleaned = {};
+    for (const [k, v] of Object.entries(val)) {
+      if (k === '$$typeof' || k === '_owner' || k === '_store' || k === '_self' || k === '_source') {
+        continue;
+      }
+      if (isRawReactElementLike(v) || React.isValidElement(v)) {
+        continue;
+      }
+      cleaned[k] = sanitizeValueForRender(v, depth + 1);
+    }
+    return cleaned;
+  }
+  return String(val);
+}
+
+function sanitizeRowsArray(rows) {
+  if (!Array.isArray(rows)) return [];
+  return rows.map((row) => {
+    const cleaned = sanitizeValueForRender(row, 0);
+    return cleaned && typeof cleaned === 'object' && !Array.isArray(cleaned) ? cleaned : {};
+  });
+}
+
+// Helper aman untuk merender nilai di modal detail agar tidak pernah melempar React element object
+function renderSafeModalValue(key, val) {
+  if (val === null || val === undefined || val === '') {
+    return '-';
+  }
+  if (React.isValidElement(val) || isRawReactElementLike(val)) {
+    return '-';
+  }
+  if (typeof val === 'object') {
+    const cleaned = sanitizeValueForRender(val, 0);
+    if (!cleaned || (typeof cleaned === 'object' && Object.keys(cleaned).length === 0)) {
+      return '-';
+    }
+    try {
+      const serialized = JSON.stringify(cleaned);
+      return serialized && serialized !== '{}' ? serialized : '-';
+    } catch {
+      return '-';
+    }
+  }
+  if (STATUS_KEYS.some((sk) => sk.toLowerCase() === String(key || '').toLowerCase())) {
+    return <StatusBadge statusValue={toSafePrimitiveText(val, '-')} />;
+  }
+  return toSafePrimitiveText(formatCellValue(key, val), '-');
+}
+
+// Mengambil bearer token sesi login Supabase dari localStorage jika tersedia, atau fallback ke anon key
 function resolveAuthBearerToken() {
   try {
-    if (typeof window === 'undefined' || !window.localStorage) {
-      return DEFAULT_SUPABASE_ANON_KEY;
-    }
-    const keys = Object.keys(window.localStorage);
-    const authKey = keys.find((k) => k.includes('auth-token') && k.includes('lfexpyqmjfkymvbacweo'));
-    if (authKey) {
-      const parsed = JSON.parse(window.localStorage.getItem(authKey) || 'null');
-      const token = parsed?.access_token || parsed?.currentSession?.access_token;
-      if (token) return token;
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const key = window.localStorage.key(i);
+      if (key && key.startsWith('sb-') && key.endsWith('-auth-token')) {
+        const raw = window.localStorage.getItem(key);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed?.access_token) return parsed.access_token;
+          if (parsed?.currentSession?.access_token) return parsed.currentSession.access_token;
+        }
+      }
     }
   } catch {
-    // Fallback ke anon key jika penyimpanan tidak tersedia atau gagal di-parse
+    // Abaikan jika localStorage tidak dapat diakses
   }
   return DEFAULT_SUPABASE_ANON_KEY;
 }
 
-// Klien REST mandiri untuk berinteraksi dengan tabel Supabase
-function createRestSupabaseClient(baseUrl = DEFAULT_SUPABASE_URL) {
+// Membuat client REST ringan yang kompatibel dengan query chain Supabase (.from().select().eq().insert().delete())
+function createRestSupabaseClient(baseUrl) {
   const cleanBase = String(baseUrl || DEFAULT_SUPABASE_URL).replace(/\/+$/, '');
 
   const makeBuilder = (tableName) => {
     const state = {
+      mode: 'select',
       selectCols: '*',
+      filters: [],
+      limitCount: null,
       rangeFrom: null,
       rangeTo: null,
-      limitCount: null,
-      filters: [],
-      mode: 'select',
       payload: null,
       shouldSelectAfterWrite: false,
     };
@@ -224,25 +393,127 @@ function getFieldValue(row, keys = [], fallback = '') {
       row[key] !== undefined &&
       row[key] !== ''
     ) {
-      return row[key];
+      const candidateVal = row[key];
+      if (React.isValidElement(candidateVal) || isRawReactElementLike(candidateVal)) {
+        continue;
+      }
+      return candidateVal;
     }
     const normalizedTarget = key.toLowerCase().replace(/[\s_-]/g, '');
     const matched = rowKeys.find((k) => k.toLowerCase().replace(/[\s_-]/g, '') === normalizedTarget);
     if (matched && row[matched] !== null && row[matched] !== undefined && row[matched] !== '') {
-      return row[matched];
+      const candidateVal = row[matched];
+      if (React.isValidElement(candidateVal) || isRawReactElementLike(candidateVal)) {
+        continue;
+      }
+      return candidateVal;
     }
   }
   return fallback;
 }
 
-function parseDateValue(rawVal) {
-  if (!rawVal) return null;
-  if (rawVal instanceof Date && !Number.isNaN(rawVal.getTime())) return rawVal;
-  const str = String(rawVal).trim();
-  if (!str) return null;
-  const parsed = new Date(str);
-  if (!Number.isNaN(parsed.getTime())) return parsed;
-  return null;
+// Convert any value into a safe primitive string or empty string so React elements/objects never leak as children
+function toSafePrimitiveText(val, fallback = '-') {
+  if (val === null || val === undefined || val === '') return fallback;
+  if (React.isValidElement(val) || isRawReactElementLike(val)) return fallback;
+  if (typeof val === 'object') {
+    const cleaned = sanitizeValueForRender(val, 0);
+    if (!cleaned || (typeof cleaned === 'object' && Object.keys(cleaned).length === 0)) {
+      return fallback;
+    }
+    try {
+      const jsonStr = JSON.stringify(cleaned);
+      return jsonStr || fallback;
+    } catch {
+      return fallback;
+    }
+  }
+  return String(val);
+}
+
+// Helper aman untuk merender isi sel tabel agar tidak pernah melempar objek React element mentah
+function renderSafeCellContent(col, row) {
+  const rawVal = getFieldValue(row, [col], '');
+  if (React.isValidElement(rawVal) || isRawReactElementLike(rawVal)) {
+    return '-';
+  }
+  const isStatusCol = STATUS_KEYS.some((sk) => sk.toLowerCase() === String(col || '').toLowerCase());
+  if (isStatusCol) {
+    return <StatusBadge statusValue={toSafePrimitiveText(rawVal, '-')} />;
+  }
+  const formatted = formatCellValue(col, rawVal);
+  if (React.isValidElement(formatted) || isRawReactElementLike(formatted)) {
+    return '-';
+  }
+  return toSafePrimitiveText(formatted, '-');
+}
+
+// Strict guard for any JSX child expression so objects with {$$typeof, type, key, props, _owner, _store} cannot reach React reconciler
+function renderStrictChild(val, fallback = '') {
+  if (val === null || val === undefined || typeof val === 'boolean') {
+    return fallback;
+  }
+  if (typeof val === 'string' || typeof val === 'number') {
+    return val;
+  }
+  if (React.isValidElement(val)) {
+    return val;
+  }
+  if (Array.isArray(val)) {
+    return val.map((item, index) => (
+      <React.Fragment key={index}>{renderStrictChild(item, '')}</React.Fragment>
+    ));
+  }
+  if (typeof val === 'object') {
+    if (isRawReactElementLike(val)) {
+      return fallback;
+    }
+    const cleaned = sanitizeValueForRender(val, 0);
+    if (!cleaned || (typeof cleaned === 'object' && Object.keys(cleaned).length === 0)) {
+      return fallback;
+    }
+    try {
+      const str = JSON.stringify(cleaned);
+      return str && str !== '{}' ? str : fallback;
+    } catch {
+      return fallback;
+    }
+  }
+  return toSafePrimitiveText(val, fallback);
+}
+
+// Error boundary around Payroll UI to catch unexpected child object errors gracefully
+class PayrollErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false, message: '' };
+  }
+
+  static getDerivedStateFromError(error) {
+    return {
+      hasError: true,
+      message: error && error.message ? String(error.message) : 'Render error occurred.',
+    };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="p-4 m-4 rounded-xl border border-rose-200 bg-rose-50 text-rose-800 text-xs space-y-2">
+          <div className="font-bold">Display recovered from a rendering error</div>
+          <div>{renderStrictChild(this.state.message, 'Unable to render data.')}</div>
+          <button
+            type="button"
+            onClick={() => this.setState({ hasError: false, message: '' })}
+            className="px-3 py-1.5 rounded-lg bg-rose-600 text-white font-semibold"
+          >
+            Reload View
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
 }
 
 // Mengambil timestamp dari kolom Created On untuk mengurutkan record terbaru di atas
@@ -256,49 +527,13 @@ function getDaysInMonth(year, monthIndex0) {
   return new Date(year, monthIndex0 + 1, 0).getDate();
 }
 
-// Memformat nilai sel tabel maupun modal detail secara aman
-function formatCellValue(key, value) {
-  if (value === null || value === undefined || value === '') return '-';
-  if (typeof value === 'object') {
-    if (value.$$typeof || value.type || value.props) return '-';
-    try {
-      return JSON.stringify(value);
-    } catch {
-      return '-';
-    }
-  }
-  const lowerKey = String(key || '').toLowerCase();
-  const num = Number(value);
-  const isCurrencyKey =
-    lowerKey.includes('salary') ||
-    lowerKey.includes('allowance') ||
-    lowerKey.includes('charge') ||
-    lowerKey.includes('jht') ||
-    lowerKey.includes('jp') ||
-    lowerKey.includes('bpjs') ||
-    lowerKey.includes('jkm') ||
-    lowerKey.includes('jkk') ||
-    lowerKey.includes('thr') ||
-    lowerKey.includes('gross') ||
-    lowerKey.includes('bruto') ||
-    lowerKey.includes('take home') ||
-    lowerKey.includes('net amount') ||
-    lowerKey.includes('total payroll');
-
-  if (isCurrencyKey && !Number.isNaN(num) && String(value).trim() !== '') {
-    return new Intl.NumberFormat('en-US', {
-      style: 'currency',
-      currency: 'IDR',
-      maximumFractionDigits: 0,
-    }).format(num);
-  }
-  return String(value);
-}
-
-// Badge status yang membaca langsung nilai kolom status
+// Badge status yang membaca langsung nilai kolom status secara aman
 function StatusBadge({ statusValue }) {
-  const label =
-    statusValue === null || statusValue === undefined || statusValue === '' ? '-' : String(statusValue);
+  const safeInput =
+    statusValue && (React.isValidElement(statusValue) || isRawReactElementLike(statusValue))
+      ? '-'
+      : statusValue;
+  const label = toSafePrimitiveText(safeInput, '-');
   const lower = label.toLowerCase();
   let badgeClass = 'bg-slate-100 text-slate-700 border-slate-200';
   if (lower.includes('paid') || lower.includes('approved') || lower === 'active') {
@@ -686,7 +921,7 @@ function computePayrollForEmployee(emp, masterDateStr, monthNum, yearNum, lookup
   };
 }
 
-export default function Payroll() {
+function PayrollContent() {
   const [masterRows, setMasterRows] = useState([]);
   const [detailRows, setDetailRows] = useState([]);
   const [selectedMasterRow, setSelectedMasterRow] = useState(null);
@@ -747,7 +982,7 @@ export default function Payroll() {
     while (true) {
       const { data, error } = await supabase.from(tableName).select('*').range(from, from + batchSize - 1);
       if (error) throw error;
-      const chunk = Array.isArray(data) ? data : [];
+      const chunk = sanitizeRowsArray(Array.isArray(data) ? data : []);
       if (chunk.length === 0) break;
       all.push(...chunk);
       if (chunk.length < batchSize) break;
@@ -761,7 +996,7 @@ export default function Payroll() {
       try {
         const rows = await fetchAllRows(name);
         if (Array.isArray(rows) && rows.length > 0) {
-          return rows;
+          return sanitizeRowsArray(rows);
         }
       } catch {
         // Abaikan tabel referensi opsional yang tidak tersedia
@@ -1024,7 +1259,8 @@ export default function Payroll() {
     const set = new Set();
     masterRows.forEach((r) => {
       const val = getFieldValue(r, STATUS_KEYS, '');
-      if (val !== '') set.add(String(val));
+      const safeVal = toSafePrimitiveText(val, '');
+      if (safeVal !== '') set.add(safeVal);
     });
     return Array.from(set);
   }, [masterRows]);
@@ -1033,7 +1269,8 @@ export default function Payroll() {
     const set = new Set();
     detailRows.forEach((r) => {
       const val = getFieldValue(r, STATUS_KEYS, '');
-      if (val !== '') set.add(String(val));
+      const safeVal = toSafePrimitiveText(val, '');
+      if (safeVal !== '') set.add(safeVal);
     });
     return Array.from(set);
   }, [detailRows]);
@@ -1081,14 +1318,21 @@ export default function Payroll() {
   }, [filteredDetailRows, detailPage, detailPageSize]);
 
   return (
-    <div className="p-3 sm:p-5 space-y-4 bg-slate-50 min-h-screen text-slate-800">
+    <div className="p-3 sm:p-5 space-y-4 bg-slate-50 min-h-screen text-slate-800 tracking-[0.01em] leading-relaxed">
       {/* Header & Toolbar */}
       <div className="bg-white rounded-xl border border-slate-200 p-3.5 sm:p-4 shadow-xs flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-lg sm:text-xl font-bold text-slate-900">Payroll Management</h1>
-          <p className="text-xs text-slate-500">
-            Select a row from <span className="font-mono font-semibold text-slate-700">{MASTER_TABLE}</span> to view
-            matching <span className="font-mono font-semibold text-slate-700">Payrol Master ID</span> records.
+          <h1 className="text-lg sm:text-xl font-bold text-slate-900 tracking-normal">Payroll Management</h1>
+          <p className="text-xs text-slate-500 tracking-[0.015em] leading-relaxed mt-0.5">
+            Select a row from{' '}
+            <span className="font-mono font-semibold text-slate-700 tracking-[0.04em] px-1">
+              {MASTER_TABLE}
+            </span>{' '}
+            to view matching{' '}
+            <span className="font-mono font-semibold text-slate-700 tracking-[0.04em] px-1">
+              Payrol Master ID
+            </span>{' '}
+            records.
           </p>
         </div>
 
@@ -1149,10 +1393,10 @@ export default function Payroll() {
           </button>
         </div>
       </div>
-
+            {/* Feedback Banner */}
       {feedbackMessage && (
         <div className="bg-blue-50 border border-blue-200 text-blue-800 rounded-xl px-4 py-2.5 text-xs font-medium flex items-center justify-between gap-2">
-          <span>{feedbackMessage}</span>
+          <span>{renderStrictChild(feedbackMessage, '')}</span>
           <button
             type="button"
             onClick={() => setFeedbackMessage('')}
@@ -1173,13 +1417,14 @@ export default function Payroll() {
         >
           <div className="p-3.5 border-b border-slate-200 flex items-center justify-between gap-2">
             <div>
-              <h2 className="text-sm sm:text-base font-bold text-slate-900">Payroll Master</h2>
-              <p className="text-[11px] text-slate-500">
-                Database source: <span className="font-mono font-semibold">{MASTER_TABLE}</span> (Sorted by Created On)
+              <h2 className="text-sm sm:text-base font-bold text-slate-900 tracking-normal">Payroll Master</h2>
+              <p className="text-[11px] text-slate-500 tracking-[0.015em]">
+                Database source:{' '}
+                <span className="font-mono font-semibold tracking-[0.04em]">{MASTER_TABLE}</span> (Sorted by Created On)
               </p>
             </div>
-            <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[11px] font-semibold">
-              {filteredMasterRows.length} rows
+            <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[11px] font-semibold tracking-[0.02em]">
+              {renderStrictChild(filteredMasterRows.length, 0)} rows
             </span>
           </div>
 
@@ -1192,7 +1437,7 @@ export default function Payroll() {
                 setMasterPage(1);
               }}
               placeholder="Search payroll master..."
-              className="flex-1 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="flex-1 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs tracking-[0.015em] focus:outline-none focus:ring-2 focus:ring-blue-500"
             />
             <select
               value={masterStatusFilter}
@@ -1200,24 +1445,26 @@ export default function Payroll() {
                 setMasterStatusFilter(e.target.value);
                 setMasterPage(1);
               }}
-              className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs tracking-[0.015em] focus:outline-none focus:ring-2 focus:ring-blue-500"
             >
               <option value="ALL">All Status</option>
               {masterStatusOptions.map((st) => (
                 <option key={st} value={st}>
-                  {st}
+                  {renderStrictChild(st, '-')}
                 </option>
               ))}
             </select>
           </div>
 
           {masterError && (
-            <div className="p-3 text-xs text-rose-700 bg-rose-50 border-b border-rose-200">{masterError}</div>
+            <div className="p-3 text-xs text-rose-700 bg-rose-50 border-b border-rose-200">
+              {renderStrictChild(masterError, '')}
+            </div>
           )}
 
           <div className="overflow-auto max-h-[62vh] relative">
-            <table className="min-w-full text-left border-collapse text-xs">
-              <thead className="bg-slate-100 text-slate-600 uppercase text-[11px] sticky top-0 z-10">
+            <table className="min-w-full text-left border-collapse text-xs tracking-[0.015em]">
+              <thead className="bg-slate-100 text-slate-600 uppercase text-[11px] tracking-[0.05em] sticky top-0 z-10">
                 <tr>
                   <th className="py-2.5 px-3 font-semibold border-b border-slate-200 whitespace-nowrap">Selection</th>
                   {masterColumns.map((col) => (
@@ -1225,7 +1472,7 @@ export default function Payroll() {
                       key={col}
                       className="py-2.5 px-3 font-semibold border-b border-slate-200 whitespace-nowrap"
                     >
-                      {col}
+                      {renderStrictChild(col, '-')}
                     </th>
                   ))}
                   <th className="py-2.5 px-3 font-semibold border-b border-slate-200 whitespace-nowrap text-right">
@@ -1246,7 +1493,7 @@ export default function Payroll() {
                     const isSelected = Boolean(rowMasterId && rowMasterId === selectedMasterId);
                     return (
                       <tr
-                        key={row.id ?? rowMasterId ?? idx}
+                        key={toSafePrimitiveText(row?.id ?? rowMasterId ?? idx, String(idx))}
                         onClick={() => setSelectedMasterRow(row)}
                         className={`cursor-pointer transition ${
                           isSelected ? 'bg-blue-50/90 hover:bg-blue-100/70' : 'hover:bg-slate-50'
@@ -1254,7 +1501,7 @@ export default function Payroll() {
                       >
                         <td className="py-2.5 px-3 whitespace-nowrap">
                           <span
-                            className={`inline-flex items-center px-2.5 py-1 rounded-md text-[11px] font-semibold ${
+                            className={`inline-flex items-center px-2.5 py-1 rounded-md text-[11px] font-semibold tracking-[0.02em] ${
                               isSelected ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-700'
                             }`}
                           >
@@ -1262,11 +1509,15 @@ export default function Payroll() {
                           </span>
                         </td>
                         {masterColumns.map((col) => {
-                          const val = getFieldValue(row, [col], '');
-                          const isStatusCol = STATUS_KEYS.some((sk) => sk.toLowerCase() === col.toLowerCase());
+                          const isIdCol = isCodeOrIdColumn(col);
                           return (
-                            <td key={col} className="py-2.5 px-3 whitespace-nowrap text-slate-700 font-medium">
-                              {isStatusCol ? <StatusBadge statusValue={val} /> : formatCellValue(col, val)}
+                            <td
+                              key={col}
+                              className={`py-2.5 px-3 whitespace-nowrap text-slate-700 font-medium ${
+                                isIdCol ? 'font-mono tracking-[0.05em]' : 'tracking-[0.015em]'
+                              }`}
+                            >
+                              {renderStrictChild(renderSafeCellContent(col, row), '-')}
                             </td>
                           );
                         })}
@@ -1277,7 +1528,7 @@ export default function Payroll() {
                               e.stopPropagation();
                               setDeleteTarget({ type: 'master', row });
                             }}
-                            className="px-2.5 py-1 rounded-md text-[11px] font-semibold bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 transition"
+                            className="px-2.5 py-1 rounded-md text-[11px] font-semibold tracking-[0.02em] bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 transition"
                           >
                             Delete
                           </button>
@@ -1321,7 +1572,7 @@ export default function Payroll() {
                   Prev
                 </button>
                 <span className="px-1.5 font-semibold">
-                  {masterPage} / {masterTotalPages}
+                  {renderStrictChild(masterPage, 1)} / {renderStrictChild(masterTotalPages, 1)}
                 </span>
                 <button
                   type="button"
@@ -1344,14 +1595,18 @@ export default function Payroll() {
         >
           <div className="p-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h2 className="text-sm sm:text-base font-bold text-slate-900">Payroll Records</h2>
-              <p className="text-[11px] text-slate-500">
-                Filtered by <span className="font-semibold">Payrol Master ID</span>:{' '}
-                <span className="font-mono font-semibold text-blue-700">{selectedMasterId || '-'}</span>
+              <h2 className="text-sm sm:text-base font-bold text-slate-900 tracking-normal">Payroll Records</h2>
+              <p className="text-[11px] text-slate-500 tracking-[0.015em] flex flex-wrap items-center gap-1.5 mt-0.5">
+                <span>
+                  Filtered by <span className="font-semibold">Payrol Master ID</span>:
+                </span>
+                <span className="font-mono font-semibold text-blue-700 bg-blue-50 border border-blue-200/80 px-2 py-0.5 rounded tracking-[0.06em]">
+                  {renderStrictChild(selectedMasterId, '-')}
+                </span>
               </p>
             </div>
-            <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[11px] font-semibold">
-              {filteredDetailRows.length} rows
+            <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[11px] font-semibold tracking-[0.02em]">
+              {renderStrictChild(filteredDetailRows.length, 0)} rows
             </span>
           </div>
 
@@ -1370,7 +1625,7 @@ export default function Payroll() {
                     setDetailPage(1);
                   }}
                   placeholder="Search payroll records..."
-                  className="flex-1 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  className="flex-1 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs tracking-[0.015em] focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
                 <select
                   value={detailStatusFilter}
@@ -1378,31 +1633,33 @@ export default function Payroll() {
                     setDetailStatusFilter(e.target.value);
                     setDetailPage(1);
                   }}
-                  className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs tracking-[0.015em] focus:outline-none focus:ring-2 focus:ring-blue-500"
                 >
                   <option value="ALL">All Status</option>
                   {detailStatusOptions.map((st) => (
                     <option key={st} value={st}>
-                      {st}
+                      {renderStrictChild(st, '-')}
                     </option>
                   ))}
                 </select>
               </div>
 
               {detailError && (
-                <div className="p-3 text-xs text-rose-700 bg-rose-50 border-b border-rose-200">{detailError}</div>
+                <div className="p-3 text-xs text-rose-700 bg-rose-50 border-b border-rose-200">
+                  {renderStrictChild(detailError, '')}
+                </div>
               )}
 
               <div className="overflow-auto max-h-[62vh] relative">
-                <table className="min-w-full text-left border-collapse text-xs">
-                  <thead className="bg-slate-100 text-slate-600 uppercase text-[11px] sticky top-0 z-10">
+                <table className="min-w-full text-left border-collapse text-xs tracking-[0.015em]">
+                  <thead className="bg-slate-100 text-slate-600 uppercase text-[11px] tracking-[0.05em] sticky top-0 z-10">
                     <tr>
                       {detailColumns.map((col) => (
                         <th
                           key={col}
                           className="py-2.5 px-3 font-semibold border-b border-slate-200 whitespace-nowrap"
                         >
-                          {col}
+                          {renderStrictChild(col, '-')}
                         </th>
                       ))}
                       <th className="py-2.5 px-3 font-semibold border-b border-slate-200 whitespace-nowrap text-right">
@@ -1420,16 +1677,20 @@ export default function Payroll() {
                     ) : (
                       paginatedDetailRows.map((row, idx) => (
                         <tr
-                          key={row.id ?? idx}
+                          key={toSafePrimitiveText(row?.id ?? idx, String(idx))}
                           onClick={() => setInspectedRow(row)}
                           className="cursor-pointer hover:bg-slate-50 transition"
                         >
                           {detailColumns.map((col) => {
-                            const val = getFieldValue(row, [col], '');
-                            const isStatusCol = STATUS_KEYS.some((sk) => sk.toLowerCase() === col.toLowerCase());
+                            const isIdCol = isCodeOrIdColumn(col);
                             return (
-                              <td key={col} className="py-2.5 px-3 whitespace-nowrap text-slate-700 font-medium">
-                                {isStatusCol ? <StatusBadge statusValue={val} /> : formatCellValue(col, val)}
+                              <td
+                                key={col}
+                                className={`py-2.5 px-3 whitespace-nowrap text-slate-700 font-medium ${
+                                  isIdCol ? 'font-mono tracking-[0.05em]' : 'tracking-[0.015em]'
+                                }`}
+                              >
+                                {renderStrictChild(renderSafeCellContent(col, row), '-')}
                               </td>
                             );
                           })}
@@ -1440,7 +1701,7 @@ export default function Payroll() {
                                 e.stopPropagation();
                                 setDeleteTarget({ type: 'detail', row });
                               }}
-                              className="px-2.5 py-1 rounded-md text-[11px] font-semibold bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 transition"
+                              className="px-2.5 py-1 rounded-md text-[11px] font-semibold tracking-[0.02em] bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 transition"
                             >
                               Delete
                             </button>
@@ -1482,7 +1743,7 @@ export default function Payroll() {
                       Prev
                     </button>
                     <span className="px-1.5 font-semibold">
-                      {detailPage} / {detailTotalPages}
+                      {renderStrictChild(detailPage, 1)} / {renderStrictChild(detailTotalPages, 1)}
                     </span>
                     <button
                       type="button"
@@ -1522,7 +1783,7 @@ export default function Payroll() {
                   type="text"
                   readOnly
                   value={masterForm.masterId}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-slate-100 font-mono text-slate-700"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-slate-100 font-mono tracking-[0.06em] text-slate-700"
                 />
               </div>
 
@@ -1606,14 +1867,32 @@ export default function Payroll() {
               </button>
             </div>
             <div className="p-5 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-              {Object.entries(inspectedRow).map(([key, val]) => (
-                <div key={key} className="p-2.5 rounded-lg bg-slate-50 border border-slate-100">
-                  <div className="text-[11px] font-semibold text-slate-500">{key}</div>
-                  <div className="mt-0.5 font-medium text-slate-800 break-words">
-                    {formatCellValue(key, val)}
-                  </div>
-                </div>
-              ))}
+              {Object.entries(inspectedRow)
+                .filter(
+                  ([key, val]) =>
+                    !React.isValidElement(val) &&
+                    !isRawReactElementLike(val) &&
+                    key !== '$$typeof' &&
+                    key !== '_owner' &&
+                    key !== '_store' &&
+                    key !== '_self' &&
+                    key !== '_source'
+                )
+                .map(([key, val]) => {
+                  const safeDisplay = renderSafeModalValue(key, val);
+                  return (
+                    <div key={key} className="p-2.5 rounded-lg bg-slate-50 border border-slate-100">
+                      <div className="text-[11px] font-semibold text-slate-500">
+                        {renderStrictChild(key, '-')}
+                      </div>
+                      <div className="mt-0.5 font-medium text-slate-800 break-words">
+                        {React.isValidElement(safeDisplay)
+                          ? safeDisplay
+                          : renderStrictChild(safeDisplay, '-')}
+                      </div>
+                    </div>
+                  );
+                })}
             </div>
           </div>
         </div>
@@ -1625,8 +1904,8 @@ export default function Payroll() {
           <div className="bg-white rounded-2xl border border-slate-200 shadow-xl w-full max-w-sm p-5 space-y-4 text-xs">
             <h3 className="text-base font-bold text-slate-900">Confirm Delete</h3>
             <p className="text-slate-600">
-              Are you sure you want to delete this {deleteTarget.type === 'master' ? 'payroll master' : 'payroll'}{' '}
-              record?
+              Are you sure you want to delete this{' '}
+              {deleteTarget.type === 'master' ? 'payroll master' : 'payroll'} record?
             </p>
             <div className="flex items-center justify-end gap-2 pt-2">
               <button
@@ -1649,5 +1928,13 @@ export default function Payroll() {
         </div>
       )}
     </div>
+  );
+}
+
+export default function Payroll() {
+  return (
+    <PayrollErrorBoundary>
+      <PayrollContent />
+    </PayrollErrorBoundary>
   );
 }
