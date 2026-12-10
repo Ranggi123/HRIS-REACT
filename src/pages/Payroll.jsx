@@ -7,11 +7,11 @@ const SUPABASE_ANON_KEY =
 const MASTER_TABLE = 'payroll_master';
 const DETAIL_TABLE = 'payroll';
 const EMPLOYEE_TABLE = 'employee_directory';
-const SERVICE_CHARGE_TABLE = 'Service Charge Payments';
-const BPJS_TABLE = 'BPJS';
-const THR_DATES_TABLE = 'THR Dates';
-const THR_PAYMENTS_TABLE = 'THR Payments';
-const INCOME_TAX_TABLE = 'INCOME_TAX';
+const SERVICE_CHARGE_TABLE = 'service_charge_payments';
+const BPJS_TABLE = 'bpjs';
+const THR_DATES_TABLE = 'thr_dates';
+const THR_PAYMENTS_TABLE = 'thr_payments';
+const INCOME_TAX_TABLE = 'income_tax';
 
 const MASTER_ID_KEYS = [
   'Payrol Master ID',
@@ -279,6 +279,48 @@ async function insertTableRow(tableName, payload) {
   return Array.isArray(inserted) ? inserted[0] : inserted;
 }
 
+// Delete matching rows from a Supabase table using exact or case-insensitive column/value filters
+async function deleteMatchingTableRows(tableName, columnName, value) {
+  const token = getStoredAccessToken();
+  const cleanVal = String(value ?? '').trim();
+  if (!cleanVal) return;
+
+  const tryDelete = async (col) => {
+    const url = `${SUPABASE_URL}/rest/v1/${encodeURIComponent(
+      tableName
+    )}?${encodeURIComponent(col)}=eq.${encodeURIComponent(cleanVal)}`;
+    const response = await fetch(url, {
+      method: 'DELETE',
+      headers: {
+        apikey: SUPABASE_ANON_KEY,
+        Authorization: `Bearer ${token}`,
+        Prefer: 'return=representation',
+      },
+    });
+    return response;
+  };
+
+  let res = await tryDelete(columnName);
+  if (!res.ok) {
+    const errText = await res.text().catch(() => res.statusText);
+    const lowerErr = errText.toLowerCase();
+    const isMissingCol =
+      lowerErr.includes('column') &&
+      (lowerErr.includes('does not exist') || lowerErr.includes('could not find'));
+
+    if (isMissingCol && columnName !== 'id') {
+      const altCol = columnName === columnName.toLowerCase() ? 'Payrol Master ID' : 'payrol_master_id';
+      const altRes = await tryDelete(altCol);
+      if (!altRes.ok) {
+        const altErrText = await altRes.text().catch(() => altRes.statusText);
+        throw new Error(altErrText || `Failed to delete from ${tableName}`);
+      }
+      return;
+    }
+    throw new Error(errText || `Failed to delete from ${tableName}`);
+  }
+}
+
 // Batch-insert rows into a Supabase table, stripping unknown columns on 400 errors if needed
 async function insertTableRows(tableName, rows) {
   if (!Array.isArray(rows) || rows.length === 0) return [];
@@ -328,10 +370,73 @@ async function insertTableRows(tableName, rows) {
 // Safe table fetcher that returns [] if an optional lookup table does not exist
 async function safeFetchOptionalTable(tableName) {
   try {
-    return await fetchAllTableRows(tableName, 1000);
+    const token = getStoredAccessToken();
+    const url = `${SUPABASE_URL}/rest/v1/${encodeURIComponent(tableName)}?select=*&limit=1000`;
+    const response = await fetch(url, {
+      method: 'GET',
+      headers: {
+        apikey: SUPABASE_ANON_KEY,
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/json',
+      },
+    });
+    if (!response.ok) {
+      return [];
+    }
+    const rows = await response.json();
+    return Array.isArray(rows) ? rows : [];
   } catch {
     return [];
   }
+}
+
+// Normalize a column name for loose schema matching
+function normalizeColKey(key) {
+  return String(key || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+}
+
+// Remap generated payroll rows to match existing columns in the target payroll table
+// and strip columns that do not exist when rows already exist in the table
+function alignPayrollRowsToSchema(rows, existingPayrollRows) {
+  if (!Array.isArray(rows) || rows.length === 0) return [];
+  if (!Array.isArray(existingPayrollRows) || existingPayrollRows.length === 0) {
+    return rows;
+  }
+
+  const existingKeys = new Set();
+  existingPayrollRows.forEach((r) => {
+    if (r && typeof r === 'object') {
+      Object.keys(r).forEach((k) => existingKeys.add(k));
+    }
+  });
+
+  if (existingKeys.size === 0) return rows;
+
+  const existingKeyList = Array.from(existingKeys);
+  const existingByNorm = new Map();
+  existingKeyList.forEach((k) => {
+    const norm = normalizeColKey(k);
+    if (!existingByNorm.has(norm)) {
+      existingByNorm.set(norm, k);
+    }
+  });
+
+  return rows.map((row) => {
+    const aligned = {};
+    Object.entries(row).forEach(([colName, val]) => {
+      if (existingKeys.has(colName)) {
+        aligned[colName] = val;
+        return;
+      }
+      const matchedKey = existingByNorm.get(normalizeColKey(colName));
+      if (matchedKey) {
+        aligned[matchedKey] = val;
+      }
+    });
+    return aligned;
+  });
 }
 
 // Parse numeric helper
@@ -1087,6 +1192,10 @@ export default function Payroll() {
         next: 'Berikutnya',
         addMasterModalTitle: 'Tambah Data Payroll Master',
         addDetailModalTitle: 'Tambah Rincian Payroll',
+        deleteBtn: 'Hapus',
+        deletingBtn: 'Menghapus...',
+        confirmDeleteMaster: 'Hapus data Payroll Master ini beserta rincian payroll terkait?',
+        confirmDeleteDetail: 'Hapus data rincian payroll ini?',
         saveBtn: 'Simpan',
         savingBtn: 'Menyimpan...',
         cancelBtn: 'Batal',
@@ -1120,6 +1229,10 @@ export default function Payroll() {
       next: 'Next',
       addMasterModalTitle: 'Add Payroll Master',
       addDetailModalTitle: 'Add Payroll Record',
+      deleteBtn: 'Delete',
+      deletingBtn: 'Deleting...',
+      confirmDeleteMaster: 'Delete this Payroll Master record and its matching payroll records?',
+      confirmDeleteDetail: 'Delete this payroll record?',
       saveBtn: 'Save',
       savingBtn: 'Saving...',
       cancelBtn: 'Cancel',
@@ -1153,6 +1266,9 @@ export default function Payroll() {
   const [addModalType, setAddModalType] = useState(null); // 'master' | 'detail' | null
   const [isSaving, setIsSaving] = useState(false);
   const [formError, setFormError] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState(null); // { type: 'master' | 'detail', row, label, masterId, payrollId }
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
 
   // Restrict date picker to the current calendar month (YYYY-MM-DD)
   const monthBounds = useMemo(() => {
@@ -1509,12 +1625,11 @@ export default function Payroll() {
           }
         }
 
-        if (lastErr) {
-          throw lastErr;
-        }
+        const [allEmployees, existingPayrollRows] = await Promise.all([
+          fetchAllTableRows(EMPLOYEE_TABLE, 1000),
+          fetchAllTableRows(DETAIL_TABLE, 200).catch(() => []),
+        ]);
 
-        // Fetch employee_directory rows where status is Active or Off-boarding and generate payroll records
-        const allEmployees = await fetchAllTableRows(EMPLOYEE_TABLE, 1000);
         const eligibleEmployees = allEmployees.filter((emp) => {
           const st = String(getFieldValue(emp, STATUS_KEYS, '')).trim().toLowerCase();
           return st === 'active' || st === 'off-boarding';
@@ -1556,7 +1671,8 @@ export default function Payroll() {
           );
 
           const targetDetailTbl = await resolveDetailTable();
-          await insertTableRows(targetDetailTbl, generatedPayrollRows);
+          const alignedRows = alignPayrollRowsToSchema(generatedPayrollRows, existingPayrollRows);
+          await insertTableRows(targetDetailTbl, alignedRows);
         }
 
         setAddModalType(null);
@@ -1570,49 +1686,105 @@ export default function Payroll() {
     }
   };
 
-  const handleSaveDetail = async (e) => {
-    e.preventDefault();
-    if (!selectedMasterId) {
-      setFormError('Please select a Payrol Master ID first.');
-      return;
-    }
+  const requestDeleteMaster = (e, row, rowId) => {
+    e.stopPropagation();
+    setDeleteError('');
+    setDeleteTarget({
+      type: 'master',
+      row,
+      masterId: String(rowId || '').trim(),
+      label: String(rowId || '').trim(),
+    });
+  };
 
-    setIsSaving(true);
-    setFormError('');
+  const requestDeleteDetail = (e, row) => {
+    e.stopPropagation();
+    setDeleteError('');
+    const payrollId = String(
+      getFieldValue(row, ['payroll id', 'payroll_id', 'payrollid', 'id'], '')
+    ).trim();
+    const empName = String(
+      getFieldValue(row, ['Employee Name', 'employee_name', 'Employee Email', 'email'], '')
+    ).trim();
+    setDeleteTarget({
+      type: 'detail',
+      row,
+      payrollId,
+      label: empName ? `${empName} (${payrollId || '-'})` : payrollId || 'Record',
+    });
+  };
 
-    const basic = Number(detailForm['Basic Salary'] || 0);
-    const allow = Number(detailForm.Allowance || 0);
-    const ded = Number(detailForm.Deduction || 0);
-    const computedNet =
-      detailForm['Net Salary'] !== '' ? Number(detailForm['Net Salary']) : basic + allow - ded;
-
-    const nowIso = new Date().toISOString();
-    const payload = {
-      'Payrol Master ID': selectedMasterId,
-      'Employee Name': String(detailForm['Employee Name'] || '').trim() || null,
-      Department: String(detailForm.Department || '').trim() || null,
-      'Basic Salary': detailForm['Basic Salary'] !== '' ? basic : null,
-      Allowance: detailForm.Allowance !== '' ? allow : null,
-      Deduction: detailForm.Deduction !== '' ? ded : null,
-      'Net Salary': computedNet,
-      status: String(detailForm.status || '').trim() || null,
-      'Created On': nowIso,
-    };
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setIsDeleting(true);
+    setDeleteError('');
 
     try {
-      if (isUsingDemo) {
-        setDetailRows((prev) => sortByCreatedOnDesc([payload, ...prev]));
-        setAddModalType(null);
-      } else {
-        const targetTbl = await resolveDetailTable();
-        await insertTableRow(targetTbl, payload);
-        setAddModalType(null);
-        await loadPayrollDetailsByMasterId(selectedMasterId);
+      if (deleteTarget.type === 'master') {
+        const targetMasterId = deleteTarget.masterId;
+        if (isUsingDemo) {
+          const nextMaster = masterRows.filter(
+            (r) => String(getFieldValue(r, MASTER_ID_KEYS, '')).trim() !== targetMasterId
+          );
+          setMasterRows(nextMaster);
+          setDetailRows((prev) =>
+            prev.filter(
+              (r) => String(getFieldValue(r, MASTER_ID_KEYS, '')).trim() !== targetMasterId
+            )
+          );
+          if (selectedMasterId === targetMasterId) {
+            const nextId =
+              nextMaster.length > 0
+                ? String(getFieldValue(nextMaster[0], MASTER_ID_KEYS, '')).trim()
+                : '';
+            setSelectedMasterId(nextId);
+          }
+        } else {
+          const sampleKeys = masterRows.length > 0 ? Object.keys(masterRows[0]) : [];
+          const masterIdCol =
+            MASTER_ID_KEYS.find((cand) => sampleKeys.includes(cand)) || 'Payrol Master ID';
+
+          const targetDetailTbl = await resolveDetailTable();
+          await deleteMatchingTableRows(targetDetailTbl, 'Payrol Master ID', targetMasterId);
+          await deleteMatchingTableRows(MASTER_TABLE, masterIdCol, targetMasterId);
+
+          const remainingAfterDelete =
+            selectedMasterId === targetMasterId ? '' : selectedMasterId;
+          await loadPayrollMaster(remainingAfterDelete);
+        }
+      } else if (deleteTarget.type === 'detail') {
+        const targetRow = deleteTarget.row;
+        const targetPayrollId = deleteTarget.payrollId;
+
+        if (isUsingDemo) {
+          setDetailRows((prev) => prev.filter((r) => r !== targetRow));
+        } else {
+          const targetDetailTbl = await resolveDetailTable();
+          const rowKeys = targetRow ? Object.keys(targetRow) : [];
+          const hasPayrollIdCol = rowKeys.some(
+            (k) => k.toLowerCase().replace(/[\s_-]/g, '') === 'payrollid'
+          );
+          const actualPayrollIdKey =
+            rowKeys.find((k) => k.toLowerCase().replace(/[\s_-]/g, '') === 'payrollid') ||
+            'payroll id';
+
+          if (hasPayrollIdCol && targetPayrollId) {
+            await deleteMatchingTableRows(targetDetailTbl, actualPayrollIdKey, targetPayrollId);
+          } else if (targetRow?.id !== undefined && targetRow?.id !== null) {
+            await deleteMatchingTableRows(targetDetailTbl, 'id', targetRow.id);
+          } else if (targetPayrollId) {
+            await deleteMatchingTableRows(targetDetailTbl, 'payroll id', targetPayrollId);
+          }
+
+          await loadPayrollDetailsByMasterId(selectedMasterId);
+        }
       }
+
+      setDeleteTarget(null);
     } catch (err) {
-      setFormError(err?.message || 'Failed to save payroll detail record.');
+      setDeleteError(err?.message || 'Failed to delete record.');
     } finally {
-      setIsSaving(false);
+      setIsDeleting(false);
     }
   };
 
@@ -1706,12 +1878,15 @@ export default function Payroll() {
                       {col}
                     </th>
                   ))}
+                  <th className="py-2.5 px-3 font-semibold border-b border-slate-200 whitespace-nowrap text-right">
+                    {t.deleteBtn}
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {paginatedMasterRows.length === 0 ? (
                   <tr>
-                    <td colSpan={masterColumns.length + 1} className="py-8 px-4 text-center text-slate-400">
+                    <td colSpan={masterColumns.length + 2} className="py-8 px-4 text-center text-slate-400">
                       {isLoadingMaster ? t.loading : t.noMasterData}
                     </td>
                   </tr>
@@ -1762,6 +1937,15 @@ export default function Payroll() {
                             </td>
                           );
                         })}
+                        <td className="py-2.5 px-3 whitespace-nowrap text-right">
+                          <button
+                            type="button"
+                            onClick={(e) => requestDeleteMaster(e, row, rowId)}
+                            className="px-2.5 py-1 rounded-md text-[11px] font-semibold bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 transition"
+                          >
+                            {t.deleteBtn}
+                          </button>
+                        </td>
                       </tr>
                     );
                   })
@@ -1889,18 +2073,21 @@ export default function Payroll() {
                       {col}
                     </th>
                   ))}
+                  <th className="py-2.5 px-3 font-semibold border-b border-slate-200 whitespace-nowrap text-right">
+                    {t.deleteBtn}
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {!selectedMasterId ? (
                   <tr>
-                    <td colSpan={detailColumns.length} className="py-10 px-4 text-center text-slate-400">
+                    <td colSpan={detailColumns.length + 1} className="py-10 px-4 text-center text-slate-400">
                       {t.selectPrompt}
                     </td>
                   </tr>
                 ) : paginatedDetailRows.length === 0 ? (
                   <tr>
-                    <td colSpan={detailColumns.length} className="py-10 px-4 text-center text-slate-400">
+                    <td colSpan={detailColumns.length + 1} className="py-10 px-4 text-center text-slate-400">
                       {isLoadingDetail ? t.loading : t.noDetailData}
                     </td>
                   </tr>
@@ -1929,6 +2116,15 @@ export default function Payroll() {
                           </td>
                         );
                       })}
+                      <td className="py-2.5 px-3 whitespace-nowrap text-right">
+                        <button
+                          type="button"
+                          onClick={(e) => requestDeleteDetail(e, row)}
+                          className="px-2.5 py-1 rounded-md text-[11px] font-semibold bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 transition"
+                        >
+                          {t.deleteBtn}
+                        </button>
+                      </td>
                     </tr>
                   ))
                 )}
@@ -2254,6 +2450,70 @@ export default function Payroll() {
               >
                 {t.closeBtn}
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Confirmation Modal */}
+      {deleteTarget && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-[1px] flex items-center justify-center p-4"
+          onClick={() => !isDeleting && setDeleteTarget(null)}
+        >
+          <div
+            className="bg-white rounded-xl border border-slate-200 shadow-xl w-full max-w-sm overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
+              <h3 className="text-sm font-bold text-slate-900">{t.deleteBtn}</h3>
+              <button
+                type="button"
+                disabled={isDeleting}
+                onClick={() => setDeleteTarget(null)}
+                className="text-slate-400 hover:text-slate-600 text-sm font-bold px-1.5"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="p-4 space-y-3 text-xs">
+              {deleteError && (
+                <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700">
+                  {deleteError}
+                </div>
+              )}
+
+              <p className="text-slate-700 leading-relaxed">
+                {deleteTarget.type === 'master'
+                  ? t.confirmDeleteMaster
+                  : t.confirmDeleteDetail}
+              </p>
+
+              {deleteTarget.label && (
+                <div className="px-3 py-2 rounded-lg bg-slate-100 text-slate-800 font-mono font-semibold break-all">
+                  {deleteTarget.label}
+                </div>
+              )}
+
+              <div className="pt-2 flex justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={isDeleting}
+                  onClick={() => setDeleteTarget(null)}
+                  className="px-3.5 py-2 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 font-medium"
+                >
+                  {t.cancelBtn}
+                </button>
+                <button
+                  type="button"
+                  disabled={isDeleting}
+                  onClick={handleConfirmDelete}
+                  className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold disabled:opacity-50"
+                >
+                  {isDeleting ? t.deletingBtn : t.deleteBtn}
+                </button>
+              </div>
             </div>
           </div>
         </div>
