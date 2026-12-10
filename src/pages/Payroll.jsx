@@ -21,6 +21,34 @@ const MASTER_ID_KEYS = [
 ];
 
 const STATUS_KEYS = ['status', 'Status', 'STATUS', 'Employee Status', 'employee_status'];
+const COMPANY_KEYS = [
+  'Company',
+  'company',
+  'COMPANY',
+  'CompanyUID',
+  'companyuid',
+  'company_uid',
+  'company_id',
+  'Company Name',
+  'company_name',
+];
+
+// Mengambil data company milik user yang sedang login dari props atau localStorage (hris_session_data)
+function getLoggedInUserCompany(propUser) {
+  let sessionUser = propUser;
+  if (!sessionUser || typeof sessionUser !== 'object') {
+    try {
+      const rawSession = window.localStorage.getItem('hris_session_data');
+      if (rawSession) {
+        const parsed = JSON.parse(rawSession);
+        sessionUser = parsed?.user || parsed?.profile || parsed;
+      }
+    } catch {
+      // Abaikan jika localStorage tidak dapat diakses
+    }
+  }
+  return String(getFieldValue(sessionUser, COMPANY_KEYS, '')).trim();
+}
 
 function parseDateValue(val) {
   if (!val) return null;
@@ -987,6 +1015,7 @@ function computePayrollForEmployee(emp, masterDateStr, monthNum, yearNum, lookup
     'Employee ID': empId,
     'Employee Name': empName,
     'Employee Status': empStatus,
+    Company: String(getFieldValue(emp, COMPANY_KEYS, '')).trim(),
     Date: masterDateStr,
     Month: monthNum,
     Year: yearNum,
@@ -1024,7 +1053,7 @@ function computePayrollForEmployee(emp, masterDateStr, monthNum, yearNum, lookup
   };
 }
 
-function PayrollContent() {
+function PayrollContent({ currentUser = null }) {
   const [masterRows, setMasterRows] = useState([]);
   const [detailRows, setDetailRows] = useState([]);
   const [selectedMasterRow, setSelectedMasterRow] = useState(null);
@@ -1304,10 +1333,15 @@ function PayrollContent() {
       const finalMasterId =
         String(getFieldValue(insertedMaster, MASTER_ID_KEYS, masterIdValue)).trim() || masterIdValue;
 
+      const userCompany = getLoggedInUserCompany(currentUser).toLowerCase();
       const allEmployees = await fetchAllRows(EMPLOYEE_TABLE);
       const eligibleEmployees = allEmployees.filter((emp) => {
         const st = String(getFieldValue(emp, ['status', 'Status'], '')).trim().toLowerCase();
-        return st === 'active' || st === 'off-boarding' || st === 'off boarding';
+        const isEligibleStatus = st === 'active' || st === 'off-boarding' || st === 'off boarding';
+        if (!isEligibleStatus) return false;
+        if (!userCompany) return true;
+        const empCompany = String(getFieldValue(emp, COMPANY_KEYS, '')).trim().toLowerCase();
+        return empCompany === userCompany;
       });
 
       const [bpjsRows, thrDatesRows, thrPaymentsRows, serviceChargeRows, incomeTaxRows] = await Promise.all([
@@ -2126,10 +2160,10 @@ function PayrollContent() {
   );
 }
 
-export default function Payroll() {
+export default function Payroll(props) {
   return (
     <PayrollErrorBoundary>
-      <PayrollContent />
+      <PayrollContent currentUser={props?.currentUser || null} />
     </PayrollErrorBoundary>
   );
 }
