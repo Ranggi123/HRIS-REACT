@@ -775,22 +775,77 @@ export default function Payroll() {
 
     const nowIso = new Date().toISOString();
     const selectedDateStr = String(masterForm.Date || monthBounds.todayStr).trim();
-    const payload = {
-      'Payrol Master ID': idVal,
-      Month: Number(masterForm.Month) || monthBounds.month,
-      Year: Number(masterForm.Year) || monthBounds.year,
-      Date: selectedDateStr || null,
-      status: 'Pending',
-      'Created On': nowIso,
+    const monthNum = Number(masterForm.Month) || monthBounds.month;
+    const yearNum = Number(masterForm.Year) || monthBounds.year;
+
+    // Detect existing column naming style from loaded masterRows when available
+    const sampleKeys = masterRows.length > 0 ? Object.keys(masterRows[0]) : [];
+    const findExistingKey = (candidates, fallbackKey) => {
+      for (const cand of candidates) {
+        const exact = sampleKeys.find((k) => k === cand);
+        if (exact) return exact;
+      }
+      for (const cand of candidates) {
+        const norm = cand.toLowerCase().replace(/[\s_-]/g, '');
+        const fuzzy = sampleKeys.find((k) => k.toLowerCase().replace(/[\s_-]/g, '') === norm);
+        if (fuzzy) return fuzzy;
+      }
+      return fallbackKey;
+    };
+
+    const masterIdKey = findExistingKey(MASTER_ID_KEYS, 'Payrol Master ID');
+    const monthKey = findExistingKey(['Month', 'month'], 'Month');
+    const yearKey = findExistingKey(['Year', 'year'], 'Year');
+    const dateKey = findExistingKey(['Date', 'date', 'Payment Date', 'payment_date'], 'Date');
+    const statusKey = findExistingKey(STATUS_KEYS, 'status');
+    const createdOnKey = findExistingKey(CREATED_ON_KEYS, 'Created On');
+
+    const basePayload = {
+      [masterIdKey]: idVal,
+      [monthKey]: monthNum,
+      [yearKey]: yearNum,
+      [dateKey]: selectedDateStr || null,
+      [statusKey]: 'Pending',
+      [createdOnKey]: nowIso,
     };
 
     try {
       if (isUsingDemo) {
-        setMasterRows((prev) => sortByCreatedOnDesc([payload, ...prev]));
+        setMasterRows((prev) => sortByCreatedOnDesc([basePayload, ...prev]));
         setSelectedMasterId(idVal);
         setAddModalType(null);
       } else {
-        await insertTableRow(MASTER_TABLE, payload);
+        // Retry by stripping unknown columns if Supabase returns 400 for a missing column
+        let attemptPayload = { ...basePayload };
+        let lastErr = null;
+
+        for (let attempt = 0; attempt < 6; attempt += 1) {
+          try {
+            await insertTableRow(MASTER_TABLE, attemptPayload);
+            lastErr = null;
+            break;
+          } catch (err) {
+            lastErr = err;
+            const msg = String(err?.message || '');
+            const colMatch =
+              msg.match(/column\s+"([^"]+)"/i) ||
+              msg.match(/'([^']+)'\s+column/i) ||
+              msg.match(/Could not find the '([^']+)' column/i);
+
+            if (colMatch && colMatch[1] && Object.prototype.hasOwnProperty.call(attemptPayload, colMatch[1])) {
+              const nextPayload = { ...attemptPayload };
+              delete nextPayload[colMatch[1]];
+              attemptPayload = nextPayload;
+              continue;
+            }
+            throw err;
+          }
+        }
+
+        if (lastErr) {
+          throw lastErr;
+        }
+
         setAddModalType(null);
         await loadPayrollMaster(idVal);
       }
