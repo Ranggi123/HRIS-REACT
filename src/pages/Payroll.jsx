@@ -1041,19 +1041,39 @@ function PayrollContent() {
         continue;
       }
       try {
-        const rows = await fetchAllRows(name);
-        if (Array.isArray(rows) && rows.length > 0) {
-          return sanitizeRowsArray(rows);
+        const { data, error } = await supabase.from(name).select('*').limit(1000);
+        if (error) {
+          const msg = String(error.message || '').toLowerCase();
+          if (
+            error.status === 404 ||
+            error.status === 400 ||
+            msg.includes('not found') ||
+            msg.includes('does not exist') ||
+            msg.includes('404')
+          ) {
+            markOptionalTableMissing(normalizedTableKey);
+          }
+          continue;
         }
-        // Jika tabel kosong atau tidak memiliki data, tetap lanjutkan atau catat bila perlu
+        const rows = sanitizeRowsArray(Array.isArray(data) ? data : []);
+        if (rows.length > 0) {
+          return rows;
+        }
       } catch (err) {
-        if (!err || err.status === 404 || err.status === 400 || /not found|does not exist/i.test(String(err.message || ''))) {
+        const msg = String(err?.message || '').toLowerCase();
+        if (
+          !err ||
+          err.status === 404 ||
+          err.status === 400 ||
+          msg.includes('not found') ||
+          msg.includes('does not exist')
+        ) {
           markOptionalTableMissing(normalizedTableKey);
         }
       }
     }
     return [];
-  }, [fetchAllRows, markOptionalTableMissing]);
+  }, [markOptionalTableMissing]);
 
   const loadMasterData = useCallback(
     async (keepSelectedId = '') => {
