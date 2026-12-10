@@ -1,7 +1,12 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-// NOTE FOR LOCAL PROJECT: If your Supabase URL & Key are hardcoded inside ../lib/supabase,
-// uncomment the import below and remove `const supabase = createStandaloneSupabase();`
-// import { supabase } from '../lib/supabase';
+import { useOutletContext } from 'react-router-dom';
+
+// Configured directly from src/lib/supabase.js
+const SUPABASE_PROJECT_URL = 'https://lfexpyqmjfkymvbacweo.supabase.co';
+const SUPABASE_PROJECT_ANON_KEY =
+  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImxmZXhweXFtamZreW12YmFjd2VvIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTA2MzA3OTEsImV4cCI6MjEwNjIwNjc5MX0._e53PLDxsbN0aYM1mqSxLkVGnS0X85D9FYBvb1sQIWY';
+
+const externalSupabase = null;
 
 // ============================================================================
 // DEMO FALLBACK DATA (USED IN PREVIEW WHEN SUPABASE IS NOT CONFIGURED)
@@ -180,44 +185,116 @@ const DEMO_PAYROLL_DETAIL = [
 ];
 
 /**
- * Reads Supabase credentials from window globals, env variables, or localStorage
+ * Reads Supabase credentials from src/lib/supabase.js defaults, window globals, env variables, or localStorage
  */
 const getSupabaseCredentials = () => {
   try {
     const winEnv = typeof window !== 'undefined' ? window : {};
-    const metaEnv = typeof import.meta !== 'undefined' && import.meta.env ? import.meta.env : {};
+    const procEnv =
+      typeof process !== 'undefined' && process && process.env ? process.env : {};
     const lsUrl = typeof localStorage !== 'undefined' ? localStorage.getItem('SUPABASE_URL') : '';
     const lsKey = typeof localStorage !== 'undefined' ? localStorage.getItem('SUPABASE_ANON_KEY') : '';
 
     const url =
-      winEnv.SUPABASE_URL ||
-      metaEnv.VITE_SUPABASE_URL ||
-      metaEnv.REACT_APP_SUPABASE_URL ||
-      metaEnv.NEXT_PUBLIC_SUPABASE_URL ||
       lsUrl ||
+      winEnv.SUPABASE_URL ||
+      procEnv.VITE_SUPABASE_URL ||
+      procEnv.REACT_APP_SUPABASE_URL ||
+      procEnv.NEXT_PUBLIC_SUPABASE_URL ||
+      SUPABASE_PROJECT_URL ||
       '';
     const key =
+      lsKey ||
       winEnv.SUPABASE_ANON_KEY ||
       winEnv.SUPABASE_KEY ||
-      metaEnv.VITE_SUPABASE_ANON_KEY ||
-      metaEnv.VITE_SUPABASE_KEY ||
-      metaEnv.VITE_SUPABASE_PUBLISHABLE_KEY ||
-      metaEnv.REACT_APP_SUPABASE_ANON_KEY ||
-      metaEnv.REACT_APP_SUPABASE_KEY ||
-      metaEnv.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
-      lsKey ||
+      procEnv.VITE_SUPABASE_ANON_KEY ||
+      procEnv.VITE_SUPABASE_KEY ||
+      procEnv.VITE_SUPABASE_PUBLISHABLE_KEY ||
+      procEnv.REACT_APP_SUPABASE_ANON_KEY ||
+      procEnv.REACT_APP_SUPABASE_KEY ||
+      procEnv.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+      SUPABASE_PROJECT_ANON_KEY ||
       '';
 
     return { url: String(url).trim().replace(/\/+$/, ''), key: String(key).trim() };
   } catch {
-    return { url: '', key: '' };
+    return { url: SUPABASE_PROJECT_URL, key: SUPABASE_PROJECT_ANON_KEY };
   }
+};
+
+/**
+ * Resolves active user JWT from Supabase localStorage session (if logged in via src/lib/supabase.js)
+ * so authenticated RLS policies work seamlessly; falls back to the anon key.
+ */
+const getSupabaseBearerToken = (fallbackAnonKey) => {
+  try {
+    if (typeof localStorage === 'undefined') return fallbackAnonKey;
+    const projectRef = 'lfexpyqmjfkymvbacweo';
+    const sessionKey = `sb-${projectRef}-auth-token`;
+    let rawSession = localStorage.getItem(sessionKey);
+
+    if (!rawSession) {
+      for (let i = 0; i < localStorage.length; i += 1) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith('sb-') && k.endsWith('-auth-token')) {
+          rawSession = localStorage.getItem(k);
+          break;
+        }
+      }
+    }
+
+    if (rawSession) {
+      const parsed = JSON.parse(rawSession);
+      const sessionObj = parsed?.currentSession || parsed?.session || parsed;
+      const accessToken = sessionObj?.access_token;
+      const expiresAt = sessionObj?.expires_at;
+      if (accessToken && (!expiresAt || expiresAt * 1000 > Date.now() + 5000)) {
+        return accessToken;
+      }
+    }
+  } catch {
+    // Fallback to anon key if session parsing fails
+  }
+  return fallbackAnonKey;
+};
+
+/**
+ * Fetches PostgREST OpenAPI schema definitions once to accurately detect table & column names
+ */
+let cachedSchemaDefinitions = null;
+const fetchSupabaseSchemaDefinitions = async () => {
+  if (cachedSchemaDefinitions) return cachedSchemaDefinitions;
+  const { url, key } = getSupabaseCredentials();
+  if (!url || !key) return null;
+
+  try {
+    const bearer = getSupabaseBearerToken(key);
+    const res = await fetch(`${url}/rest/v1/`, {
+      headers: {
+        apikey: key,
+        Authorization: `Bearer ${bearer}`,
+        Accept: 'application/openapi+json, application/json'
+      }
+    });
+    if (!res.ok) return null;
+    const spec = await res.json();
+    if (spec && spec.definitions && typeof spec.definitions === 'object') {
+      cachedSchemaDefinitions = spec.definitions;
+      return cachedSchemaDefinitions;
+    }
+  } catch {
+    // Ignore schema introspection failure and use candidate lists
+  }
+  return null;
 };
 
 /**
  * Checks whether a live Supabase client or valid REST credentials are active
  */
 const hasLiveSupabaseConnection = () => {
+  if (externalSupabase && typeof externalSupabase.from === 'function') {
+    return true;
+  }
   if (typeof window !== 'undefined' && window.supabase && typeof window.supabase.from === 'function') {
     return true;
   }
@@ -229,6 +306,9 @@ const hasLiveSupabaseConnection = () => {
  * Standalone Supabase client adapter supporting .from().select().insert().eq().ilike().range().limit()
  */
 const createStandaloneSupabase = () => {
+  if (externalSupabase && typeof externalSupabase.from === 'function') {
+    return externalSupabase;
+  }
   if (typeof window !== 'undefined' && window.supabase && typeof window.supabase.from === 'function') {
     return window.supabase;
   }
@@ -250,31 +330,34 @@ const createStandaloneSupabase = () => {
         const { url, key } = getSupabaseCredentials();
 
         if (url && key) {
-          try {
+          const performFetch = async (bearerToken) => {
             if (state.method === 'POST') {
               const endpoint = `${url}/rest/v1/${encodeURIComponent(state.table)}`;
-              const res = await fetch(endpoint, {
+              return fetch(endpoint, {
                 method: 'POST',
                 headers: {
                   apikey: key,
-                  Authorization: `Bearer ${key}`,
+                  Authorization: `Bearer ${bearerToken}`,
                   'Content-Type': 'application/json',
                   Prefer: 'return=representation'
                 },
                 body: JSON.stringify(state.insertPayload)
               });
-
-              if (!res.ok) {
-                const errBody = await res.json().catch(() => ({}));
-                return { data: null, error: new Error(errBody.message || `HTTP ${res.status}`) };
-              }
-
-              const json = await res.json().catch(() => state.insertPayload);
-              return { data: json, error: null };
             }
 
             const params = new URLSearchParams();
-            params.set('select', state.selectCols.replace(/"/g, ''));
+            const cleanSelect =
+              state.selectCols === '*'
+                ? '*'
+                : state.selectCols
+                    .split(',')
+                    .map((c) => {
+                      const trimmed = c.trim().replace(/^"+|"+$/g, '');
+                      return /\s/.test(trimmed) ? `"${trimmed}"` : trimmed;
+                    })
+                    .join(',');
+
+            params.set('select', cleanSelect);
             if (state.rangeFrom !== null && state.rangeTo !== null) {
               params.set('offset', String(state.rangeFrom));
               params.set('limit', String(state.rangeTo - state.rangeFrom + 1));
@@ -290,17 +373,32 @@ const createStandaloneSupabase = () => {
             });
 
             const endpoint = `${url}/rest/v1/${encodeURIComponent(state.table)}?${params.toString()}`;
-            const res = await fetch(endpoint, {
+            return fetch(endpoint, {
               headers: {
                 apikey: key,
-                Authorization: `Bearer ${key}`,
+                Authorization: `Bearer ${bearerToken}`,
                 'Content-Type': 'application/json'
               }
             });
+          };
+
+          try {
+            const activeBearer = getSupabaseBearerToken(key);
+            let res = await performFetch(activeBearer);
+
+            // Retry with anon key if cached auth token expired or was rejected
+            if (res.status === 401 && activeBearer !== key) {
+              res = await performFetch(key);
+            }
 
             if (!res.ok) {
               const errBody = await res.json().catch(() => ({}));
               return { data: null, error: new Error(errBody.message || `HTTP ${res.status}`) };
+            }
+
+            if (state.method === 'POST') {
+              const json = await res.json().catch(() => state.insertPayload);
+              return { data: json, error: null };
             }
 
             const json = await res.json();
@@ -390,7 +488,7 @@ const supabase = createStandaloneSupabase();
 /**
  * Restricted access fallback view for non-HR users
  */
-function HRAccessDenied({ department, currentLang = 'en' }) {
+function FallbackHRAccessDenied({ department, currentLang = 'en' }) {
   const isId = currentLang === 'id';
   return (
     <div className="bg-white rounded-2xl shadow-sm border border-rose-200 p-8 text-center max-w-md mx-auto my-8">
@@ -414,7 +512,7 @@ function HRAccessDenied({ department, currentLang = 'en' }) {
 /**
  * Standalone authorization hook for Human Resources department
  */
-function useRequireHumanResources(currentUser, currentLang = 'en') {
+function fallbackUseRequireHumanResources(currentUser, currentLang = 'en') {
   if (!currentUser) {
     return {
       isAuthorized: true,
@@ -444,6 +542,9 @@ function useRequireHumanResources(currentUser, currentLang = 'en') {
     currentLang
   };
 }
+
+const HRAccessDenied = FallbackHRAccessDenied;
+const useRequireHumanResources = fallbackUseRequireHumanResources;
 
 // Candidate names for the primary Payroll Master table in Supabase
 const TABLE_PAYROLL_MASTER = [
@@ -507,7 +608,13 @@ const TABLE_PAYROLL_DETAIL = [
   'data_payroll',
   'Data Payroll',
   'payroll_transactions',
-  'payroll_transaction'
+  'payroll_transaction',
+  'payroll_master_detail',
+  'payrol_master_detail',
+  'payrolls',
+  'employee_payroll',
+  'payroll_summary',
+  'payroll_monthly'
 ];
 
 // Candidate column names for Payrol Master ID
@@ -534,8 +641,8 @@ const HIDDEN_SYSTEM_COLS = new Set([
   'updated_at'
 ]);
 
-const DEFAULT_MASTER_PER_PAGE = 25;
-const DEFAULT_DETAIL_PER_PAGE = 50;
+const DEFAULT_MASTER_PER_PAGE = 100;
+const DEFAULT_DETAIL_PER_PAGE = 100;
 const PAGE_SIZE_OPTIONS = [10, 25, 50, 100, 'All'];
 const SUPABASE_BATCH_SIZE = 1000;
 
@@ -754,10 +861,24 @@ const extractOrderedColumns = (rows, masterIdKey) => {
 // ============================================================================
 
 export function Payroll(props) {
-  const context = props?.context || (typeof window !== 'undefined' && window.__OUTLET_CONTEXT__) || {};
+  const outletContext = useOutletContext() || {};
+  const context =
+    props?.context ||
+    outletContext ||
+    (typeof window !== 'undefined' && window.__OUTLET_CONTEXT__) ||
+    {};
   const currentUser = props?.currentUser || context.currentUser || null;
   const activeSupabase = props?.supabaseClient || context?.supabase || supabase;
-  const isDemoMode = !props?.supabaseClient && !context?.supabase && !hasLiveSupabaseConnection();
+
+  const [dbConfigVersion, setDbConfigVersion] = useState(0);
+  const [showDbConfigModal, setShowDbConfigModal] = useState(false);
+  const [dbUrlInput, setDbUrlInput] = useState(() => getSupabaseCredentials().url);
+  const [dbKeyInput, setDbKeyInput] = useState(() => getSupabaseCredentials().key);
+
+  const isDemoMode = useMemo(
+    () => !props?.supabaseClient && !context?.supabase && !hasLiveSupabaseConnection(),
+    [props?.supabaseClient, context?.supabase, dbConfigVersion]
+  );
 
   // Default language is English ('en'); switches to 'id' automatically when TopNav toggles language
   const currentLang = props?.currentLang || context.currentLang || 'en';
@@ -808,7 +929,12 @@ export function Payroll(props) {
     layoutStack: 'Tampilan Atas-Bawah',
     layoutSplit: 'Tampilan Berdampingan',
     detailCountLabel: 'Total Baris',
-    demoModeBadge: 'Mode Preview Demo (3 data contoh) — Hubungkan ../lib/supabase atau .env di proyek lokal untuk memuat seluruh data asli.',
+    demoModeBadge: 'Mode Preview Demo (3 data contoh) — Klik Hubungkan Supabase untuk memuat seluruh 42+ data asli dari database Anda.',
+    connectDbBtn: 'Hubungkan Supabase',
+    dbModalTitle: 'Hubungkan Database Supabase',
+    dbModalSub: 'Masukkan Project URL dan Anon Key dari file src/lib/supabase.js Anda',
+    dbConnectSave: 'Hubungkan & Muat Data',
+    dbResetDemo: 'Reset ke Demo',
     errMasterNotFound: 'Tabel payroll_master tidak ditemukan atau belum dapat diakses.',
     errMasterFetch: 'Terjadi kesalahan saat memuat data payroll_master.',
     errDetailNotFound: 'Tabel daftar rincian payroll dengan kolom Payrol Master ID tidak ditemukan.',
@@ -863,7 +989,12 @@ export function Payroll(props) {
     layoutStack: 'Stacked View',
     layoutSplit: 'Split View',
     detailCountLabel: 'Total Rows',
-    demoModeBadge: 'Demo Preview Mode (3 sample rows) — Connect ../lib/supabase or .env in your local project to load all database records.',
+    demoModeBadge: 'Demo Preview Mode (3 sample rows) — Click Connect Supabase to load all 42+ records from your database.',
+    connectDbBtn: 'Connect Supabase',
+    dbModalTitle: 'Connect Supabase Database',
+    dbModalSub: 'Enter your Project URL and Anon Key from src/lib/supabase.js',
+    dbConnectSave: 'Connect & Load Data',
+    dbResetDemo: 'Reset to Demo',
     errMasterNotFound: 'Table payroll_master was not found or is currently inaccessible.',
     errMasterFetch: 'An error occurred while loading payroll_master records.',
     errDetailNotFound: 'Payroll detail table containing Payrol Master ID column was not found.',
@@ -959,6 +1090,29 @@ export function Payroll(props) {
       }
 
       const normExcluded = normalizeKey(excludedMasterTable);
+
+      // 1. Check PostgREST schema definitions first to find exact table & column names without 404s
+      const definitions = await fetchSupabaseSchemaDefinitions();
+      if (definitions) {
+        const schemaTables = Object.keys(definitions);
+        const prioritizedTables = [
+          ...TABLE_PAYROLL_DETAIL.filter((cand) => schemaTables.includes(cand)),
+          ...schemaTables.filter((tbl) => !TABLE_PAYROLL_DETAIL.includes(tbl))
+        ];
+
+        for (const tbl of prioritizedTables) {
+          if (normalizeKey(tbl) === normExcluded) continue;
+          const propsObj = definitions[tbl]?.properties || {};
+          const matchedKey = findActualKey(propsObj, MASTER_ID_CANDIDATES);
+          if (matchedKey) {
+            const found = { tableName: tbl, masterIdCol: matchedKey };
+            setDetailTableInfo(found);
+            return found;
+          }
+        }
+      }
+
+      // 2. Fallback table probing if OpenAPI definitions are disabled
       let fallbackEmptyCandidate = null;
 
       for (const tbl of TABLE_PAYROLL_DETAIL) {
@@ -1040,11 +1194,6 @@ export function Payroll(props) {
     setMasterErrorCode('');
     setMasterErrorCustom('');
 
-    const userCompany = getPropCaseInsensitive(
-      currentUser,
-      ['company', 'Company Name', 'companyuid', 'company_uid']
-    ).toLowerCase();
-
     try {
       let fetchedRows = [];
       let resolvedTable = 'payroll_master';
@@ -1075,25 +1224,10 @@ export function Payroll(props) {
       }
       setMasterIdColName(detectedMasterCol);
 
-      let filteredByCompany = fetchedRows;
-      if (userCompany && fetchedRows.length > 0) {
-        const compCol = findActualKey(fetchedRows[0], ['company', 'Company Name', 'companyuid', 'company_uid']);
-        if (compCol) {
-          const companyMatches = fetchedRows.filter((row) => {
-            const rowComp = String(row[compCol] ?? '').trim().toLowerCase();
-            if (!rowComp) return true;
-            return rowComp === userCompany || rowComp.includes(userCompany) || userCompany.includes(rowComp);
-          });
-          if (companyMatches.length > 0) {
-            filteredByCompany = companyMatches;
-          }
-        }
-      }
-
-      setMasterRows(filteredByCompany);
+      setMasterRows(fetchedRows);
 
       if (selectedMasterId) {
-        const stillExists = filteredByCompany.find(
+        const stillExists = fetchedRows.find(
           (r) => String(r[detectedMasterCol] ?? '').trim() === String(selectedMasterId).trim()
         );
         if (stillExists) {
@@ -1113,14 +1247,14 @@ export function Payroll(props) {
     } finally {
       setIsLoadingMaster(false);
     }
-  }, [currentUser, selectedMasterId, discoverDetailTable, fetchAllBatches, activeSupabase]);
+  }, [selectedMasterId, discoverDetailTable, fetchAllBatches, activeSupabase]);
 
   /**
    * Fetches Table 2 records filtered by `Payrol Master ID = selected Payrol Master ID`
    */
   const fetchPayrollDetailsByMasterId = useCallback(
     async (targetMasterId, activeMasterTbl) => {
-      if (!targetMasterId) {
+      if (targetMasterId === null || targetMasterId === undefined || String(targetMasterId).trim() === '') {
         setDetailRows([]);
         return;
       }
@@ -1137,19 +1271,80 @@ export function Payroll(props) {
           return;
         }
 
-        const { tableName, masterIdCol } = targetInfo;
-        const cleanId = String(targetMasterId).trim();
+        const queryMatchingRows = async (tableName, masterIdCol) => {
+          const cleanId = String(targetMasterId).trim();
 
-        let { data, error } = await fetchAllBatches(() =>
-          activeSupabase.from(tableName).select('*').eq(masterIdCol, cleanId)
+          let { data, error } = await fetchAllBatches(() =>
+            activeSupabase.from(tableName).select('*').eq(masterIdCol, targetMasterId)
+          );
+
+          if (!error && (!data || data.length === 0) && cleanId !== targetMasterId) {
+            const strRes = await fetchAllBatches(() =>
+              activeSupabase.from(tableName).select('*').eq(masterIdCol, cleanId)
+            );
+            if (!strRes.error && Array.isArray(strRes.data) && strRes.data.length > 0) {
+              data = strRes.data;
+            }
+          }
+
+          if (!error && (!data || data.length === 0)) {
+            const ilikeRes = await fetchAllBatches(() =>
+              activeSupabase.from(tableName).select('*').ilike(masterIdCol, cleanId)
+            );
+            if (!ilikeRes.error && Array.isArray(ilikeRes.data) && ilikeRes.data.length > 0) {
+              data = ilikeRes.data;
+            }
+          }
+
+          return { data, error };
+        };
+
+        let { data, error } = await queryMatchingRows(
+          targetInfo.tableName,
+          targetInfo.masterIdCol
         );
 
+        // If the first discovered detail table has 0 matching rows, scan remaining tables from schema or candidates
         if (!error && (!data || data.length === 0)) {
-          const fallbackRes = await fetchAllBatches(() =>
-            activeSupabase.from(tableName).select('*').ilike(masterIdCol, cleanId)
-          );
-          if (!fallbackRes.error && Array.isArray(fallbackRes.data) && fallbackRes.data.length > 0) {
-            data = fallbackRes.data;
+          const normExcluded = normalizeKey(activeMasterTbl || masterTableName);
+          const normCurrent = normalizeKey(targetInfo.tableName);
+          const definitions = await fetchSupabaseSchemaDefinitions();
+
+          if (definitions) {
+            for (const candTbl of Object.keys(definitions)) {
+              if (normalizeKey(candTbl) === normExcluded || normalizeKey(candTbl) === normCurrent) {
+                continue;
+              }
+              const matchedCol = findActualKey(definitions[candTbl]?.properties || {}, MASTER_ID_CANDIDATES);
+              if (matchedCol) {
+                const retryRes = await queryMatchingRows(candTbl, matchedCol);
+                if (!retryRes.error && Array.isArray(retryRes.data) && retryRes.data.length > 0) {
+                  setDetailTableInfo({ tableName: candTbl, masterIdCol: matchedCol });
+                  data = retryRes.data;
+                  error = null;
+                  break;
+                }
+              }
+            }
+          } else {
+            for (const candTbl of TABLE_PAYROLL_DETAIL) {
+              if (normalizeKey(candTbl) === normExcluded || normalizeKey(candTbl) === normCurrent) {
+                continue;
+              }
+              const sample = await activeSupabase.from(candTbl).select('*').limit(1);
+              if (!sample.error && Array.isArray(sample.data) && sample.data.length > 0) {
+                const matchedCol = findActualKey(sample.data[0], MASTER_ID_CANDIDATES);
+                if (matchedCol) {
+                  const retryRes = await queryMatchingRows(candTbl, matchedCol);
+                  if (!retryRes.error && Array.isArray(retryRes.data) && retryRes.data.length > 0) {
+                    setDetailTableInfo({ tableName: candTbl, masterIdCol: matchedCol });
+                    data = retryRes.data;
+                    error = null;
+                    break;
+                  }
+                }
+              }
+            }
           }
         }
 
@@ -1275,6 +1470,42 @@ export function Payroll(props) {
     await fetchPayrollMaster();
     if (selectedMasterId) {
       await fetchPayrollDetailsByMasterId(selectedMasterId, masterTableName);
+    }
+  };
+
+  // Save Supabase URL & Anon Key to localStorage and reload all records immediately
+  const handleSaveDbConnection = async (e) => {
+    e.preventDefault();
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem('SUPABASE_URL', dbUrlInput.trim().replace(/\/+$/, ''));
+        localStorage.setItem('SUPABASE_ANON_KEY', dbKeyInput.trim());
+      }
+      setDbConfigVersion((v) => v + 1);
+      setShowDbConfigModal(false);
+      setSelectedMasterRow(null);
+      setSelectedMasterId('');
+      await fetchPayrollMaster();
+    } catch (err) {
+      console.warn('Failed to save Supabase credentials:', err);
+    }
+  };
+
+  const handleResetDbConnection = async () => {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.removeItem('SUPABASE_URL');
+        localStorage.removeItem('SUPABASE_ANON_KEY');
+      }
+      setDbUrlInput('');
+      setDbKeyInput('');
+      setDbConfigVersion((v) => v + 1);
+      setShowDbConfigModal(false);
+      setSelectedMasterRow(null);
+      setSelectedMasterId('');
+      await fetchPayrollMaster();
+    } catch (err) {
+      console.warn('Failed to clear Supabase credentials:', err);
     }
   };
 
@@ -1539,11 +1770,25 @@ export function Payroll(props) {
     <div className="space-y-5">
       {/* Demo Mode Indicator when live Supabase credentials are not detected */}
       {isDemoMode && (
-        <div className="bg-amber-50 border border-amber-200 text-amber-800 px-4 py-2.5 rounded-2xl text-xs font-medium flex items-center gap-2">
-          <svg className="w-4 h-4 text-amber-600 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-          </svg>
-          <span>{t.demoModeBadge}</span>
+        <div className="bg-amber-50 border border-amber-200 text-amber-800 px-4 py-2.5 rounded-2xl text-xs font-medium flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2">
+            <svg className="w-4 h-4 text-amber-600 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+            <span>{t.demoModeBadge}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              const creds = getSupabaseCredentials();
+              setDbUrlInput(creds.url);
+              setDbKeyInput(creds.key);
+              setShowDbConfigModal(true);
+            }}
+            className="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold whitespace-nowrap transition cursor-pointer self-start sm:self-auto"
+          >
+            {t.connectDbBtn}
+          </button>
         </div>
       )}
 
@@ -2362,16 +2607,92 @@ export function Payroll(props) {
           </div>
         </div>
       )}
+
+      {/* Connect Supabase Credentials Modal */}
+      {showDbConfigModal && (
+        <div
+          onClick={() => setShowDbConfigModal(false)}
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-2xl shadow-xl border border-gray-200 w-full max-w-lg overflow-hidden"
+          >
+            <div className="px-5 py-4 border-b border-gray-100 flex items-center justify-between">
+              <div>
+                <h4 className="text-base font-bold text-gray-900">{t.dbModalTitle}</h4>
+                <p className="text-xs text-gray-500 mt-0.5">{t.dbModalSub}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowDbConfigModal(false)}
+                className="p-1.5 rounded-xl text-gray-400 hover:text-gray-700 hover:bg-gray-100 transition cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveDbConnection} className="p-5 space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 mb-1">
+                  Supabase URL
+                </label>
+                <input
+                  type="url"
+                  required
+                  value={dbUrlInput}
+                  onChange={(e) => setDbUrlInput(e.target.value)}
+                  placeholder="https://your-project-id.supabase.co"
+                  className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs focus:ring-2 focus:ring-blue-500 outline-none font-mono"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 mb-1">
+                  Supabase Anon Key
+                </label>
+                <textarea
+                  rows={3}
+                  required
+                  value={dbKeyInput}
+                  onChange={(e) => setDbKeyInput(e.target.value)}
+                  placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+                  className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs focus:ring-2 focus:ring-blue-500 outline-none font-mono"
+                />
+              </div>
+
+              <div className="pt-2 flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={handleResetDbConnection}
+                  className="px-3 py-2 rounded-xl border border-gray-200 hover:bg-gray-50 text-gray-600 text-xs font-semibold transition cursor-pointer"
+                >
+                  {t.dbResetDemo}
+                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowDbConfigModal(false)}
+                    className="px-4 py-2 rounded-xl border border-gray-300 bg-white hover:bg-gray-50 text-gray-700 text-xs font-semibold transition cursor-pointer"
+                  >
+                    {t.cancelBtn}
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition shadow-xs cursor-pointer"
+                  >
+                    {t.dbConnectSave}
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
 
 export default function App(props) {
-  return (
-    <div className="min-h-screen bg-slate-100/70 p-3 sm:p-6">
-      <div className="max-w-7xl mx-auto">
-        <Payroll {...props} />
-      </div>
-    </div>
-  );
+  return <Payroll {...props} />;
 }
