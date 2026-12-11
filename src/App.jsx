@@ -17,6 +17,7 @@ import Organisation from './pages/Organisation';
 import PublicHoliday from './pages/PublicHoliday';
 import SalaryStructure from './pages/Salarystructure';
 import Report from './pages/Report';
+import Servicecharge from './pages/Servicecharge';
 
 function App() {
   useEffect(() => {
@@ -89,6 +90,7 @@ function App() {
         <Route element={<HRDashboardLayout />}>
            <Route path="humanresources" element={<Humanresources />} />
            <Route path="/hr-employee" element={<HREmployee />} />
+           <Route path="/servicecharge" element={<Servicecharge />} />
            <Route path="/payroll" element={<Payroll />} />
            <Route path="/organisation" element={<Organisation />} />
            <Route path="/public-holiday" element={<PublicHoliday />} />

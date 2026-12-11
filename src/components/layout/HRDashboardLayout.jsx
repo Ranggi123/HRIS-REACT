@@ -4,6 +4,7 @@ import {
   LayoutDashboard,
   Users,
   DollarSign,
+  Coins,
   Network,
   CalendarDays,
   User,
@@ -245,6 +246,12 @@ export default function HRDashboardLayout() {
       subLabel: 'salarystructure.jsx',
       to: '/salarystructure',
       icon: Wallet
+    },
+    {
+      label: 'Service Charge',
+      subLabel: 'Servicecharge.jsx',
+      to: '/servicecharge',
+      icon: Coins
     },
     {
       label: 'Payroll',
