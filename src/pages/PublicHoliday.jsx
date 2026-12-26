@@ -12,7 +12,7 @@ const FALLBACK_TABLES = [
   'holidays',
 ];
 
-const TABLE_CACHE_KEY = 'supabase_resolved_holiday_table_v1';
+const TABLE_CACHE_KEY = 'supabase_resolved_holiday_table_v2';
 
 // Opsi tetap EnumList untuk kolom Religions pada form tambah & edit
 const RELIGION_ENUM_OPTIONS = ['Muslim', 'Hindu', 'Buddhist', 'Christian'];
@@ -44,7 +44,7 @@ const TRANSLATIONS = {
     dateDetailTitle: 'Detail Tanggal',
     btnEdit: 'Edit',
     btnClose: 'Tutup',
-    tableNotFound: 'Tabel hari libur (public_holiday / public_holidays) tidak ditemukan atau belum diizinkan (RLS/Grant) di Supabase.',
+    tableNotFound: 'Tabel hari libur (public_holidays / public_holiday) tidak ditemukan atau belum diizinkan (RLS/Grant) di Supabase.',
     createdBy: 'Dibuat Oleh',
     createdOn: 'Dibuat Pada',
     lastEditBy: 'Diedit Oleh',
@@ -110,7 +110,7 @@ const TRANSLATIONS = {
     dateDetailTitle: 'Date Details',
     btnEdit: 'Edit',
     btnClose: 'Close',
-    tableNotFound: 'Public holiday table (public_holiday / public_holidays) was not found or is not exposed/permitted in Supabase.',
+    tableNotFound: 'Public holiday table (public_holidays / public_holiday) was not found or is not exposed/permitted in Supabase.',
     createdBy: 'Created By',
     createdOn: 'Created On',
     lastEditBy: 'Last Edit By',
@@ -196,6 +196,27 @@ const matchExistingColKey = (existingKeys, candidates, defaultName) => {
     if (found) return found;
   }
   return null;
+};
+
+// Normalisasi string Religions (merapikan spasi & ejaan seperti "Buddist" -> "Buddhist")
+const normalizeReligionsString = (rawStr) => {
+  const str = String(rawStr || '').trim();
+  if (!str) return '';
+  if (/^(all|national|nasional|umum)$/i.test(str)) {
+    return RELIGION_ENUM_OPTIONS.join(', ');
+  }
+  const parts = str.split(/[,;/|]+/).map((s) => s.trim()).filter(Boolean);
+  const result = [];
+  parts.forEach((p) => {
+    const low = p.toLowerCase();
+    let item = p;
+    if (low === 'muslim' || low === 'islam' || low === 'moslem') item = 'Muslim';
+    else if (low === 'hindu') item = 'Hindu';
+    else if (low === 'buddhist' || low === 'buddist' || low === 'buddha' || low === 'budha') item = 'Buddhist';
+    else if (low === 'christian' || low === 'kristen' || low === 'catholic' || low === 'katolik') item = 'Christian';
+    if (!result.includes(item)) result.push(item);
+  });
+  return result.join(', ');
 };
 
 // Ekstrak array opsi EnumList dari teks Religions yang tersimpan di DB
@@ -305,72 +326,21 @@ const parseCsvText = (text) => {
   });
 };
 
-const discoverHolidayTable = async () => {
-  try {
-    const cached = sessionStorage.getItem(TABLE_CACHE_KEY);
-    if (cached) return { tableName: cached, fromSchema: false };
+// Ekstrak nama kolom yang tidak ditemukan di schema cache PostgREST (jika ada)
+const extractMissingColumnFromError = (error) => {
+  const msg = String(error?.message || error?.details || '');
+  const m1 = msg.match(/Could not find the '([^']+)' column/i);
+  if (m1) return m1[1];
+  const m2 = msg.match(/column "([^"]+)" of relation/i);
+  if (m2) return m2[1];
+  const m3 = msg.match(/column '([^']+)' does not exist/i);
+  if (m3) return m3[1];
+  return null;
+};
 
-    const baseUrl = supabase?.supabaseUrl || supabase?.rest?.url?.replace(/\/rest\/v1\/?$/, '');
-    const anonKey = supabase?.supabaseKey || supabase?.rest?.headers?.apikey;
-
-    let accessToken = anonKey;
-    if (supabase?.auth?.getSession) {
-      const { data } = await supabase.auth.getSession();
-      if (data?.session?.access_token) {
-        accessToken = data.session.access_token;
-      }
-    }
-
-    if (baseUrl && anonKey) {
-      const res = await fetch(`${baseUrl}/rest/v1/`, {
-        method: 'GET',
-        headers: {
-          apikey: anonKey,
-          Authorization: `Bearer ${accessToken}`,
-          Accept: 'application/openapi+json',
-        },
-      });
-
-      if (res.ok) {
-        const spec = await res.json();
-        const availableTables = Object.keys(spec?.paths || {})
-          .map((p) => decodeURIComponent(p.replace(/^\//, '')))
-          .filter((p) => p && !p.startsWith('rpc/'));
-
-        const exactPriority = [
-          'public_holiday',
-          'public_holidays',
-          'public holiday',
-          'Public Holiday',
-          'Public_Holiday',
-          'Public_Holidays',
-          'publicholiday',
-          'publicholidays',
-          'holidays',
-          'holiday',
-        ];
-
-        for (const cand of exactPriority) {
-          const found = availableTables.find((t) => t.toLowerCase() === cand.toLowerCase());
-          if (found) {
-            sessionStorage.setItem(TABLE_CACHE_KEY, found);
-            return { tableName: found, fromSchema: true, availableTables };
-          }
-        }
-
-        const fuzzy = availableTables.find((t) => /holiday|libur/i.test(t));
-        if (fuzzy) {
-          sessionStorage.setItem(TABLE_CACHE_KEY, fuzzy);
-          return { tableName: fuzzy, fromSchema: true, availableTables };
-        }
-
-        return { tableName: null, fromSchema: true, availableTables };
-      }
-    }
-  } catch (_) {
-    // Fallback jika endpoint OpenAPI tidak tersedia
-  }
-  return { tableName: null, fromSchema: false, availableTables: null };
+const isBigIntSyntaxError = (error) => {
+  const msg = String(error?.message || error?.details || '');
+  return /invalid input syntax for type (bigint|integer|smallint|numeric)/i.test(msg);
 };
 
 const makeDateKey = (year, monthIndex, day) => {
@@ -510,13 +480,10 @@ const buildMonthCells = (year, month) => {
   return cells;
 };
 
-// Panel Kalender Bulanan:
-// - Mobile (<640px): 1 kartu penuh pas sesuai bingkai putih belakangnya dengan transisi melingkar/geser halus (tanpa blur)
-// - Tablet & Desktop (>=640px): 3D Carousel dengan kalender kiri & kanan diperkecil + transparan
+// Panel Kalender Bulanan
 const MonthCalendarPanel = memo(function MonthCalendarPanel({
   serial,
   diff,
-  navDir,
   isMobile,
   monthsLabel,
   daysInitial,
@@ -536,7 +503,6 @@ const MonthCalendarPanel = memo(function MonthCalendarPanel({
 
   const cells = useMemo(() => buildMonthCells(year, month), [year, month]);
 
-  // Di mobile, render bulan aktif (diff === 0) dan bulan yang baru keluar/masuk agar efek putar/geser tetap terlihat
   if (isMobile && Math.abs(diff) > 1) {
     return null;
   }
@@ -844,13 +810,12 @@ const ScheduleHolidayCard = memo(function ScheduleHolidayCard({
 });
 
 export default function PublicHoliday() {
-  const { isAuthorized: isHRAuthorized, isUserLoaded: isHRUserLoaded, department: userDeptName, currentLang: guardLang } = useRequireHumanResources();
-  if (!isHRUserLoaded) {
-    return null;
-  }
-  if (!isHRAuthorized) {
-    return <HRAccessDenied department={userDeptName} currentLang={guardLang} />;
-  }
+  const {
+    isAuthorized: isHRAuthorized,
+    isUserLoaded: isHRUserLoaded,
+    department: userDeptName,
+    currentLang: guardLang,
+  } = useRequireHumanResources();
 
   useEffect(() => {
     const handleContextMenu = (e) => e.preventDefault();
@@ -928,9 +893,11 @@ export default function PublicHoliday() {
   const [tableMissingError, setTableMissingError] = useState(false);
   const [expandedId, setExpandedId] = useState(null);
 
-  const resolvedTableRef = useRef('public_holiday');
+  const resolvedTableRef = useRef('public_holidays');
   const sampleColumnsRef = useRef([]);
   const sampleDayLangRef = useRef('en');
+  // Default ke 'number' (angka tanggal 1..31) agar kolom Day bertipe bigint di Supabase langsung valid
+  const sampleDayModeRef = useRef('number');
   const csvFileInputRef = useRef(null);
 
   // State Dropdown Import & Export
@@ -972,29 +939,30 @@ export default function PublicHoliday() {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [showImportMenu, showExportMenu]);
 
+  // Ambil data hari libur langsung lewat Supabase client tanpa GET /rest/v1/ (menghindari 401 Unauthorized)
   const fetchHolidays = useCallback(async () => {
-    if (!hasUser) return;
+    if (!hasUser || !isHRUserLoaded || !isHRAuthorized) return;
     setIsLoading(true);
     setTableMissingError(false);
 
     try {
       let rawData = null;
-      const discovery = await discoverHolidayTable();
+      const cachedTable = sessionStorage.getItem(TABLE_CACHE_KEY);
 
-      if (discovery.tableName) {
-        resolvedTableRef.current = discovery.tableName;
-        const { data, error } = await supabase.from(discovery.tableName).select('*').limit(3000);
-        if (!error && data) {
+      if (cachedTable) {
+        const { data, error } = await supabase.from(cachedTable).select('*').limit(3000);
+        if (!error && Array.isArray(data)) {
           rawData = data;
+          resolvedTableRef.current = cachedTable;
         } else {
           sessionStorage.removeItem(TABLE_CACHE_KEY);
         }
       }
 
-      if (rawData === null && !discovery.fromSchema) {
+      if (rawData === null) {
         for (const tbl of FALLBACK_TABLES) {
           const { data, error } = await supabase.from(tbl).select('*').limit(3000);
-          if (!error && data) {
+          if (!error && Array.isArray(data)) {
             rawData = data;
             resolvedTableRef.current = tbl;
             sessionStorage.setItem(TABLE_CACHE_KEY, tbl);
@@ -1010,12 +978,26 @@ export default function PublicHoliday() {
       }
 
       if (rawData.length > 0) {
-        sampleColumnsRef.current = Object.keys(rawData[0]);
-        const sampleDayVal = getPropCaseInsensitive(rawData[0], ['Day', 'day'], '').toLowerCase();
-        if (['minggu', 'senin', 'selasa', 'rabu', 'kamis', 'jumat', 'sabtu'].includes(sampleDayVal)) {
-          sampleDayLangRef.current = 'id';
-        } else {
-          sampleDayLangRef.current = 'en';
+        const firstRow = rawData[0];
+        const firstKeys = Object.keys(firstRow);
+        sampleColumnsRef.current = firstKeys;
+
+        const dayColKey = matchExistingColKey(firstKeys, ['Day', 'day'], null);
+        const rawDaySample = dayColKey ? firstRow[dayColKey] : null;
+
+        if (
+          typeof rawDaySample === 'number' ||
+          (rawDaySample !== null && rawDaySample !== undefined && /^\d+$/.test(String(rawDaySample).trim()))
+        ) {
+          sampleDayModeRef.current = 'number';
+        } else if (typeof rawDaySample === 'string' && rawDaySample.trim() !== '') {
+          sampleDayModeRef.current = 'text';
+          const lowDay = rawDaySample.trim().toLowerCase();
+          if (['minggu', 'senin', 'selasa', 'rabu', 'kamis', 'jumat', 'sabtu'].includes(lowDay)) {
+            sampleDayLangRef.current = 'id';
+          } else {
+            sampleDayLangRef.current = 'en';
+          }
         }
 
         const defaultYear = new Date().getFullYear();
@@ -1087,7 +1069,7 @@ export default function PublicHoliday() {
     } finally {
       setIsLoading(false);
     }
-  }, [hasUser, userCompanyLower]);
+  }, [hasUser, isHRUserLoaded, isHRAuthorized, userCompanyLower]);
 
   useEffect(() => {
     fetchHolidays();
@@ -1179,11 +1161,29 @@ export default function PublicHoliday() {
     [allExistingIds, currentYear]
   );
 
-  const buildDbRecord = useCallback(
-    ({ holidayId, dateValue, monthNumber, dayName, religions, remarks, nowTimestamp }, useSnakeFallback = false) => {
-      const cols = sampleColumnsRef.current;
+  const getDayNameForDb = useCallback(
+    (dayOfWeek) => {
+      const daysArr = sampleDayLangRef.current === 'id' || currentLang === 'id' ? ID_DAYS : EN_DAYS;
+      if (sampleColumnsRef.current.length > 0 && sampleDayModeRef.current === 'text') {
+        return sampleDayLangRef.current === 'id' ? ID_DAYS[dayOfWeek] : EN_DAYS[dayOfWeek];
+      }
+      return daysArr[dayOfWeek];
+    },
+    [currentLang]
+  );
 
-      if (!useSnakeFallback && cols.length > 0) {
+  // Bangun payload insert yang mendukung skema kolom Title Case maupun snake_case, serta Day bertipe bigint/text
+  const buildDbRecord = useCallback(
+    (
+      { holidayId, dateValue, monthNumber, dayNumber, dayName, religions, remarks, nowTimestamp },
+      { namingMode = 'auto', forceNumericDay = false } = {}
+    ) => {
+      const cols = sampleColumnsRef.current;
+      const resolvedDayValue =
+        forceNumericDay || sampleDayModeRef.current === 'number' ? Number(dayNumber) : dayName;
+      const resolvedMonthValue = Number(monthNumber);
+
+      if (namingMode === 'auto' && cols.length > 0) {
         const payload = {};
         const setIfFound = (candidates, val) => {
           const key = matchExistingColKey(cols, candidates, null);
@@ -1194,8 +1194,8 @@ export default function PublicHoliday() {
         setIfFound(['company', 'Company', 'Company Name', 'company_uid'], userCompanyDisplay);
         setIfFound(['Religions', 'religions', 'Religion', 'religion'], religions);
         setIfFound(['Date', 'date', 'holiday_date'], dateValue);
-        setIfFound(['Month', 'month'], monthNumber);
-        setIfFound(['Day', 'day'], dayName);
+        setIfFound(['Month', 'month'], resolvedMonthValue);
+        setIfFound(['Day', 'day'], resolvedDayValue);
         setIfFound(['Remarks', 'remarks', 'Remark', 'description', 'holiday_name'], remarks);
         setIfFound(['Created On', 'created_on', 'createdon', 'created_at'], nowTimestamp);
         setIfFound(['Created By', 'created_by', 'createdby'], userLoginName);
@@ -1204,14 +1204,14 @@ export default function PublicHoliday() {
         return payload;
       }
 
-      if (useSnakeFallback) {
+      if (namingMode === 'snake') {
         return {
           public_holiday_id: holidayId,
           company: userCompanyDisplay,
           religions,
           date: dateValue,
-          month: monthNumber,
-          day: dayName,
+          month: resolvedMonthValue,
+          day: resolvedDayValue,
           remarks,
           created_on: nowTimestamp,
           created_by: userLoginName,
@@ -1225,8 +1225,8 @@ export default function PublicHoliday() {
         company: userCompanyDisplay,
         Religions: religions,
         Date: dateValue,
-        Month: monthNumber,
-        Day: dayName,
+        Month: resolvedMonthValue,
+        Day: resolvedDayValue,
         Remarks: remarks,
         'Created On': nowTimestamp,
         'Created By': userLoginName,
@@ -1237,9 +1237,69 @@ export default function PublicHoliday() {
     [userCompanyDisplay, userLoginName]
   );
 
+  // Insert cerdas: otomatis menangani kolom bigint (Day/Month), perbedaan nama kolom, atau kolom opsional yang tidak ada
+  const insertHolidayRecords = useCallback(
+    async (targetTable, recordInputs) => {
+      const hasKnownCols = sampleColumnsRef.current.length > 0;
+      const modesToTry = hasKnownCols ? ['auto'] : ['title', 'snake'];
+      let lastError = null;
+
+      for (const namingMode of modesToTry) {
+        let forceNumericDay = sampleDayModeRef.current === 'number';
+        let excludedCols = new Set();
+
+        for (let attempt = 0; attempt < 6; attempt++) {
+          const rowsPayload = recordInputs.map((rec) => {
+            const built = buildDbRecord(rec, { namingMode, forceNumericDay });
+            if (excludedCols.size > 0) {
+              excludedCols.forEach((col) => {
+                delete built[col];
+              });
+            }
+            return built;
+          });
+
+          const { error } = await supabase.from(targetTable).insert(rowsPayload);
+          if (!error) {
+            if (forceNumericDay) sampleDayModeRef.current = 'number';
+            return { error: null };
+          }
+
+          lastError = error;
+
+          // Jika gagal karena kolom Day bertipe bigint namun terkirim teks hari
+          if (!forceNumericDay && isBigIntSyntaxError(error)) {
+            forceNumericDay = true;
+            sampleDayModeRef.current = 'number';
+            continue;
+          }
+
+          // Jika ada kolom opsional yang tidak ada di tabel Supabase, hapus kolom tsb dan coba lagi
+          const missingCol = extractMissingColumnFromError(error);
+          if (missingCol && !excludedCols.has(missingCol)) {
+            excludedCols.add(missingCol);
+            continue;
+          }
+
+          break;
+        }
+      }
+
+      return { error: lastError };
+    },
+    [buildDbRecord]
+  );
+
   const buildUpdateRecord = useCallback(
-    ({ dateValue, monthNumber, dayName, religions, remarks, nowTimestamp }, existingRowKeys = []) => {
+    (
+      { dateValue, monthNumber, dayNumber, dayName, religions, remarks, nowTimestamp },
+      existingRowKeys = [],
+      forceNumericDay = false
+    ) => {
       const cols = existingRowKeys.length > 0 ? existingRowKeys : sampleColumnsRef.current;
+      const resolvedDayValue =
+        forceNumericDay || sampleDayModeRef.current === 'number' ? Number(dayNumber) : dayName;
+      const resolvedMonthValue = Number(monthNumber);
 
       if (cols.length > 0) {
         const payload = {};
@@ -1250,8 +1310,8 @@ export default function PublicHoliday() {
 
         setIfFound(['Religions', 'religions', 'Religion', 'religion'], religions);
         setIfFound(['Date', 'date', 'holiday_date'], dateValue);
-        setIfFound(['Month', 'month'], monthNumber);
-        setIfFound(['Day', 'day'], dayName);
+        setIfFound(['Month', 'month'], resolvedMonthValue);
+        setIfFound(['Day', 'day'], resolvedDayValue);
         setIfFound(['Remarks', 'remarks', 'Remark', 'description', 'holiday_name'], remarks);
         setIfFound(['Lasted Edit On', 'lasted_edit_on', 'Last Edit On', 'last_edit_on', 'updated_at'], nowTimestamp);
         setIfFound(['Last Edit By', 'last_edit_by', 'lasteditby', 'updated_by'], userLoginName);
@@ -1261,25 +1321,14 @@ export default function PublicHoliday() {
       return {
         Religions: religions,
         Date: dateValue,
-        Month: monthNumber,
-        Day: dayName,
+        Month: resolvedMonthValue,
+        Day: resolvedDayValue,
         Remarks: remarks,
         'Lasted Edit On': nowTimestamp,
         'Last Edit By': userLoginName,
       };
     },
     [userLoginName]
-  );
-
-  const getDayNameForDb = useCallback(
-    (dayOfWeek) => {
-      const daysArr = sampleDayLangRef.current === 'id' || currentLang === 'id' ? ID_DAYS : EN_DAYS;
-      if (sampleColumnsRef.current.length > 0) {
-        return sampleDayLangRef.current === 'id' ? ID_DAYS[dayOfWeek] : EN_DAYS[dayOfWeek];
-      }
-      return daysArr[dayOfWeek];
-    },
-    [currentLang]
   );
 
   const handleOpenAddModal = useCallback(
@@ -1351,36 +1400,44 @@ export default function PublicHoliday() {
       const dateInfo = makeDateKey(parseInt(yStr, 10), parseInt(mStr, 10) - 1, parseInt(dStr, 10));
       const nowTimestamp = getNowTimestamp();
       const religionsStr = formData.selectedReligions.join(', ');
-      const targetTable = resolvedTableRef.current || 'public_holiday';
+      const targetTable = resolvedTableRef.current || 'public_holidays';
 
       if (editingHoliday) {
         const rowKeys = editingHoliday.raw ? Object.keys(editingHoliday.raw) : sampleColumnsRef.current;
-        const updatePayload = buildUpdateRecord(
-          {
-            dateValue: dateInfo.dateKey,
-            monthNumber: dateInfo.monthNumber,
-            dayName: getDayNameForDb(dateInfo.dayOfWeek),
-            religions: religionsStr,
-            remarks: formData.remarks.trim(),
-            nowTimestamp,
-          },
-          rowKeys
-        );
+        const baseUpdateData = {
+          dateValue: dateInfo.dateKey,
+          monthNumber: dateInfo.monthNumber,
+          dayNumber: dateInfo.day,
+          dayName: getDayNameForDb(dateInfo.dayOfWeek),
+          religions: religionsStr,
+          remarks: formData.remarks.trim(),
+          nowTimestamp,
+        };
 
-        let query = supabase.from(targetTable).update(updatePayload);
+        const runUpdate = async (forceNumDay) => {
+          const updatePayload = buildUpdateRecord(baseUpdateData, rowKeys, forceNumDay);
+          let query = supabase.from(targetTable).update(updatePayload);
 
-        if (editingHoliday.pkCol && editingHoliday.pkVal !== null && editingHoliday.pkVal !== undefined) {
-          query = query.eq(editingHoliday.pkCol, editingHoliday.pkVal);
-        } else {
-          const compCol = matchExistingColKey(rowKeys, ['company', 'Company', 'Company Name'], 'company');
-          const dateCol = matchExistingColKey(rowKeys, ['Date', 'date', 'holiday_date'], 'Date');
-          const remCol = matchExistingColKey(rowKeys, ['Remarks', 'remarks', 'Remark'], 'Remarks');
-          if (compCol && editingHoliday.company) query = query.eq(compCol, editingHoliday.company);
-          if (dateCol && editingHoliday.dateRaw) query = query.eq(dateCol, editingHoliday.dateRaw);
-          if (remCol && editingHoliday.remarks) query = query.eq(remCol, editingHoliday.remarks);
+          if (editingHoliday.pkCol && editingHoliday.pkVal !== null && editingHoliday.pkVal !== undefined) {
+            query = query.eq(editingHoliday.pkCol, editingHoliday.pkVal);
+          } else {
+            const compCol = matchExistingColKey(rowKeys, ['company', 'Company', 'Company Name'], 'company');
+            const dateCol = matchExistingColKey(rowKeys, ['Date', 'date', 'holiday_date'], 'Date');
+            const remCol = matchExistingColKey(rowKeys, ['Remarks', 'remarks', 'Remark'], 'Remarks');
+            if (compCol && editingHoliday.company) query = query.eq(compCol, editingHoliday.company);
+            if (dateCol && editingHoliday.dateRaw) query = query.eq(dateCol, editingHoliday.dateRaw);
+            if (remCol && editingHoliday.remarks) query = query.eq(remCol, editingHoliday.remarks);
+          }
+          return query;
+        };
+
+        let { error } = await runUpdate(sampleDayModeRef.current === 'number');
+        if (error && isBigIntSyntaxError(error)) {
+          sampleDayModeRef.current = 'number';
+          const retry = await runUpdate(true);
+          error = retry.error;
         }
 
-        const { error } = await query;
         if (error) {
           setFormError(error.message || 'Failed to update public holiday.');
           return;
@@ -1400,18 +1457,14 @@ export default function PublicHoliday() {
         holidayId: finalId,
         dateValue: dateInfo.dateKey,
         monthNumber: dateInfo.monthNumber,
+        dayNumber: dateInfo.day,
         dayName: getDayNameForDb(dateInfo.dayOfWeek),
         religions: religionsStr,
         remarks: formData.remarks.trim(),
         nowTimestamp,
       };
 
-      let { error } = await supabase.from(targetTable).insert([buildDbRecord(recordInput, false)]);
-
-      if (error && sampleColumnsRef.current.length === 0) {
-        const retry = await supabase.from(targetTable).insert([buildDbRecord(recordInput, true)]);
-        error = retry.error;
-      }
+      const { error } = await insertHolidayRecords(targetTable, [recordInput]);
 
       if (error) {
         setFormError(error.message || 'Failed to save public holiday.');
@@ -1507,7 +1560,7 @@ export default function PublicHoliday() {
         if (!parsedDate || !remarksRaw) continue;
 
         validItems.push({
-          religions: religionsRaw,
+          religions: normalizeReligionsString(religionsRaw),
           dateOriginal: dateRaw,
           parsedDate,
           remarks: remarksRaw,
@@ -1559,6 +1612,7 @@ export default function PublicHoliday() {
           dateValue: item.parsedDate.dateKey,
           dateDisplay: item.dateOriginal,
           monthNumber: item.parsedDate.monthNumber,
+          dayNumber: item.parsedDate.day,
           dayName: getDayNameForDb(item.parsedDate.dayOfWeek),
           remarks: item.remarks,
           parsedDate: item.parsedDate,
@@ -1586,43 +1640,20 @@ export default function PublicHoliday() {
 
     try {
       const nowTimestamp = getNowTimestamp();
-      const targetTable = resolvedTableRef.current || 'public_holiday';
+      const targetTable = resolvedTableRef.current || 'public_holidays';
 
-      const payloadPrimary = pendingUploadRows.map((row) =>
-        buildDbRecord(
-          {
-            holidayId: row.holidayId,
-            dateValue: row.dateValue,
-            monthNumber: row.monthNumber,
-            dayName: row.dayName,
-            religions: row.religions,
-            remarks: row.remarks,
-            nowTimestamp,
-          },
-          false
-        )
-      );
+      const recordInputs = pendingUploadRows.map((row) => ({
+        holidayId: row.holidayId,
+        dateValue: row.dateValue,
+        monthNumber: row.monthNumber,
+        dayNumber: row.dayNumber,
+        dayName: row.dayName,
+        religions: row.religions,
+        remarks: row.remarks,
+        nowTimestamp,
+      }));
 
-      let { error } = await supabase.from(targetTable).insert(payloadPrimary);
-
-      if (error && sampleColumnsRef.current.length === 0) {
-        const payloadFallback = pendingUploadRows.map((row) =>
-          buildDbRecord(
-            {
-              holidayId: row.holidayId,
-              dateValue: row.dateValue,
-              monthNumber: row.monthNumber,
-              dayName: row.dayName,
-              religions: row.religions,
-              remarks: row.remarks,
-              nowTimestamp,
-            },
-            true
-          )
-        );
-        const retry = await supabase.from(targetTable).insert(payloadFallback);
-        error = retry.error;
-      }
+      const { error } = await insertHolidayRecords(targetTable, recordInputs);
 
       if (error) {
         setUploadModalError(`${t.importFailed}${error.message}`);
@@ -1875,9 +1906,8 @@ export default function PublicHoliday() {
     printWin.document.close();
   }, [getExportRows, userCompanyDisplay, currentYear, t.title]);
 
-  const [navDir, setNavDir] = useState(0); // -1 prev, +1 next
+  const [, setNavDir] = useState(0);
 
-  // Navigasi 3D Carousel Kalender & Efek Putar Halus di Mobile
   const handlePrevMonth = useCallback(() => {
     setNavDir(-1);
     setSelectedDateKey(null);
@@ -1892,12 +1922,15 @@ export default function PublicHoliday() {
     setActiveSerial((s) => s + 1);
   }, []);
 
-  const handleActivateSideMonth = useCallback((targetSerial) => {
-    setNavDir(targetSerial > activeSerial ? 1 : -1);
-    setSelectedDateKey(null);
-    setShowDateDetailModal(false);
-    setActiveSerial(targetSerial);
-  }, [activeSerial]);
+  const handleActivateSideMonth = useCallback(
+    (targetSerial) => {
+      setNavDir(targetSerial > activeSerial ? 1 : -1);
+      setSelectedDateKey(null);
+      setShowDateDetailModal(false);
+      setActiveSerial(targetSerial);
+    },
+    [activeSerial]
+  );
 
   const handleGoToday = useCallback(() => {
     setSelectedDateKey(null);
@@ -1919,7 +1952,11 @@ export default function PublicHoliday() {
     const parts = formData.date.split('-');
     if (parts.length !== 3) return '-';
     const info = makeDateKey(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10));
-    return `Month = ${info.monthNumber} • Day = ${getDayNameForDb(info.dayOfWeek)}`;
+    const dayLabel =
+      sampleDayModeRef.current === 'number'
+        ? `${info.day} (${getDayNameForDb(info.dayOfWeek)})`
+        : getDayNameForDb(info.dayOfWeek);
+    return `Month = ${info.monthNumber} • Day = ${dayLabel}`;
   }, [formData.date, getDayNameForDb]);
 
   const carouselSerials = useMemo(
@@ -1932,6 +1969,13 @@ export default function PublicHoliday() {
     ],
     [activeSerial]
   );
+
+  if (!isHRUserLoaded) {
+    return null;
+  }
+  if (!isHRAuthorized) {
+    return <HRAccessDenied department={userDeptName} currentLang={guardLang} />;
+  }
 
   const allReligionsSelected = formData.selectedReligions.length === RELIGION_ENUM_OPTIONS.length;
   const isMonthFilterActive = !selectedDateKey && listScope === 'month';
@@ -2147,12 +2191,11 @@ export default function PublicHoliday() {
           </div>
         )}
 
-        {/* STAGE CAROUSEL: Mobile pas bingkai tajam; Tablet/Desktop 3D kiri-tengah-kanan */}
+        {/* STAGE CAROUSEL */}
         <div
           className="relative w-full py-1 sm:py-2 overflow-hidden"
           style={isMobile ? undefined : { perspective: '1600px' }}
         >
-          {/* Tombol Panah Navigasi Samping Ekstra di Kiri & Kanan Layar Lebar */}
           <button
             type="button"
             onClick={handlePrevMonth}
@@ -2184,7 +2227,6 @@ export default function PublicHoliday() {
                 key={serial}
                 serial={serial}
                 diff={serial - activeSerial}
-                navDir={navDir}
                 isMobile={isMobile}
                 monthsLabel={t.months}
                 daysInitial={t.daysInitial}
@@ -2201,7 +2243,7 @@ export default function PublicHoliday() {
           </div>
         </div>
 
-        {/* SECTION BAWAH FULL-WIDTH (Tanpa max-w-2xl agar sejajar penuh dari kiri ke kanan) */}
+        {/* SECTION BAWAH FULL-WIDTH */}
         <div className="w-full px-1 sm:px-2">
           <div className="border-t border-slate-100 my-6 sm:my-7" />
 
@@ -2226,7 +2268,7 @@ export default function PublicHoliday() {
               )}
             </div>
 
-            {/* Summary Filter Tabs: This Month (count) & This Year 2026 (count) */}
+            {/* Summary Filter Tabs */}
             <div className="flex bg-slate-100 rounded-xl p-1 w-full sm:w-fit gap-1">
               <button
                 type="button"
@@ -2260,7 +2302,6 @@ export default function PublicHoliday() {
             </div>
           </div>
 
-          {/* List Kartu Hari Libur Responsif: 2 Kolom pada Layar Lebar jika lebih dari 1 item agar kanan-kiri terisi penuh */}
           {displayedList.length === 0 ? (
             <div className="py-10 px-4 text-center text-slate-400 text-xs sm:text-sm bg-[#f8f9fb] rounded-2xl">
               {t.noHoliday}
@@ -2290,7 +2331,7 @@ export default function PublicHoliday() {
         </div>
       </div>
 
-      {/* MODAL DETAIL SAAT TANGGAL KALENDER DIKLIK (DENGAN TOMBOL EDIT) */}
+      {/* MODAL DETAIL SAAT TANGGAL KALENDER DIKLIK */}
       {showDateDetailModal && selectedDateKey && (
         <div
           className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-xs flex items-center justify-center p-4"
@@ -2540,7 +2581,7 @@ export default function PublicHoliday() {
                             {r.monthNumber}
                           </td>
                           <td className="py-2 px-3 text-slate-700 font-medium whitespace-nowrap">
-                            {r.dayName}
+                            {r.dayNumber} <span className="text-slate-400">({r.dayName})</span>
                           </td>
                           <td className="py-2 px-3 text-slate-900 font-semibold">
                             {r.remarks}
@@ -2674,7 +2715,7 @@ export default function PublicHoliday() {
                 <span className="font-bold text-slate-800">{modalPreviewMonthDay}</span>
               </div>
 
-              {/* EnumList Religions: Muslim, Hindu, Buddhist, Christian */}
+              {/* EnumList Religions */}
               <div>
                 <div className="flex items-center justify-between mb-1.5">
                   <label className="block text-xs font-semibold text-gray-700">
@@ -2728,7 +2769,7 @@ export default function PublicHoliday() {
                 </div>
               </div>
 
-              {/* Remarks: Isian Text Bebas */}
+              {/* Remarks */}
               <div>
                 <label className="block text-xs font-semibold text-gray-700 mb-1">
                   {t.lblRemarks} <span className="text-red-500">*</span>
