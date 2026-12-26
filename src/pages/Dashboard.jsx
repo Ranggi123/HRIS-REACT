@@ -403,7 +403,8 @@ export default function Dashboard() {
           email: getPropCaseInsensitive(emp, ['email', 'Email', 'user_uid'], ''),
           workEmail: getPropCaseInsensitive(emp, ['Employee work email', 'work_email', 'work email'], ''),
           phone: getPropCaseInsensitive(emp, ['phone number', 'phone_number', 'phone', 'telepon'], '-'),
-          photo: getPropCaseInsensitive(emp, ['link', 'Link', 'photo', 'picture', 'avatar'], defaultAvatar)
+          photo: getPropCaseInsensitive(emp, ['link', 'Link', 'photo', 'picture', 'avatar'], defaultAvatar),
+          company: comp
         };
 
         companyEmployees.push(formattedEmp);
@@ -481,9 +482,12 @@ export default function Dashboard() {
 
         const matchedEmp = empIdentifier ? empLookupMap.get(empIdentifier.toLowerCase()) : null;
 
-        if (userCompany && companyEmployees.length > 0 && !matchedEmp) {
-          const rowComp = getPropCaseInsensitive(row, ['company', 'Company Name', 'companyuid', 'company_uid'], '').trim().toLowerCase();
-          if (rowComp && rowComp !== userCompany && !rowComp.includes(userCompany) && !userCompany.includes(rowComp)) {
+        if (userCompany) {
+          if (!matchedEmp) {
+            return;
+          }
+          const empComp = (matchedEmp.company || '').trim().toLowerCase();
+          if (empComp !== userCompany && !empComp.includes(userCompany) && !userCompany.includes(empComp)) {
             return;
           }
         }
