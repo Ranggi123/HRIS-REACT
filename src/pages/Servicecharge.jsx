@@ -9,6 +9,7 @@ const MASTER_TABLE = 'sc_master';
 const DETAIL_TABLE = 'sc_payment';
 const PRORATE_TABLE = 'sc_prorate';
 const EMPLOYEE_TABLE = 'employee_directory';
+const PAYROLL_TABLE = 'payroll';
 
 const MASTER_ID_KEYS = [
   'Service Charge ID',
@@ -29,15 +30,6 @@ const MASTER_ID_KEYS = [
 
 // Kolom penghubung di sc_payment. 'id' dikecualikan karena itu primary key milik sc_payment sendiri
 const DETAIL_MASTER_ID_KEYS = MASTER_ID_KEYS.filter((k) => k !== 'id');
-
-const PAYMENT_ID_KEYS = [
-  'SC Payment ID',
-  'sc_payment_id',
-  'Service Charge Payment ID',
-  'service_charge_payment_id',
-  'payroll id',
-  'payroll_id',
-];
 
 const normalizeColumnName = (name) => String(name || '').toLowerCase().replace(/[\s_-]/g, '');
 
@@ -65,20 +57,24 @@ const COMPANY_KEYS = [
 ];
 
 // Mengambil data company milik user yang sedang login dari props atau localStorage (hris_session_data)
-function getLoggedInUserCompany(propUser) {
-  let sessionUser = propUser;
-  if (!sessionUser || typeof sessionUser !== 'object') {
-    try {
-      const rawSession = window.localStorage.getItem('hris_session_data');
-      if (rawSession) {
-        const parsed = JSON.parse(rawSession);
-        sessionUser = parsed?.user || parsed?.profile || parsed;
-      }
-    } catch {
-      // Abaikan jika localStorage tidak dapat diakses
-    }
+function getSessionUser(propUser) {
+  if (propUser && typeof propUser === 'object') return propUser;
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem('hris_session_data') || 'null');
+    return parsed?.user || parsed?.profile || parsed;
+  } catch {
+    return null;
   }
-  return String(getFieldValue(sessionUser, COMPANY_KEYS, '')).trim();
+}
+
+function getLoggedInUserCompany(propUser) {
+  return String(getFieldValue(getSessionUser(propUser), COMPANY_KEYS, '')).trim();
+}
+
+// Nama profil user untuk LastEditBy dan CreatedBy
+function getLoggedInUserName(propUser) {
+  const nameKeys = ['User Profile Name', 'Profile Name', 'Name', 'full_name', 'Employee Name', 'display_name', 'username', 'Email'];
+  return String(getFieldValue(getSessionUser(propUser), nameKeys, '')).trim();
 }
 
 function parseDateValue(val) {
@@ -619,11 +615,11 @@ const MASTER_TABLE_COLUMNS = [
 
 const PAID_DATE_KEYS = ['Date to be Paid in', 'Date to be Paid', 'Date to be Paid on'];
 
-// Membuat pembaca Date to be Paid in. Format 12/28/2026 hanya dipakai jika datanya membuktikan demikian,
+// Membuat pembaca tanggal untuk satu kolom. Format 12/28/2026 hanya dipakai jika datanya membuktikan demikian,
 // selain itu dibaca dd/mm/yyyy.
-function createPaidDateReader(rows) {
+function createDateReader(rows, keys) {
   const slashPattern = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})/;
-  const rawOf = (row) => String(getFieldValue(row, PAID_DATE_KEYS, '')).trim();
+  const rawOf = (row) => String(getFieldValue(row, keys, '')).trim();
   const parts = rows.map((row) => rawOf(row).match(slashPattern)).filter(Boolean);
   const isMonthFirst = parts.some((m) => Number(m[2]) > 12) && !parts.some((m) => Number(m[1]) > 12);
   return (row) => {
@@ -636,6 +632,8 @@ function createPaidDateReader(rows) {
     return new Date(Number(m[3]), Number(month) - 1, Number(day));
   };
 }
+
+const createPaidDateReader = (rows) => createDateReader(rows, PAID_DATE_KEYS);
 
 // Mengurutkan berdasarkan Date to be Paid in (terbaru di atas) sebagai tanggal, bukan teks.
 // Baris tanpa tanggal tampil paling atas agar data baru tidak tersembunyi; jika sama, pakai Created On.
@@ -910,6 +908,7 @@ const DETAIL_SECTIONS_TOP = [
     {
       label: 'Standard Service Charge per Personnel (Based on Eligibility Factor)',
       prefix: 'Standard Service Charge per Personnel Based on',
+      keys: ['Full of SC per Person', 'Full SC per Person'],
       type: 'money',
     },
   ],
@@ -932,7 +931,7 @@ const DETAIL_SECTIONS_TOP = [
 ];
 const DETAIL_SECTIONS_MIDDLE = [
   [
-    { label: '100% Allocation', type: 'money' },
+    { label: '100% Allocation', keys: ['100% Allocation', 'Distributable Service Charge Final'], type: 'money' },
     { label: '75% Allocation', type: 'money' },
     { label: '50% Allocation', type: 'money' },
     { label: '25% Allocation', type: 'money' },
@@ -965,7 +964,10 @@ const toLooseKey = (name) => String(name || '').toLowerCase().replace(/[^a-z0-9]
 
 function findDetailColumn(row, field) {
   const columns = Object.keys(row || {});
-  if (field.prefix) return columns.find((c) => toLooseKey(c).startsWith(toLooseKey(field.prefix))) || '';
+  if (field.prefix) {
+    const matched = columns.find((c) => toLooseKey(c).startsWith(toLooseKey(field.prefix)));
+    if (matched) return matched;
+  }
   for (const key of field.keys || [field.label]) {
     const matched = columns.find((c) => toLooseKey(c) === toLooseKey(key));
     if (matched) return matched;
@@ -1322,429 +1324,244 @@ function StatusBadge({ statusValue }) {
   );
 }
 
-// Menghitung seluruh komponen gaji, tunjangan, BPJS, PPh 21/TER, THR, Service Charge, dan Take Home Pay
-function computeServiceChargeForEmployee(emp, masterDateStr, monthNum, yearNum, lookupTables) {
-  const {
-    bpjsRows = [],
-    thrDatesRows = [],
-    thrPaymentsRows = [],
-    serviceChargeRows = [],
-    incomeTaxRows = [],
-  } = lookupTables;
+const SC_RATES = { 100: 1, 75: 0.75, 50: 0.5, 25: 0.25 };
+const isTrueValue = (value) => ['true', 'yes', 'y', '1'].includes(String(value ?? '').trim().toLowerCase());
 
-  const empEmail = String(getFieldValue(emp, ['email', 'Email', 'Employee work email', 'work_email'], '')).trim();
-  const empId = String(getFieldValue(emp, ['employee id', 'employee_id', 'Employee ID', 'id'], '')).trim();
-  const empName = String(getFieldValue(emp, ['name', 'Name', 'full_name', 'fullname'], '')).trim();
-  const empStatus = String(getFieldValue(emp, ['status', 'Status'], 'Active')).trim();
-  const empType = String(getFieldValue(emp, ['Employee Type', 'employee_type', 'type'], '')).trim();
-  const nationality = String(getFieldValue(emp, ['Nationality', 'nationality'], 'Indonesian')).trim();
-  const religion = String(getFieldValue(emp, ['Religion', 'religion'], '')).trim();
-  const jobGrade = String(getFieldValue(emp, ['Job Grade', 'job_grade'], '')).trim();
-  const eligibleServiceCharge = getFieldValue(emp, ['Eligible for Service Charge?', 'eligible_for_service_charge'], '');
-  const bpjsTkStatus = String(
-    getFieldValue(emp, ['BPJS Ketenagakerjaan Status', 'bpjs_ketenagakerjaan_status', 'bpjs_tk_status'], '')
-  ).trim();
-  const bpjsKesStatus = String(
-    getFieldValue(emp, ['BPJS Kesehatan Status', 'bpjs_kesehatan_status', 'bpjs_kes_status'], '')
-  ).trim();
-  const terCategory = String(getFieldValue(emp, ['TER', 'ter', 'TER Category', 'Jenis TER'], '')).trim();
-  const rawTaxAllowanceFlag = String(getFieldValue(emp, ['Tax Allowance?', 'tax_allowance', 'Tax Allowance'], '')).trim().toLowerCase();
-  const taxAllowanceFlag = rawTaxAllowanceFlag === 'true' || rawTaxAllowanceFlag === 'yes' || rawTaxAllowanceFlag === '1';
+// Tanggal 15 di bulan setelah bulan revenue; Desember menjadi 15 Januari tahun berikutnya
+function getPaidDateFor(month, year) {
+  return new Date(month === 12 ? year + 1 : year, month === 12 ? 0 : month, 15);
+}
 
-  const joinDate = parseDateValue(getFieldValue(emp, ['Join Date', 'join_date', 'joindate'], ''));
-  const lastWorkingDate = parseDateValue(getFieldValue(emp, ['Last Working Date', 'last_working_date'], ''));
-  const rawMonthsSinceJoinField = getFieldValue(emp, ['Months Since Join Date', 'months_since_join_date'], '');
-  const hasMonthsSinceJoinField =
-    rawMonthsSinceJoinField !== null &&
-    rawMonthsSinceJoinField !== undefined &&
-    String(rawMonthsSinceJoinField).trim() !== '';
-  const monthsSinceJoinRaw = parseNumericFlexible(rawMonthsSinceJoinField, 0);
-  const monthsSinceJoin = hasMonthsSinceJoinField
-    ? monthsSinceJoinRaw
-    : joinDate
-      ? Math.max(0, (yearNum - joinDate.getFullYear()) * 12 + (monthNum - (joinDate.getMonth() + 1)))
-      : 1;
-  const daysWorked1stMonth = parseNumericFlexible(
-    getFieldValue(emp, ['No of days worked on 1st Month', 'no_of_days_worked_on_1st_month'], 0),
-    0
-  );
+function toDateKey(date) {
+  const pad2 = (n) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
+}
 
-  const rawBasicSalaryField = getFieldValue(emp, ['Basic Salary', 'basic_salary'], '');
-  const isBasicSalaryBlank =
-    rawBasicSalaryField === null ||
-    rawBasicSalaryField === undefined ||
-    String(rawBasicSalaryField).trim() === '';
-  const baseBasicSalary = parseNumericFlexible(rawBasicSalaryField, 0);
-  const proratedBasic1stMonth = parseNumericFlexible(
-    getFieldValue(emp, ['Prorated Basic Salary 1st Month', 'prorated_basic_salary_1st_month'], baseBasicSalary),
-    baseBasicSalary
-  );
-  const basicSalaryLastMonth = parseNumericFlexible(
-    getFieldValue(emp, ['Basic Salary Last Month', 'basic_salary_last_month'], baseBasicSalary),
-    baseBasicSalary
-  );
-  const baseTravelAllow = parseNumericFlexible(
-    getFieldValue(emp, ['Travel & Communication Allowance', 'travel_communication_allowance'], 0),
-    0
-  );
-  const baseMealAllow = parseNumericFlexible(getFieldValue(emp, ['Meal Allowance', 'meal_allowance'], 0), 0);
-  const otherAllowances = parseNumericFlexible(getFieldValue(emp, ['Other Allowances', 'other_allowances'], 0), 0);
-  const basePositionAllow = parseNumericFlexible(
-    getFieldValue(emp, ['Position Allowance', 'position_allowance'], 0),
-    0
-  );
-  const bonus = parseNumericFlexible(getFieldValue(emp, ['Bonus', 'bonus'], 0), 0);
+// Input Rupiah: menerima 1,257,339,397 maupun hasil tempel 1.257.339.397 atau Rp 1.257.339.397
+function parseMoneyInput(raw) {
+  const str = String(raw).replace(/rp|idr|\s/gi, '');
+  if (str === '') return '';
+  if (/^[\d,]+$/.test(str)) return Number(str.replace(/,/g, ''));
+  const num = parseNumericFlexible(str, NaN);
+  return Number.isFinite(num) && num >= 0 ? Math.round(num) : null;
+}
 
-  const now = new Date();
-  const curMonth = now.getMonth() + 1;
-  const curYear = now.getFullYear();
-  const masterDate = parseDateValue(masterDateStr) || now;
-  const prevMonthDays = getDaysInMonth(masterDate.getFullYear(), masterDate.getMonth() - 1);
-  const rawJoinedAfterCutoff = getFieldValue(emp, ['Joined after Cutoff Date?', 'joined_after_cutoff'], '');
-  const joinedAfterCutoff =
-    String(rawJoinedAfterCutoff).trim() !== ''
-      ? ['true', 'yes', '1'].includes(String(rawJoinedAfterCutoff).trim().toLowerCase())
-      : Boolean(
-          joinDate &&
-            joinDate.getDate() > 20 &&
-            joinDate.getMonth() + 1 === curMonth &&
-            joinDate.getFullYear() === curYear
-        );
+// Menghitung seluruh nilai Service Charge dari payroll dan employee_directory.
+// Setiap karyawan masuk tepat satu kelompok: Prorated, 75%, 50%, 25%, atau 100%.
+function calculateServiceCharge({ month, year, revenue, payrollRows, employeeRows, userCompany }) {
+  const text = (row, keys) => String(getFieldValue(row, keys, '')).trim();
+  const readJoinDate = createDateReader(employeeRows, ['Join Date', 'joindate']);
+  const readLastDate = createDateReader(employeeRows, ['Last Working Date', 'Last Working']);
+  const monthDays = getDaysInMonth(year, month - 1);
+  const monthStart = new Date(year, month - 1, 1);
+  const monthEnd = new Date(year, month - 1, monthDays);
+  const paidDate = getPaidDateFor(month, year);
 
-  let basicSalary = 0;
-  const statusLower = empStatus.toLowerCase();
-  if (statusLower === 'active') {
-    if (monthsSinceJoin > 0) {
-      basicSalary = baseBasicSalary;
-    } else if (joinDate && joinDate.getMonth() + 1 === curMonth && joinDate.getDate() > 20) {
-      basicSalary = 0;
-    } else {
-      basicSalary = proratedBasic1stMonth > 0 ? proratedBasic1stMonth : baseBasicSalary;
-    }
-  } else if (statusLower.includes('off-boarding') || statusLower.includes('off boarding')) {
-    if (lastWorkingDate) {
-      const lwdMonth = lastWorkingDate.getMonth() + 1;
-      const lwdDay = lastWorkingDate.getDate();
-      if (lwdMonth === curMonth && lwdDay <= 20) {
-        basicSalary = basicSalaryLastMonth;
-      } else if ((lwdMonth < curMonth || (lwdMonth === 12 && curMonth === 1)) && lwdDay > 20) {
-        basicSalary = basicSalaryLastMonth;
-      } else if (lwdMonth === curMonth && lwdDay > 20) {
-        basicSalary = baseBasicSalary;
-      } else if (lwdMonth > curMonth) {
-        basicSalary = baseBasicSalary;
-      } else {
-        basicSalary = 0;
-      }
-    }
-  }
-
-  let travelAllowance = 0;
-  if (statusLower === 'active') {
-    if (monthsSinceJoin > 0) {
-      travelAllowance = baseTravelAllow;
-    } else if (joinDate && joinDate.getMonth() + 1 === curMonth && joinDate.getDate() > 20) {
-      travelAllowance = 0;
-    } else {
-      travelAllowance = prevMonthDays ? (baseTravelAllow / prevMonthDays) * daysWorked1stMonth : 0;
-    }
-  } else if ((statusLower.includes('off-boarding') || statusLower.includes('off boarding')) && lastWorkingDate) {
-    const lwdMonth = lastWorkingDate.getMonth() + 1;
-    const lwdDay = lastWorkingDate.getDate();
-    if (lwdMonth === curMonth && lwdDay <= 20) {
-      travelAllowance = prevMonthDays ? (baseTravelAllow / prevMonthDays) * (lwdDay + prevMonthDays - 20) : 0;
-    } else if (lwdMonth < curMonth && lwdDay > 20) {
-      travelAllowance = prevMonthDays ? (baseTravelAllow / prevMonthDays) * (lwdDay - 20) : 0;
-    } else if (lwdMonth === curMonth && lwdDay > 20) {
-      travelAllowance = baseTravelAllow;
-    } else if (lwdMonth > curMonth) {
-      travelAllowance = baseTravelAllow;
-    }
-  }
-
-  let mealAllowance = 0;
-  if (statusLower === 'active') {
-    if (monthsSinceJoin > 0) {
-      mealAllowance = baseMealAllow;
-    } else if (joinDate && joinDate.getMonth() + 1 === curMonth && joinDate.getDate() > 20) {
-      mealAllowance = 0;
-    } else {
-      mealAllowance = prevMonthDays ? (baseMealAllow * daysWorked1stMonth) / prevMonthDays : 0;
-    }
-  } else if ((statusLower.includes('off-boarding') || statusLower.includes('off boarding')) && lastWorkingDate) {
-    const lwdMonth = lastWorkingDate.getMonth() + 1;
-    const lwdDay = lastWorkingDate.getDate();
-    if (lwdMonth === curMonth && lwdDay <= 20) {
-      mealAllowance = prevMonthDays ? (baseMealAllow * (lwdDay + prevMonthDays - 20)) / prevMonthDays : 0;
-    } else if (lwdMonth < curMonth && lwdDay > 20) {
-      mealAllowance = prevMonthDays ? (baseMealAllow * (lwdDay - 20)) / prevMonthDays : 0;
-    } else if (lwdMonth === curMonth && lwdDay > 20) {
-      mealAllowance = baseMealAllow;
-    } else if (lwdMonth > curMonth) {
-      mealAllowance = baseMealAllow;
-    }
-  }
-
-  let daysUntilResign = 0;
-  if (lastWorkingDate) {
-    const lwdYear = lastWorkingDate.getFullYear();
-    const lwdMonth = lastWorkingDate.getMonth() + 1;
-    const lwdDay = lastWorkingDate.getDate();
-    const lwdMonthDays = getDaysInMonth(lwdYear, lastWorkingDate.getMonth());
-    if (lwdYear === curYear && lwdMonth === curMonth && lwdDay < 20) {
-      daysUntilResign = lwdDay + lwdMonthDays - 20;
-    } else if (lwdYear === curYear && lwdMonth === curMonth - 1 && lwdDay > 20) {
-      daysUntilResign = lwdDay - 20;
-    }
-  }
-
-  let dayServiceCharge = 0;
-  if (lastWorkingDate) {
-    const lwdMonthDays = getDaysInMonth(lastWorkingDate.getFullYear(), lastWorkingDate.getMonth());
-    if (
-      lastWorkingDate.getFullYear() === yearNum &&
-      lastWorkingDate.getMonth() + 1 === monthNum &&
-      lastWorkingDate.getDate() !== lwdMonthDays
-    ) {
-      dayServiceCharge = lastWorkingDate.getDate();
-    } else if (monthsSinceJoin <= 1 && joinDate) {
-      const joinMonthDays = getDaysInMonth(joinDate.getFullYear(), joinDate.getMonth());
-      dayServiceCharge = joinMonthDays - joinDate.getDate() + 1;
-    }
-  } else if (monthsSinceJoin <= 1 && joinDate) {
-    const joinMonthDays = getDaysInMonth(joinDate.getFullYear(), joinDate.getMonth());
-    dayServiceCharge = joinMonthDays - joinDate.getDate() + 1;
-  }
-
-  const matchedSc = serviceChargeRows.find((r) => {
-    const rEmail = String(getFieldValue(r, ['Employee Email', 'employee_email', 'email'], '')).trim().toLowerCase();
-    const rMonth = Number(getFieldValue(r, ['Month', 'month'], 0));
-    const rYear = Number(getFieldValue(r, ['Year', 'year'], 0));
-    return rEmail === empEmail.toLowerCase() && rMonth === monthNum && rYear === yearNum;
+  const byEmail = new Map();
+  employeeRows.forEach((emp) => {
+    const email = text(emp, EMAIL_KEYS).toLowerCase();
+    if (email && !byEmail.has(email)) byEmail.set(email, emp);
   });
-  const serviceCharge = matchedSc
-    ? parseNumericFlexible(getFieldValue(matchedSc, ['Rounded Amount', 'rounded_amount', 'amount'], 0), 0)
-    : 0;
+  const company = String(userCompany || '').trim().toLowerCase();
+  const usesCompany = company && employeeRows.some((emp) => text(emp, COMPANY_KEYS) !== '');
 
-  const getBpjsRule = (bpjsName) => {
-    const targetNorm = bpjsName.toLowerCase().trim();
-    return (
-      bpjsRows.find((r) => {
-        const rYear = parseNumericFlexible(getFieldValue(r, ['Year', 'year'], 0), 0);
-        const rName = String(getFieldValue(r, ['BPJS Name', 'bpjs_name', 'name'], '')).trim().toLowerCase();
-        return rYear === yearNum && (rName === targetNorm || rName.includes(targetNorm.split(' ')[0].toLowerCase()));
-      }) || {}
+  const warnings = [];
+  const unmatched = [];
+  const duplicates = [];
+  const seen = new Set();
+  const staff = [];
+  const periodRows = payrollRows.filter((r) => getMonthIndex(r) === month - 1 && getYearText(r) === String(year));
+
+  periodRows.forEach((payroll) => {
+    const email = text(payroll, EMAIL_KEYS);
+    const employee = byEmail.get(email.toLowerCase());
+    if (!employee) {
+      unmatched.push(email || text(payroll, EMPLOYEE_NAME_KEYS) || 'no email');
+      return;
+    }
+    if (usesCompany && text(employee, COMPANY_KEYS).toLowerCase() !== company) return;
+    if (!isTrueValue(getFieldValue(employee, ['Eligible for Service Charge?', 'Eligible for Service Charge'], ''))) return;
+    if (text(employee, ['Status', 'Employee Status']).toLowerCase() === 'inactive') return;
+    const name = text(employee, EMPLOYEE_NAME_KEYS) || email;
+    if (seen.has(email.toLowerCase())) {
+      duplicates.push(name);
+      return;
+    }
+    seen.add(email.toLowerCase());
+
+    const joinDate = readJoinDate(employee);
+    const lastDate = readLastDate(employee);
+    // Kolom virtual AppSheet bisa tidak ada di database, jadi dihitung dari Join Date terhadap bulan revenue
+    const monthsFromJoin = joinDate
+      ? (year - joinDate.getFullYear()) * 12 + (month - 1 - joinDate.getMonth())
+      : Infinity;
+    const storedServiceMonth = parseNumericFlexible(getFieldValue(employee, ['Month Service Charge'], ''), 0);
+    const serviceMonth = storedServiceMonth >= 1 ? storedServiceMonth : Math.max(1, monthsFromJoin + 1);
+    const monthsSinceJoin = parseNumericFlexible(
+      getFieldValue(employee, ['Months Since Join Date'], ''),
+      monthsFromJoin + 1
     );
-  };
+    const percent = { 1: 25, 2: 50, 3: 75 }[serviceMonth] || 100;
 
-  const calcBpjsAmount = (bpjsName, sideKey, applyMaxCap, allowEmptyString) => {
-    if (joinedAfterCutoff) return 0;
-    const rule = getBpjsRule(bpjsName);
-    const minVal = parseNumericFlexible(getFieldValue(rule, ['Minimum', 'minimum'], 0), 0);
-    const rawMax = getFieldValue(rule, ['Maximum', 'maximum'], '');
-    const maxVal =
-      rawMax !== null && rawMax !== undefined && String(rawMax).trim() !== ''
-        ? parseNumericFlexible(rawMax, Infinity)
-        : Infinity;
-    const pct = parseNumericFlexible(
-      getFieldValue(rule, [sideKey, sideKey.toLowerCase().replace(/[^a-z0-9]/g, '_')], 0),
-      0
-    );
+    const joinedMidMonth = Boolean(joinDate) && joinDate.getDate() > 1 && [0, 1].includes(monthsSinceJoin);
+    const leftMidMonth =
+      Boolean(lastDate) &&
+      lastDate.getFullYear() === year &&
+      lastDate.getMonth() === month - 1 &&
+      lastDate.getDate() !== monthDays;
+    // 25% penuh hanya untuk yang masuk tanggal 1
+    const isProrated = joinedMidMonth || leftMidMonth;
 
-    if (bpjsName === 'JHT (Jaminan Hari Tua)') {
-      if (!(bpjsTkStatus.toLowerCase() === 'active' && empType.toLowerCase() !== 'dw contract')) {
-        return allowEmptyString ? '' : 0;
-      }
-      const base = basicSalary <= minVal ? minVal : basicSalary;
-      return (base * pct) / 100;
-    }
-    if (bpjsName === 'JP (Jaminan Pensiun)') {
-      if (!(bpjsTkStatus.toLowerCase() === 'active' && nationality.toLowerCase() === 'indonesian' && empType.toLowerCase() !== 'dw contract')) {
-        return allowEmptyString ? '' : 0;
-      }
-      let base = basicSalary;
-      if (basicSalary <= minVal) base = minVal;
-      else if (applyMaxCap && basicSalary >= maxVal) base = maxVal;
-      return (base * pct) / 100;
-    }
-    if (bpjsName === 'BPJS Health/Jaminan Kesehatan') {
-      if (bpjsKesStatus.toLowerCase() !== 'active') return allowEmptyString ? '' : 0;
-      let base = basicSalary;
-      if (basicSalary <= minVal) base = minVal;
-      else if (applyMaxCap && basicSalary >= maxVal) base = maxVal;
-      return (base * pct) / 100;
-    }
-    if (bpjsTkStatus.toLowerCase() !== 'active') return allowEmptyString ? '' : 0;
-    const base = basicSalary <= minVal ? minVal : basicSalary;
-    return (base * pct) / 100;
-  };
+    const from = joinDate && joinDate > monthStart ? joinDate : monthStart;
+    const to = lastDate && lastDate < monthEnd ? lastDate : monthEnd;
+    const daysWorked = Math.max(0, Math.round((to - from) / 86400000) + 1);
 
-  const jhtEmployeeRaw = calcBpjsAmount('JHT (Jaminan Hari Tua)', 'Employee %', false, true);
-  const jpEmployeeRaw = calcBpjsAmount('JP (Jaminan Pensiun)', 'Employee %', true, true);
-  const bpjsHealthEmpRaw = calcBpjsAmount('BPJS Health/Jaminan Kesehatan', 'Employee %', true, true);
-
-  const jhtCompanyRaw = calcBpjsAmount('JHT (Jaminan Hari Tua)', 'Company %', false, true);
-  const jpCompanyRaw = calcBpjsAmount('JP (Jaminan Pensiun)', 'Company %', true, true);
-  const bpjsHealthCompRaw = calcBpjsAmount('BPJS Health/Jaminan Kesehatan', 'Company %', true, true);
-  const jkmRaw = calcBpjsAmount('JKM (Jaminan Kematian)', 'Company %', false, true);
-  const jkkRaw = calcBpjsAmount('JKK (Jaminan Kecelakaan Kerja)', 'Company %', false, true);
-
-  const jhtEmployee = Number(jhtEmployeeRaw) || 0;
-  const jpEmployee = Number(jpEmployeeRaw) || 0;
-  const bpjsHealthEmp = Number(bpjsHealthEmpRaw) || 0;
-  const bpjsHealthComp = Number(bpjsHealthCompRaw) || 0;
-  const jkm = Number(jkmRaw) || 0;
-  const jkk = Number(jkkRaw) || 0;
-
-  const matchedThrDate = thrDatesRows.find((r) => {
-    const rMonth = parseNumericFlexible(getFieldValue(r, ['Month', 'month'], 0), 0);
-    const rYear = parseNumericFlexible(getFieldValue(r, ['Year', 'year'], 0), 0);
-    const rRel = String(getFieldValue(r, ['Religion', 'religion'], '')).trim().toLowerCase();
-    const rSt = String(getFieldValue(r, ['Status', 'status'], '')).trim().toLowerCase();
-    return rMonth === monthNum && rYear === yearNum && rRel === religion.toLowerCase() && rSt === 'approved';
-  });
-  let thrAmount = '';
-  if (matchedThrDate) {
-    const matchedThrPay = thrPaymentsRows.find((r) => {
-      const rEmail = String(getFieldValue(r, ['Employee Email', 'employee_email', 'email'], '')).trim().toLowerCase();
-      const rYear = parseNumericFlexible(getFieldValue(r, ['Year', 'year'], 0), 0);
-      return rEmail === empEmail.toLowerCase() && rYear === yearNum;
+    staff.push({
+      email,
+      name,
+      employeeId: text(employee, ['Employee ID', 'id']),
+      payrollId: text(payroll, ['Payroll ID', 'id']),
+      percent,
+      isProrated,
+      daysWorked,
+      lastDate,
+      joinDate,
+      factor: SC_RATES[percent] * (isProrated ? daysWorked / monthDays : 1),
     });
-    thrAmount = matchedThrPay ? parseNumericFlexible(getFieldValue(matchedThrPay, ['Amount', 'amount'], 0), 0) : 0;
-  }
-
-  // Position Allowance: "" when condition does not match, numeric when matched
-  let positionAllowance = '';
-  if (
-    (statusLower.includes('off-boarding') || statusLower.includes('off boarding')) &&
-    lastWorkingDate &&
-    lastWorkingDate.getMonth() + 1 === curMonth
-  ) {
-    const lwdDays = getDaysInMonth(lastWorkingDate.getFullYear(), lastWorkingDate.getMonth());
-    positionAllowance = lwdDays ? (basePositionAllow / lwdDays) * lastWorkingDate.getDate() : 0;
-  } else if (statusLower === 'active' && monthsSinceJoin === 1 && joinDate) {
-    const joinDays = getDaysInMonth(joinDate.getFullYear(), joinDate.getMonth());
-    positionAllowance = joinDays ? (basePositionAllow / joinDays) * daysWorked1stMonth : 0;
-  } else if (statusLower === 'active' && monthsSinceJoin > 1) {
-    positionAllowance = basePositionAllow;
-  }
-  const positionAllowanceNum = Number(positionAllowance) || 0;
-
-  const netAmount = basicSalary + mealAllowance + travelAllowance + serviceCharge + jkk + jkm + bpjsHealthComp;
-  const matchedTax = incomeTaxRows.find((r) => {
-    const jenis = String(getFieldValue(r, ['Jenis TER', 'jenis_ter', 'ter'], '')).trim().toLowerCase();
-    const fromVal = parseNumericFlexible(getFieldValue(r, ['From', 'from'], -Infinity), -Infinity);
-    const rawTo = getFieldValue(r, ['To', 'to'], '');
-    const toVal =
-      rawTo !== null && rawTo !== undefined && String(rawTo).trim() !== ''
-        ? parseNumericFlexible(rawTo, Infinity)
-        : Infinity;
-    return jenis === terCategory.toLowerCase() && fromVal <= netAmount && toVal >= netAmount;
   });
-  const terArt21 = matchedTax
-    ? parseNumericFlexible(getFieldValue(matchedTax, ['Percentage', 'percentage'], 0), 0)
-    : 0;
-  // Normalisasi persentase TER jika disimpan dalam bentuk angka persen (misalnya 5 -> 0.05) maupun desimal (0.05)
-  const terRateFactor = terArt21 > 1 ? terArt21 / 100 : terArt21;
-  const grossUpCalc = terRateFactor > 0 && terRateFactor < 1 ? netAmount / (1 - terRateFactor) : netAmount;
-  // Income Tax Art. 21 = [Gross Up Calculation] * [TER Art. 21]
-  const incomeTaxArt21 = grossUpCalc * terRateFactor;
-  const taxAllowance = taxAllowanceFlag ? incomeTaxArt21 : 0;
 
-  const thrNum = Number(thrAmount) || 0;
-  const totalBruto =
-    basicSalary + serviceCharge + travelAllowance + mealAllowance + thrNum + bonus + otherAllowances + bpjsHealthComp;
+  const group = (percent) => staff.filter((p) => !p.isProrated && p.percent === percent);
+  const groups = { 100: group(100), 75: group(75), 50: group(50), 25: group(25) };
+  const prorated = staff.filter((p) => p.isProrated);
 
-  // Total Gross Income: IF(ISNOTBLANK([Basic Salary]), ... , "")
-  const totalGrossIncome = !isBasicSalaryBlank
-    ? basicSalary +
-      mealAllowance +
-      travelAllowance +
-      otherAllowances +
-      taxAllowance +
-      positionAllowanceNum -
-      (jpEmployee + jhtEmployee + bpjsHealthEmp + incomeTaxArt21)
-    : '';
+  const totalSc = revenue * 0.1;
+  const distributable = totalSc * 0.9;
+  const prorateFactor = prorated.reduce((sum, p) => sum + p.factor, 0);
+  const sumFactor =
+    groups[100].length + groups[75].length * 0.75 + groups[50].length * 0.5 + groups[25].length * 0.25 + prorateFactor;
+  const standard = sumFactor > 0 ? distributable / sumFactor : 0;
+  staff.forEach((p) => {
+    p.amount = Math.round(standard * p.factor);
+  });
 
-  const takeHomePay =
-    basicSalary +
-    serviceCharge +
-    mealAllowance +
-    travelAllowance +
-    otherAllowances +
-    taxAllowance +
-    positionAllowanceNum -
-    (jpEmployee + jhtEmployee + bpjsHealthEmp + incomeTaxArt21);
+  const allocationOf = (list) => list.reduce((sum, p) => sum + p.amount, 0);
+  const proratedAllocation = (percent) => allocationOf(prorated.filter((p) => p.percent === percent));
 
-  const jpRule = getBpjsRule('JP (Jaminan Pensiun)');
-  const jpMin = parseNumericFlexible(getFieldValue(jpRule, ['Minimum', 'minimum'], 0), 0);
-  const rawJpMax = getFieldValue(jpRule, ['Maximum', 'maximum'], '');
-  const jpMax =
-    rawJpMax !== null && rawJpMax !== undefined && String(rawJpMax).trim() !== ''
-      ? parseNumericFlexible(rawJpMax, Infinity)
-      : Infinity;
-  let bpjsTkRate = 0;
-  if (!joinedAfterCutoff) {
-    if (basicSalary <= jpMin) bpjsTkRate = jpMin;
-    else if (basicSalary >= jpMax) bpjsTkRate = jpMax;
-    else bpjsTkRate = basicSalary;
+  if (duplicates.length > 0) {
+    warnings.push(
+      `Payroll has more than one record for ${duplicates.length} employees this month; each is counted once: ${duplicates.join('; ')}.`
+    );
   }
-
-  const kesRule = getBpjsRule('BPJS Health/Jaminan Kesehatan');
-  const kesMin = parseNumericFlexible(getFieldValue(kesRule, ['Minimum', 'minimum'], 0), 0);
-  const rawKesMax = getFieldValue(kesRule, ['Maximum', 'maximum'], '');
-  const kesMax =
-    rawKesMax !== null && rawKesMax !== undefined && String(rawKesMax).trim() !== ''
-      ? parseNumericFlexible(rawKesMax, Infinity)
-      : Infinity;
-  let bpjsKesRate = 0;
-  if (!joinedAfterCutoff) {
-    if (basicSalary <= kesMin) bpjsKesRate = kesMin;
-    else if (basicSalary >= kesMax) bpjsKesRate = kesMax;
-    else bpjsKesRate = basicSalary;
+  if (unmatched.length > 0) {
+    warnings.push(`Not counted, email not found in ${EMPLOYEE_TABLE} (${unmatched.length}): ${unmatched.join('; ')}.`);
+  }
+  const leftEarlier = staff.filter((p) => p.lastDate && p.lastDate < monthStart);
+  if (leftEarlier.length > 0) {
+    warnings.push(
+      `Last Working Date is before this month, but still counted because the status is not Inactive (${leftEarlier.length}): ${leftEarlier
+        .map((p) => p.name)
+        .join('; ')}.`
+    );
+  }
+  const zeroDays = staff.filter((p) => p.factor === 0);
+  if (zeroDays.length > 0) {
+    warnings.push(`No days worked in this month (${zeroDays.length}): ${zeroDays.map((p) => p.name).join('; ')}.`);
   }
 
   return {
-    'Employee Email': empEmail,
-    'Employee ID': empId,
-    'Employee Name': empName,
-    'Employee Status': empStatus,
-    Company: String(getFieldValue(emp, COMPANY_KEYS, '')).trim(),
-    Date: masterDateStr,
-    Month: monthNum,
-    Year: yearNum,
-    'Basic Salary': basicSalary,
-    'Travel & Communication Allowance': travelAllowance,
-    'Meal Allowance': mealAllowance,
-    'Other Allowances': otherAllowances,
-    'Months Since Join Date': monthsSinceJoin,
-    'Days in Month Until Resign Date': daysUntilResign,
-    'Day Service Charge': dayServiceCharge,
-    'Service Charge': serviceCharge,
-    'JHT Employee': jhtEmployeeRaw,
-    'JP Employee': jpEmployeeRaw,
-    'BPJS Health/Jaminan Kesehatan Employee': bpjsHealthEmpRaw,
-    'Income Tax Art. 21': incomeTaxArt21,
-    'TAKE HOME PAY': takeHomePay,
-    'JHT Company': jhtCompanyRaw,
-    'JP Company': jpCompanyRaw,
-    'BPJS Health/Jaminan Kesehatan Company': bpjsHealthCompRaw,
-    'JKM (Jaminan Kematian)': jkmRaw,
-    'JKK (Jaminan Kecelakaan Kerja)': jkkRaw,
-    'Religious Holiday Allowance/THR': thrAmount,
-    'Total Gross Income': totalGrossIncome,
-    'TER Category': terCategory,
-    'TER Art. 21': terArt21,
-    'Tax Allowance': taxAllowance,
-    'Position Allowance': positionAllowance,
-    'Total Bruto': totalBruto,
-    'BPJS Ketenagakerjaan Rate': bpjsTkRate,
-    'BPJS Kesehatan Rate': bpjsKesRate,
-    'Net Amount': netAmount,
-    'Gross Up Calculation': grossUpCalc,
-    'Job Grade': jobGrade,
-    'Eligible for Service Charge?': eligibleServiceCharge,
+    paidDate,
+    staff,
+    groups,
+    prorated,
+    payrollCount: periodRows.length,
+    warnings,
+    totalSc: Math.round(totalSc),
+    lossBreakage: Math.round(totalSc * 0.08),
+    development: Math.round(totalSc * 0.02),
+    distributable: Math.round(distributable),
+    perPersonnel: staff.length > 0 ? Math.round(distributable / staff.length) : 0,
+    standard: Math.round(standard),
+    prorateFactor,
+    sumFactor,
+    allocations: {
+      100: allocationOf(groups[100]),
+      75: allocationOf(groups[75]),
+      50: allocationOf(groups[50]),
+      25: allocationOf(groups[25]),
+    },
+    proratedAllocations: {
+      100: proratedAllocation(100),
+      75: proratedAllocation(75),
+      50: proratedAllocation(50),
+      25: proratedAllocation(25),
+    },
+    totalAllocation: allocationOf(staff),
   };
+}
+
+// Mencocokkan daftar isian { keys, value } dengan kolom database yang sebenarnya
+function mapFieldsToColumns(fields, sampleRows) {
+  const sample = sampleRows[0];
+  const payload = {};
+  fields.forEach((field) => {
+    const column = sample ? findDetailColumn(sample, field) : field.keys[0];
+    if (!column || Object.prototype.hasOwnProperty.call(payload, column)) return;
+    const existing = sampleRows.map((row) => row[column]).find((v) => v !== null && v !== undefined && v !== '');
+    let { value } = field;
+    if (field.kind === 'month') {
+      // Ikuti format yang sudah dipakai di tabel: angka (11) atau nama (November)
+      const name = MONTH_NAMES[value - 1];
+      if (/[a-z]/i.test(String(existing ?? ''))) value = name[0] + name.slice(1).toLowerCase();
+    } else if (field.kind === 'list') {
+      if (!Array.isArray(existing)) value = value.join(' , ');
+    } else if (field.kind === 'employee') {
+      value = String(existing ?? '').includes('@') || !field.value.id ? field.value.email : field.value.id;
+    }
+    payload[column] = value;
+  });
+  return payload;
+}
+
+const getMissingFields = (fields, savedRow) =>
+  fields.filter((f) => !f.optional && !findDetailColumn(savedRow, f)).map((f) => f.keys[0]);
+
+const INPUT_CLASS =
+  'w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500';
+const LOCKED_INPUT_CLASS = 'w-full px-3 py-2 rounded-lg border border-slate-200 bg-slate-100 text-slate-700';
+
+// Ringkasan hasil hitung otomatis pada form Add
+function CalculationSummary({ calculation: c }) {
+  const money = (value) => formatDetailValue(value, 'money');
+  const rows = [
+    ['Total Service Charge (10%)', '', money(c.totalSc)],
+    ['Reserved for Loss & Breakage (8%)', '', money(c.lossBreakage)],
+    ['Reserved for Employee Development (2%)', '', money(c.development)],
+    ['Distributable (90%)', '', money(c.distributable)],
+    ['Service Charge per Personnel', '', money(c.perPersonnel)],
+    ['Full of SC per Person', '', money(c.standard)],
+    ['Full SC', c.groups[100].length, money(c.allocations[100])],
+    ['Staff 75%', c.groups[75].length, money(c.allocations[75])],
+    ['Staff 50%', c.groups[50].length, money(c.allocations[50])],
+    ['Staff 25%', c.groups[25].length, money(c.allocations[25])],
+    ['Prorated', c.prorated.length, money(c.prorated.reduce((sum, p) => sum + p.amount, 0))],
+    ['Total Allocation', c.staff.length, money(c.totalAllocation)],
+  ];
+  return (
+    <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+      <div className="font-semibold text-slate-700 mb-2">Calculated automatically</div>
+      <table className="w-full text-xs">
+        <tbody>
+          {rows.map(([label, count, value]) => (
+            <tr key={label} className={label === 'Total Allocation' ? 'font-bold text-emerald-600' : 'text-slate-700'}>
+              <td className="py-1">{label}</td>
+              <td className="py-1 px-3 text-right">{count}</td>
+              <td className="py-1 text-right whitespace-nowrap">{value}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
 }
 
 function ServiceChargeContent({ currentUser = null }) {
@@ -1801,25 +1618,10 @@ function ServiceChargeContent({ currentUser = null }) {
     }
   }, []);
 
-  const monthBounds = useMemo(() => {
-    const now = new Date();
-    const year = now.getFullYear();
-    const month = now.getMonth() + 1;
-    const pad2 = (n) => String(n).padStart(2, '0');
-    const lastDay = getDaysInMonth(year, now.getMonth());
-    const minDate = `${year}-${pad2(month)}-01`;
-    const maxDate = `${year}-${pad2(month)}-${pad2(lastDay)}`;
-    const todayStr = `${year}-${pad2(month)}-${pad2(now.getDate())}`;
-    return { year, month, minDate, maxDate, todayStr };
-  }, []);
-
-  const [masterForm, setMasterForm] = useState(() => ({
-    masterId: generateUniqueId('SCM'),
-    month: monthBounds.month,
-    year: monthBounds.year,
-    status: 'Pending',
-    date: monthBounds.todayStr,
-  }));
+  const [masterForm, setMasterForm] = useState(null);
+  const [formSource, setFormSource] = useState({ isLoading: false, error: '', payrollRows: [], employeeRows: [] });
+  const [formError, setFormError] = useState('');
+  const formRequestRef = React.useRef(0);
 
   const fetchAllRows = useCallback(async (tableName) => {
     const all = [];
@@ -1898,25 +1700,6 @@ function ServiceChargeContent({ currentUser = null }) {
     loadMasterData();
   }, [loadMasterData]);
 
-  const alignPayloadToSchema = (payload, sampleRows = []) => {
-    const sampleKeys = sampleRows.length > 0 ? Object.keys(sampleRows[0]) : [];
-    if (sampleKeys.length === 0) return payload;
-    const aligned = {};
-    for (const [k, v] of Object.entries(payload)) {
-      const exact = sampleKeys.find((sk) => sk === k);
-      if (exact) {
-        aligned[exact] = v;
-        continue;
-      }
-      const norm = k.toLowerCase().replace(/[\s_-]/g, '');
-      const fuzzy = sampleKeys.find((sk) => sk.toLowerCase().replace(/[\s_-]/g, '') === norm);
-      if (fuzzy) {
-        aligned[fuzzy] = v;
-      }
-    }
-    return Object.keys(aligned).length > 0 ? aligned : payload;
-  };
-
   // Menentukan nama kolom aktual di database, juga saat tabel masih kosong
   const resolveColumnName = async (tableName, keys, sampleRows = []) => {
     if (sampleRows.length > 0) return findColumnName(sampleRows[0], keys);
@@ -1928,123 +1711,284 @@ function ServiceChargeContent({ currentUser = null }) {
     return '';
   };
 
-  const insertWithColumnFallback = async (tableName, rowPayload, sampleRows = []) => {
-    let candidate = alignPayloadToSchema(rowPayload, sampleRows);
-    for (let attempt = 0; attempt <= Object.keys(rowPayload).length; attempt += 1) {
-      const { data, error } = await supabase.from(tableName).insert([candidate]).select();
-      if (!error) return Array.isArray(data) && data.length > 0 ? data[0] : candidate;
-      const msg = String(error.message || '');
-      const colMatch = msg.match(/column "([^"]+)"/i) || msg.match(/'([^']+)' column/i);
-      if (colMatch && colMatch[1]) {
-        const badCol = colMatch[1];
-        const nextCandidate = { ...candidate };
-        for (const key of Object.keys(nextCandidate)) {
-          if (key === badCol || key.toLowerCase() === badCol.toLowerCase()) {
-            delete nextCandidate[key];
-          }
-        }
-        // Error bukan karena kolom tidak dikenal: tampilkan error aslinya
-        if (Object.keys(nextCandidate).length === Object.keys(candidate).length) throw error;
-        candidate = nextCandidate;
-        continue;
-      }
-      throw error;
+  // Menyimpan beberapa baris sekaligus; kolom yang tidak ada di database dilepas dari data yang dikirim
+  const insertRows = async (tableName, rows) => {
+    let candidates = rows;
+    const maxAttempts = Object.keys(rows[0]).length;
+    for (let attempt = 0; attempt <= maxAttempts; attempt += 1) {
+      const { data, error } = await supabase.from(tableName).insert(candidates).select();
+      if (!error) return data.length > 0 ? data : candidates;
+      const message = String(error.message || '');
+      const badColumn = (message.match(/Could not find the '([^']+)' column/i) ||
+        message.match(/column "([^"]+)" of relation .* does not exist/i) ||
+        [])[1];
+      if (!badColumn || !(badColumn in candidates[0])) throw new Error(`${tableName}: ${message}`);
+      candidates = candidates.map((row) => Object.fromEntries(Object.entries(row).filter(([key]) => key !== badColumn)));
     }
-    throw new Error(`Unable to insert into ${tableName} after aligning columns.`);
+    throw new Error(`Unable to insert into ${tableName}.`);
   };
 
-  const openAddMasterModal = () => {
+  const fetchSampleRows = async (tableName) => {
+    const { data, error } = await supabase.from(tableName).select('*').limit(200);
+    if (error) throw new Error(`Could not read ${tableName}: ${error.message}`);
+    return sanitizeRowsArray(data);
+  };
+
+  const openAddMasterModal = async () => {
+    const now = new Date();
     setMasterForm({
       masterId: generateUniqueId('SCM'),
-      month: monthBounds.month,
-      year: monthBounds.year,
-      status: 'Pending',
-      date: monthBounds.todayStr,
+      month: now.getMonth() + 1,
+      year: String(now.getFullYear()),
+      revenue: '',
+      revenueSc5: '',
     });
     setFeedbackMessage('');
+    setFormError('');
     setIsAddMasterOpen(true);
+
+    formRequestRef.current += 1;
+    const requestId = formRequestRef.current;
+    setFormSource({ isLoading: true, error: '', payrollRows: [], employeeRows: [] });
+    let next;
+    try {
+      const [payrollRows, employeeRows] = await Promise.all([fetchAllRows(PAYROLL_TABLE), fetchAllRows(EMPLOYEE_TABLE)]);
+      next = { isLoading: false, error: '', payrollRows, employeeRows };
+    } catch (err) {
+      const error = `Could not read ${PAYROLL_TABLE} or ${EMPLOYEE_TABLE}: ${err?.message || 'unknown error'}`;
+      next = { isLoading: false, error, payrollRows: [], employeeRows: [] };
+    }
+    if (requestId === formRequestRef.current) setFormSource(next);
+  };
+
+  const formYear = /^20\d{2}$/.test(masterForm?.year || '') ? Number(masterForm.year) : 0;
+  const formMonth = masterForm?.month;
+  const formRevenue = Number(masterForm?.revenue || 0);
+  const calculation = useMemo(() => {
+    if (!isAddMasterOpen || !formYear) return null;
+    return calculateServiceCharge({
+      month: formMonth,
+      year: formYear,
+      revenue: formRevenue,
+      payrollRows: formSource.payrollRows,
+      employeeRows: formSource.employeeRows,
+      userCompany: getLoggedInUserCompany(currentUser),
+    });
+  }, [isAddMasterOpen, formMonth, formYear, formRevenue, formSource, currentUser]);
+
+  const samePeriodRows = masterRows.filter(
+    (r) => formYear && getMonthIndex(r) === formMonth - 1 && getYearText(r) === String(formYear)
+  );
+
+  const updateMoneyField = (field) => (e) => {
+    const value = parseMoneyInput(e.target.value);
+    if (value !== null) setMasterForm((prev) => ({ ...prev, [field]: value }));
+  };
+
+  // Menghapus data yang sempat tersimpan jika proses simpan gagal di tengah jalan
+  const rollbackMaster = async (targets) => {
+    const failed = [];
+    for (const { tableName, column, value } of targets) {
+      const { error } = await supabase.from(tableName).delete().eq(column, value);
+      // RLS yang menolak hapus tidak memberi error, jadi periksa apakah datanya benar-benar hilang
+      const check = error ? null : await supabase.from(tableName).select('*').eq(column, value).limit(1);
+      if (error || check.error || check.data.length > 0) failed.push(tableName);
+    }
+    return failed;
   };
 
   const handleSubmitMaster = async (e) => {
     e.preventDefault();
-    if (!masterForm.date || masterForm.date < monthBounds.minDate || masterForm.date > monthBounds.maxDate) {
-      setFeedbackMessage(`Date must be within the current month (${monthBounds.minDate} to ${monthBounds.maxDate}).`);
+    if (isSaving) return;
+    setFormError('');
+    if (formSource.isLoading || formSource.error) return;
+    if (!calculation) {
+      setFormError('Year is not valid.');
+      return;
+    }
+    if (!(formRevenue > 0)) {
+      setFormError('Revenue must be greater than 0.');
+      return;
+    }
+    if (calculation.staff.length === 0) {
+      setFormError(
+        calculation.payrollCount === 0
+          ? `No ${PAYROLL_TABLE} records found for this Month and Year.`
+          : 'No employees in this payroll are eligible for service charge.'
+      );
       return;
     }
 
     setIsSaving(true);
     setFeedbackMessage('');
+    const calc = calculation;
+    const savedTargets = [];
     try {
-      const masterIdValue = masterForm.masterId;
-      // Pastikan kolom penghubung tersedia sebelum ada data yang disimpan
-      let paymentSample = await safeFetchOptionalTable([DETAIL_TABLE]);
-      const masterIdColumn = await resolveColumnName(MASTER_TABLE, DETAIL_MASTER_ID_KEYS, masterRows);
-      const detailMasterIdColumn = await resolveColumnName(DETAIL_TABLE, DETAIL_MASTER_ID_KEYS, paymentSample);
-      const paymentIdColumn = await resolveColumnName(DETAIL_TABLE, PAYMENT_ID_KEYS, paymentSample);
-      if (!detailMasterIdColumn) {
-        throw new Error(`No master ID column found in ${DETAIL_TABLE} (e.g. "Service Charge ID").`);
+      const { masterId } = masterForm;
+      const paidMonth = calc.paidDate.getMonth() + 1;
+      const paidYear = calc.paidDate.getFullYear();
+      const paidDateKey = toDateKey(calc.paidDate);
+      const nowIso = new Date().toISOString();
+      const userName = getLoggedInUserName(currentUser);
+      const company = getLoggedInUserCompany(currentUser);
+
+      // Pastikan semua kolom penghubung tersedia sebelum ada data yang disimpan
+      const [paymentSample, prorateSample] = [await fetchSampleRows(DETAIL_TABLE), await fetchSampleRows(PRORATE_TABLE)];
+      const linkColumns = {};
+      for (const [tableName, sample] of [
+        [MASTER_TABLE, masterRows],
+        [PRORATE_TABLE, prorateSample],
+        [DETAIL_TABLE, paymentSample],
+      ]) {
+        linkColumns[tableName] = await resolveColumnName(tableName, DETAIL_MASTER_ID_KEYS, sample);
+        if (!linkColumns[tableName]) throw new Error(`No "Service Charge ID" column found in ${tableName}.`);
       }
 
-      const rawMasterPayload = {
-        ...(masterIdColumn ? { [masterIdColumn]: masterIdValue } : {}),
-        Month: masterForm.month,
-        Year: masterForm.year,
-        status: 'Pending',
-        Date: masterForm.date,
-        'Created On': new Date().toISOString(),
-      };
+      const count = (percent) => calc.groups[percent].length;
+      const factor = (value) => Number(value.toFixed(6));
+      const payrollIds = (list) => list.map((p) => p.payrollId);
+      const auditFields = [
+        { keys: ['LastEditBy', 'Last Edited By'], value: userName },
+        { keys: ['LastEditDate', 'Last Edited Date'], value: nowIso },
+        { keys: ['CreatedBy', 'Created By'], value: userName },
+        { keys: ['CreatedDate', 'Created Date', 'Created On', 'Created At'], value: nowIso },
+        { keys: ['Company', 'CompanyUID', 'Company ID', 'Company Name'], value: company, optional: true },
+      ];
+      const masterFields = [
+        { keys: ['Month', 'Revenue Month'], value: formMonth, kind: 'month' },
+        { keys: ['Year', 'Revenue Year'], value: formYear },
+        { keys: PAID_DATE_KEYS.concat('Date'), value: paidDateKey },
+        { keys: ['Month to be Paid in'], value: paidMonth, kind: 'month', optional: true },
+        { keys: ['Year to be Paid in'], value: paidYear, optional: true },
+        { keys: ['Revenue'], value: formRevenue },
+        { keys: ['Revenue for SC 5%'], value: masterForm.revenueSc5 === '' ? null : masterForm.revenueSc5 },
+        { keys: ['Total Service Charge'], value: calc.totalSc },
+        { keys: ['Reserved for Loss & Breakage', 'Reserved for Loss and Breakage'], value: calc.lossBreakage },
+        { keys: ['Reserved for Employee Development'], value: calc.development },
+        {
+          keys: ['Distributable (90%)', 'Distributable Service Charge (90%)', 'Distributable Service Charge', 'Distributable'],
+          value: calc.distributable,
+        },
+        { keys: ['Service Charge per Personnel', 'Standard Service Charge per Personnel'], value: calc.perPersonnel },
+        { keys: STAFF_COUNT_KEYS[75], value: count(75) },
+        { keys: STAFF_COUNT_KEYS[50], value: count(50) },
+        { keys: STAFF_COUNT_KEYS[25], value: count(25) },
+        {
+          keys: ['No. of Prorated', 'No. of Staff Prorated', 'No. of Staff with Prorated Allocation'],
+          value: calc.prorated.length,
+        },
+        { keys: STAFF_COUNT_KEYS.full, value: count(100) },
+        ...[75, 50, 25, 100].map((percent) => ({
+          keys: [`Staff Payroll IDs with ${percent}%`, `Staff Payroll IDs with ${percent}% Allocation`],
+          value: payrollIds(calc.groups[percent]),
+          kind: 'list',
+        })),
+        {
+          keys: ['Staff Payroll IDs with Prorated', 'Staff Payroll IDs with Prorated Allocation'],
+          value: payrollIds(calc.prorated),
+          kind: 'list',
+        },
+        ...[100, 75, 50, 25].map((percent) => ({
+          keys: [`Eligibility Factor ${percent}%`],
+          value: factor(count(percent) * SC_RATES[percent]),
+        })),
+        { keys: ['Eligibility Factor Prorate'], value: factor(calc.prorateFactor) },
+        { keys: ['Sum Eligibility Factor'], value: factor(calc.sumFactor), optional: true },
+        ...[75, 50, 25].map((percent) => ({ keys: [`${percent}% Allocation`], value: calc.allocations[percent] })),
+        { keys: ['100% Allocation'], value: calc.allocations[100], optional: true },
+        ...[100, 75, 50, 25].map((percent) => ({
+          keys: [`Prorated ${percent}% Allocation`],
+          value: calc.proratedAllocations[percent],
+        })),
+        { keys: ['Total Allocation'], value: calc.totalAllocation, optional: true },
+        { keys: ['Distributable Service Charge Final'], value: calc.allocations[100] },
+        { keys: ['Full of SC per Person', 'Full SC per Person'], value: calc.standard },
+        {
+          keys: ['Standard Service Charge per Personnel (Based on Eligibility Factor)'],
+          prefix: 'Standard Service Charge per Personnel Based on',
+          value: calc.standard,
+          optional: true,
+        },
+        { keys: ['Status'], value: 'Pending Approval' },
+        ...auditFields,
+      ];
 
-      const insertedMaster = await insertWithColumnFallback(MASTER_TABLE, rawMasterPayload, masterRows);
-      const finalMasterId =
-        String(getFieldValue(insertedMaster, MASTER_ID_KEYS, masterIdValue)).trim() || masterIdValue;
+      const optional = (fields) => fields.map((f) => ({ ...f, optional: true }));
+      const prorateFieldsOf = (p) => [
+        ...optional([
+          { keys: ['SC Prorate ID', 'Prorate ID', 'Pro Rate ID', 'Service Charge Prorate ID'], value: generateUniqueId('SCR') },
+          { keys: ['Employee Email', 'Email'], value: p.email },
+          { keys: ['Employee Name', 'Name'], value: p.name },
+          { keys: ['Employee'], value: { email: p.email, id: p.employeeId }, kind: 'employee' },
+          { keys: ['Join Date'], value: p.joinDate ? toDateKey(p.joinDate) : null },
+          { keys: ['Month'], value: formMonth, kind: 'month' },
+          { keys: ['Year'], value: formYear },
+          { keys: ['Payroll ID'], value: p.payrollId },
+          { keys: ['Last Working Date', 'Last Working'], value: p.lastDate ? toDateKey(p.lastDate) : null },
+          ...auditFields,
+        ]),
+        { keys: ['Employee ID'], value: { email: p.email, id: p.employeeId }, kind: 'employee' },
+        { keys: ['Pro Rate %', 'Pro Rate Percentage'], value: SC_RATES[p.percent] },
+        { keys: ['Days Worked', 'No of Days Worked'], value: p.daysWorked },
+        { keys: ['Eligibility Factor'], value: factor(p.factor) },
+        { keys: ['Allocation'], value: p.amount },
+      ];
 
-      const userCompany = getLoggedInUserCompany(currentUser).toLowerCase();
-      const allEmployees = await fetchAllRows(EMPLOYEE_TABLE);
-      const eligibleEmployees = allEmployees.filter((emp) => {
-        const st = String(getFieldValue(emp, ['status', 'Status'], '')).trim().toLowerCase();
-        const isEligibleStatus = st === 'active' || st === 'off-boarding' || st === 'off boarding';
-        if (!isEligibleStatus) return false;
-        if (!userCompany) return true;
-        const empCompany = String(getFieldValue(emp, COMPANY_KEYS, '')).trim().toLowerCase();
-        return empCompany === userCompany;
+      // Month di sc_payment bisa bulan revenue atau bulan pembayaran: ikuti data yang sudah ada
+      const usesRevenueMonth = paymentSample.some((payment) => {
+        const id = String(getFieldValue(payment, DETAIL_MASTER_ID_KEYS, '')).trim();
+        const master = id && masterRows.find((m) => String(getFieldValue(m, MASTER_ID_KEYS, '')).trim() === id);
+        return master && getMonthIndex(master) >= 0 && getMonthIndex(payment) === getMonthIndex(master);
       });
+      const paymentFieldsOf = (p) => [
+        { keys: ['Employee Email', 'Email', 'Employee'], value: p.email },
+        { keys: ['Amount'], value: p.amount },
+        { keys: ['Month', 'Month Paid', 'Month to be Paid in'], value: usesRevenueMonth ? formMonth : paidMonth, kind: 'month' },
+        { keys: ['Year', 'Year Paid', 'Year to be Paid in'], value: usesRevenueMonth ? formYear : paidYear },
+        ...optional([
+          { keys: ['Service Charge Payment ID', 'SC Payment ID'], value: generateUniqueId('SCP') },
+          { keys: ['Rounded Amount'], value: p.amount },
+          { keys: ['Service Charge'], value: p.amount },
+          { keys: ['Employee ID'], value: { email: p.email, id: p.employeeId }, kind: 'employee' },
+          { keys: ['Employee Name', 'Name'], value: p.name },
+          { keys: ['Month Paid'], value: paidMonth, kind: 'month' },
+          { keys: ['Year Paid'], value: paidYear },
+          { keys: PAID_DATE_KEYS, value: paidDateKey },
+          { keys: ['Payroll ID'], value: p.payrollId },
+          {
+            keys: ['CSV Description Month Year'],
+            value: `${MONTH_NAMES[paidMonth - 1]} ${String(paidYear).slice(-2)}`,
+          },
+          ...auditFields,
+        ]),
+      ];
 
-      const [bpjsRows, thrDatesRows, thrPaymentsRows, serviceChargeRows, incomeTaxRows] = await Promise.all([
-        safeFetchOptionalTable(['bpjs', 'BPJS']),
-        safeFetchOptionalTable(['thr_dates', 'THR Dates']),
-        safeFetchOptionalTable(['thr_payments', 'THR Payments']),
-        safeFetchOptionalTable(['service_charge_payments', 'Service Charge Payments']),
-        safeFetchOptionalTable(['income_tax', 'INCOME_TAX']),
-      ]);
-
-      const createdAtNow = new Date().toISOString();
-
-      for (const emp of eligibleEmployees) {
-        const computed = computeServiceChargeForEmployee(
-          emp,
-          masterForm.date,
-          masterForm.month,
-          masterForm.year,
-          { bpjsRows, thrDatesRows, thrPaymentsRows, serviceChargeRows, incomeTaxRows }
-        );
-        const detailPayload = {
-          [detailMasterIdColumn]: finalMasterId,
-          ...(paymentIdColumn ? { [paymentIdColumn]: generateUniqueId('SCP') } : {}),
-          ...computed,
-          Amount: computed['Service Charge'],
-          'Created On': createdAtNow,
-        };
-        const insertedPayment = await insertWithColumnFallback(DETAIL_TABLE, detailPayload, paymentSample);
-        if (paymentSample.length === 0) paymentSample = [insertedPayment];
-      }
+      const missing = [];
+      const save = async (tableName, fieldSets, sample) => {
+        const column = linkColumns[tableName];
+        const rows = fieldSets.map((fields) => ({ ...mapFieldsToColumns(fields, sample), [column]: masterId }));
+        const saved = await insertRows(tableName, rows);
+        savedTargets.unshift({ tableName, column, value: masterId });
+        const absent = getMissingFields(fieldSets[0], saved[0]);
+        if (absent.length > 0) missing.push(`${tableName}: ${absent.join(', ')}`);
+      };
+      await save(MASTER_TABLE, [masterFields], masterRows);
+      if (calc.prorated.length > 0) await save(PRORATE_TABLE, calc.prorated.map(prorateFieldsOf), prorateSample);
+      await save(DETAIL_TABLE, calc.staff.map(paymentFieldsOf), paymentSample);
 
       setIsAddMasterOpen(false);
       setFeedbackMessage(
-        `Service Charge Master (${finalMasterId}) created with ${eligibleEmployees.length} employee service charge records.`
+        `Service Charge ${masterId} created with ${calc.staff.length} payments, total ${formatDetailValue(calc.totalAllocation, 'money')}.` +
+          (missing.length > 0 ? ` Not saved because the column does not exist: ${missing.join(' | ')}.` : '')
       );
       await loadMasterData();
     } catch (err) {
-      setFeedbackMessage(err?.message || 'Failed to create service charge master and records.');
+      const failed = savedTargets.length > 0 ? await rollbackMaster(savedTargets) : [];
+      setFormError(
+        `${err?.message || 'Failed to save.'} ${
+          failed.length > 0 ? `Partly saved data could not be removed from: ${failed.join(', ')}.` : 'Nothing was saved.'
+        }`
+      );
     } finally {
       setIsSaving(false);
     }
@@ -2502,9 +2446,9 @@ function ServiceChargeContent({ currentUser = null }) {
       </div>
 
       {/* Modal Tambah Service Charge Master */}
-      {isAddMasterOpen && (
+      {isAddMasterOpen && masterForm && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-xl w-full max-w-md overflow-hidden">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xl w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
               <h3 className="text-base font-bold text-slate-900">Add Service Charge Master</h3>
               <button
@@ -2516,62 +2460,103 @@ function ServiceChargeContent({ currentUser = null }) {
               </button>
             </div>
 
-            <form onSubmit={handleSubmitMaster} className="p-5 space-y-3.5 text-xs">
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">Service Charge ID (Locked)</label>
-                <input
-                  type="text"
-                  readOnly
-                  value={masterForm.masterId}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-slate-100 font-mono tracking-[0.06em] text-slate-700"
-                />
-              </div>
+            <form onSubmit={handleSubmitMaster} className="flex flex-col min-h-0 text-xs">
+              <div className="p-5 space-y-3.5 overflow-y-auto">
+                <label className="block">
+                  <span className="block font-semibold text-slate-700 mb-1">Service Charge ID (Locked)</span>
+                  <input type="text" readOnly value={masterForm.masterId} className={`${LOCKED_INPUT_CLASS} font-mono tracking-[0.06em]`} />
+                </label>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Month (Locked)</label>
-                  <input
-                    type="number"
-                    readOnly
-                    value={masterForm.month}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-slate-100 text-slate-700"
-                  />
+                <div className="grid grid-cols-2 gap-3">
+                  <label className="block">
+                    <span className="block font-semibold text-slate-700 mb-1">Month</span>
+                    <select
+                      value={masterForm.month}
+                      onChange={(e) => setMasterForm((prev) => ({ ...prev, month: Number(e.target.value) }))}
+                      className={INPUT_CLASS}
+                    >
+                      {MONTH_NAMES.map((name, index) => (
+                        <option key={name} value={index + 1}>
+                          {name[0] + name.slice(1).toLowerCase()}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="block">
+                    <span className="block font-semibold text-slate-700 mb-1">Year</span>
+                    <input
+                      type="number"
+                      required
+                      min="2000"
+                      max="2099"
+                      value={masterForm.year}
+                      onChange={(e) => setMasterForm((prev) => ({ ...prev, year: e.target.value }))}
+                      className={INPUT_CLASS}
+                    />
+                  </label>
                 </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Year (Locked)</label>
+
+                <label className="block">
+                  <span className="block font-semibold text-slate-700 mb-1">Date to be Paid in (Automatic)</span>
                   <input
-                    type="number"
+                    type="text"
                     readOnly
-                    value={masterForm.year}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-slate-100 text-slate-700"
+                    value={calculation ? formatDetailValue(toDateKey(calculation.paidDate), 'date') : '-'}
+                    className={LOCKED_INPUT_CLASS}
                   />
+                </label>
+
+                {[
+                  { field: 'revenue', label: 'Revenue', required: true },
+                  { field: 'revenueSc5', label: 'Revenue for SC 5%', required: false },
+                ].map(({ field, label, required }) => (
+                  <label key={field} className="block">
+                    <span className="block font-semibold text-slate-700 mb-1">{label}</span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      required={required}
+                      placeholder="0"
+                      value={masterForm[field] === '' ? '' : masterForm[field].toLocaleString('en-US')}
+                      onChange={updateMoneyField(field)}
+                      className={INPUT_CLASS}
+                    />
+                  </label>
+                ))}
+
+                <label className="block">
+                  <span className="block font-semibold text-slate-700 mb-1">Status (Locked)</span>
+                  <input type="text" readOnly value="Pending Approval" className={LOCKED_INPUT_CLASS} />
+                </label>
+
+                {samePeriodRows.length > 0 && (
+                  <div className="p-2.5 rounded-lg text-orange-800 bg-orange-50 border border-orange-200">
+                    A Service Charge for this Month and Year already exists ({samePeriodRows.length}). Saving another one
+                    can cause double payment.
+                  </div>
+                )}
+                {formSource.isLoading && <div className="text-slate-400">Loading payroll...</div>}
+                {calculation && !formSource.isLoading && !formSource.error && (
+                  <>
+                    {calculation.warnings.map((warning) => (
+                      <div
+                        key={warning}
+                        className="p-2.5 rounded-lg text-orange-800 bg-orange-50 border border-orange-200 break-words"
+                      >
+                        {warning}
+                      </div>
+                    ))}
+                    <CalculationSummary calculation={calculation} />
+                  </>
+                )}
+              </div>
+
+              {(formSource.error || formError) && (
+                <div className="px-5 py-2.5 text-rose-700 bg-rose-50 border-t border-rose-200">
+                  {formSource.error || formError}
                 </div>
-              </div>
-
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">Date (Current Month Only)</label>
-                <input
-                  type="date"
-                  required
-                  min={monthBounds.minDate}
-                  max={monthBounds.maxDate}
-                  value={masterForm.date}
-                  onChange={(e) => setMasterForm((prev) => ({ ...prev, date: e.target.value }))}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
-              </div>
-
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">Status (Locked)</label>
-                <input
-                  type="text"
-                  readOnly
-                  value={masterForm.status}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-slate-100 text-slate-700"
-                />
-              </div>
-
-              <div className="pt-2 flex items-center justify-end gap-2 border-t border-slate-100">
+              )}
+              <div className="px-5 py-3.5 flex items-center justify-end gap-2 border-t border-slate-200">
                 <button
                   type="button"
                   onClick={() => setIsAddMasterOpen(false)}
@@ -2581,7 +2566,7 @@ function ServiceChargeContent({ currentUser = null }) {
                 </button>
                 <button
                   type="submit"
-                  disabled={isSaving}
+                  disabled={isSaving || formSource.isLoading || Boolean(formSource.error)}
                   className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold disabled:opacity-50"
                 >
                   {isSaving ? 'Saving...' : 'Save'}
