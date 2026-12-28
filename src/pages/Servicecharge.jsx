@@ -7,6 +7,7 @@ const DEFAULT_SUPABASE_ANON_KEY =
 
 const MASTER_TABLE = 'sc_master';
 const DETAIL_TABLE = 'sc_payment';
+const PRORATE_TABLE = 'sc_prorate';
 const EMPLOYEE_TABLE = 'employee_directory';
 
 const MASTER_ID_KEYS = [
@@ -140,6 +141,7 @@ function parseDateValue(val) {
       lowerKey.includes('bruto') ||
       lowerKey.includes('take home') ||
       lowerKey.includes('amount') ||
+      lowerKey.includes('revenue') ||
       lowerKey.includes('total payroll'));
 
     if (isCurrencyKey && !Number.isNaN(num) && String(value).trim() !== '') {
@@ -582,6 +584,14 @@ function getCreatedOnTimestamp(row) {
   const d = parseDateValue(raw);
   return d ? d.getTime() : 0;
 }
+
+// Kolom yang tampil di tabel master; kolom lainnya dilihat lewat tombol Details
+const MASTER_TABLE_COLUMNS = [
+  { label: 'Month', keys: ['Month'] },
+  { label: 'Year', keys: ['Year'] },
+  { label: 'Revenue', keys: ['Revenue', 'Total Revenue'] },
+  { label: 'Date To Be Paid In', keys: ['Date to be Paid in', 'Date to be Paid', 'Date to be Paid on'] },
+];
 
 const PAID_DATE_KEYS = ['Date to be Paid in', 'Date to be Paid', 'Date to be Paid on'];
 
@@ -1478,48 +1488,57 @@ function ServiceChargeContent({ currentUser = null }) {
     setFeedbackMessage('');
     try {
       if (deleteTarget.type === 'master') {
-        const targetMasterId = String(getFieldValue(deleteTarget.row, MASTER_ID_KEYS, '')).trim();
+        const masterRow = deleteTarget.row;
+        // Jika kolom Service Charge ID ada tetapi kosong, jangan memakai 'id' agar data lain tidak ikut terhapus
+        const masterIdColumn = findColumnName(masterRow, DETAIL_MASTER_ID_KEYS) || 'id';
+        const targetMasterId = String(masterRow?.[masterIdColumn] ?? '').trim();
+        const isLinked = (r) => String(getFieldValue(r, DETAIL_MASTER_ID_KEYS, '')).trim() === targetMasterId;
+        const deletedCounts = { [DETAIL_TABLE]: 0, [PRORATE_TABLE]: 0 };
+
         if (targetMasterId) {
-          // Ambil baris sc_payment yang ada untuk mendeteksi nama kolom aktual dan menghapus baris yang cocok saja
-          const existingPayments = await fetchAllRows(DETAIL_TABLE).catch(() => []);
-          const matchingDetailRows = existingPayments.filter((r) => {
-            const rawVal = getFieldValue(r, DETAIL_MASTER_ID_KEYS, '');
-            return String(rawVal || '').trim().toLowerCase() === targetMasterId.toLowerCase();
-          });
-
-          for (const detailRow of matchingDetailRows) {
-            const detailPk = detailRow?.id ?? detailRow?.ID;
-            if (detailPk !== undefined && detailPk !== null && String(detailPk).trim() !== '') {
-              const pkKey = Object.prototype.hasOwnProperty.call(detailRow, 'ID') ? 'ID' : 'id';
-              const { error: pkDelErr } = await supabase
-                .from(DETAIL_TABLE)
-                .delete()
-                .eq(pkKey, detailPk);
-              if (pkDelErr) throw pkDelErr;
-              continue;
+          // Baca kedua tabel lebih dulu: jika salah satunya gagal, belum ada data yang terhapus
+          const childTables = [];
+          for (const tableName of [PRORATE_TABLE, DETAIL_TABLE]) {
+            let rows;
+            try {
+              rows = await fetchAllRows(tableName);
+            } catch (err) {
+              throw new Error(`Nothing was deleted. Could not read ${tableName}: ${err?.message || 'unknown error'}`);
             }
-
-            const matchedCol = findColumnName(detailRow, DETAIL_MASTER_ID_KEYS);
-            const actualVal = String(getFieldValue(detailRow, DETAIL_MASTER_ID_KEYS, '')).trim();
-            if (matchedCol && actualVal) {
-              const { error: colDelErr } = await supabase
-                .from(DETAIL_TABLE)
-                .delete()
-                .eq(matchedCol, actualVal);
-              if (colDelErr) throw colDelErr;
+            const linkColumn = rows.length > 0 ? findColumnName(rows[0], DETAIL_MASTER_ID_KEYS) : '';
+            if (rows.length > 0 && !linkColumn) {
+              throw new Error(`Nothing was deleted. No Service Charge ID column found in ${tableName}.`);
             }
+            childTables.push({ tableName, linkColumn, linked: rows.filter(isLinked) });
+          }
+
+          for (const { tableName, linkColumn, linked } of childTables) {
+            if (linked.length === 0) continue;
+            for (const value of new Set(linked.map((r) => r[linkColumn]))) {
+              const { error } = await supabase.from(tableName).delete().eq(linkColumn, value);
+              if (error) throw new Error(`Failed to delete from ${tableName}: ${error.message}`);
+            }
+            // Supabase tidak memberi error jika RLS menolak hapus, jadi pastikan datanya benar-benar hilang
+            const remaining = (await fetchAllRows(tableName)).filter(isLinked).length;
+            if (remaining > 0) {
+              throw new Error(
+                `${remaining} records in ${tableName} could not be deleted (check the RLS delete policy). The master was kept.`
+              );
+            }
+            deletedCounts[tableName] = linked.length;
           }
         }
 
-        const rowId = deleteTarget.row?.id ?? deleteTarget.row?.ID;
-        if (rowId !== undefined && rowId !== null) {
-          const { error } = await supabase.from(MASTER_TABLE).delete().eq('id', rowId);
-          if (error) throw error;
-        } else if (targetMasterId) {
-          const { error } = await supabase.from(MASTER_TABLE).delete().eq(findColumnName(deleteTarget.row, MASTER_ID_KEYS), targetMasterId);
-          if (error) throw error;
-        }
-        setFeedbackMessage(`Deleted Service Charge Master ${targetMasterId || ''} and all matching service charge records.`);
+        const pkColumn = ['id', 'ID'].find((k) => masterRow?.[k] !== undefined && masterRow[k] !== null && masterRow[k] !== '');
+        if (!pkColumn && !targetMasterId) throw new Error('This record has no ID, so it cannot be deleted.');
+        const { error: masterDelErr } = await supabase
+          .from(MASTER_TABLE)
+          .delete()
+          .eq(pkColumn || masterIdColumn, masterRow[pkColumn || masterIdColumn]);
+        if (masterDelErr) throw masterDelErr;
+        setFeedbackMessage(
+          `Deleted Service Charge ${targetMasterId}, with ${deletedCounts[DETAIL_TABLE]} ${DETAIL_TABLE} and ${deletedCounts[PRORATE_TABLE]} ${PRORATE_TABLE} records.`
+        );
         await loadMasterData('');
       } else if (deleteTarget.type === 'detail') {
         const rowId = deleteTarget.row?.id ?? deleteTarget.row?.ID;
@@ -1537,18 +1556,12 @@ function ServiceChargeContent({ currentUser = null }) {
       setDeleteTarget(null);
     } catch (err) {
       setFeedbackMessage(err?.message || 'Failed to delete record.');
+      setDeleteTarget(null);
+      loadDetailData(selectedMasterId);
     } finally {
       setIsSaving(false);
     }
   };
-
-  const masterColumns = useMemo(() => {
-    if (masterRows.length === 0) {
-      return ['Service Charge ID', 'Month', 'Year', 'Date to be Paid in', 'status', 'Created On'];
-    }
-    const keys = Object.keys(masterRows[0]).filter((k) => k !== 'id' && k !== 'ID');
-    return keys.length > 0 ? keys : ['Service Charge ID', 'Month', 'Year', 'Date to be Paid in', 'status'];
-  }, [masterRows]);
 
   const detailColumns = useMemo(() => {
     if (detailRows.length === 0) {
@@ -1778,13 +1791,12 @@ function ServiceChargeContent({ currentUser = null }) {
             <table className="min-w-full text-left border-collapse text-xs tracking-[0.015em]">
               <thead className="bg-slate-100 text-slate-600 uppercase text-[11px] tracking-[0.05em] sticky top-0 z-10">
                 <tr>
-                  <th className="py-2.5 px-3 font-semibold border-b border-slate-200 whitespace-nowrap">Selection</th>
-                  {masterColumns.map((col) => (
+                  {MASTER_TABLE_COLUMNS.map((col) => (
                     <th
-                      key={col}
+                      key={col.label}
                       className="py-2.5 px-3 font-semibold border-b border-slate-200 whitespace-nowrap"
                     >
-                      {renderStrictChild(col, '-')}
+                      {col.label}
                     </th>
                   ))}
                   <th className="py-2.5 px-3 font-semibold border-b border-slate-200 whitespace-nowrap text-right">
@@ -1795,7 +1807,7 @@ function ServiceChargeContent({ currentUser = null }) {
               <tbody className="divide-y divide-slate-100">
                 {paginatedMasterRows.length === 0 ? (
                   <tr>
-                    <td colSpan={masterColumns.length + 2} className="py-8 px-4 text-center text-slate-400">
+                    <td colSpan={MASTER_TABLE_COLUMNS.length + 1} className="py-8 px-4 text-center text-slate-400">
                       {isLoadingMaster ? 'Loading...' : 'No service charge master records found.'}
                     </td>
                   </tr>
@@ -1811,29 +1823,28 @@ function ServiceChargeContent({ currentUser = null }) {
                           isSelected ? 'bg-blue-50/90 hover:bg-blue-100/70' : 'hover:bg-slate-50'
                         }`}
                       >
-                        <td className="py-2.5 px-3 whitespace-nowrap">
-                          <span
-                            className={`inline-flex items-center px-2.5 py-1 rounded-md text-[11px] font-semibold tracking-[0.02em] ${
-                              isSelected ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-700'
-                            }`}
+                        {MASTER_TABLE_COLUMNS.map((col) => (
+                          <td
+                            key={col.label}
+                            className="py-2.5 px-3 whitespace-nowrap text-slate-700 font-medium tracking-[0.015em]"
                           >
-                            {isSelected ? 'Selected' : 'Select'}
-                          </span>
-                        </td>
-                        {masterColumns.map((col) => {
-                          const isIdCol = isCodeOrIdColumn(col);
-                          return (
-                            <td
-                              key={col}
-                              className={`py-2.5 px-3 whitespace-nowrap text-slate-700 font-medium ${
-                                isIdCol ? 'font-mono tracking-[0.05em]' : 'tracking-[0.015em]'
-                              }`}
-                            >
-                              {renderStrictChild(renderSafeCellContent(col, row), '-')}
-                            </td>
-                          );
-                        })}
+                            {renderStrictChild(
+                              renderSafeCellContent(findColumnName(row, col.keys) || col.label, row),
+                              '-'
+                            )}
+                          </td>
+                        ))}
                         <td className="py-2.5 px-3 whitespace-nowrap text-right">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setInspectedRow(row);
+                            }}
+                            className="mr-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold tracking-[0.02em] bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 transition"
+                          >
+                            Details
+                          </button>
                           <button
                             type="button"
                             onClick={(e) => {
@@ -2216,8 +2227,12 @@ function ServiceChargeContent({ currentUser = null }) {
           <div className="bg-white rounded-2xl border border-slate-200 shadow-xl w-full max-w-sm p-5 space-y-4 text-xs">
             <h3 className="text-base font-bold text-slate-900">Confirm Delete</h3>
             <p className="text-slate-600">
-              Are you sure you want to delete this{' '}
-              {deleteTarget.type === 'master' ? 'service charge master' : 'service charge'} record?
+              {deleteTarget.type === 'master'
+                ? `Delete Service Charge ${toSafePrimitiveText(
+                    getFieldValue(deleteTarget.row, MASTER_ID_KEYS, ''),
+                    ''
+                  )}? All ${DETAIL_TABLE} and ${PRORATE_TABLE} records with the same Service Charge ID will also be deleted. This cannot be undone.`
+                : 'Are you sure you want to delete this service charge record? This cannot be undone.'}
             </p>
             <div className="flex items-center justify-end gap-2 pt-2">
               <button
