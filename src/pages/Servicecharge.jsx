@@ -838,7 +838,6 @@ function buildPaymentCsv({ masterRow, paymentRows, employeeRows, bankRows, compa
       `${fromOthers.length} payments (${formatCellValue('amount', otherTotal)}) have the same Month and Year but a different Service Charge ID.`
     );
   }
-  if (lines.length === 0) warnings.unshift(`No ${DETAIL_TABLE} records found for this Month and Year.`);
 
   const companyRow = findUserCompanyRow(companyRows, userCompany);
   const debitAccount = text(companyRow, BANK_PAYROLL_KEYS).replace(/[\s'-]/g, '');
@@ -859,6 +858,17 @@ function buildPaymentCsv({ masterRow, paymentRows, employeeRows, bankRows, compa
   header[4] = total;
   header[CSV_TEMPLATE.columnCount - 1] = '';
   return { csv: `${[header.join(','), ...lines].join('\n')}\n`, count: lines.length, total, warnings };
+}
+
+function downloadTextFile(fileName, content) {
+  const url = URL.createObjectURL(new Blob([content], { type: 'text/csv;charset=utf-8' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function isApprovedRow(row) {
@@ -1385,8 +1395,6 @@ function ServiceChargeContent({ currentUser = null }) {
   const [viewMode, setViewMode] = useState('stacked');
   const [masterSearch, setMasterSearch] = useState('');
   const [masterStatusFilter, setMasterStatusFilter] = useState('ALL');
-  const [detailSearch, setDetailSearch] = useState('');
-  const [detailStatusFilter, setDetailStatusFilter] = useState('ALL');
 
   const [masterPage, setMasterPage] = useState(1);
   const [masterPageSize, setMasterPageSize] = useState(3);
@@ -1397,7 +1405,7 @@ function ServiceChargeContent({ currentUser = null }) {
   const [inspectedRow, setInspectedRow] = useState(null);
   const [isInspectingMaster, setIsInspectingMaster] = useState(false);
   const [inspectError, setInspectError] = useState('');
-  const [csvPreview, setCsvPreview] = useState(null);
+  const [csvResult, setCsvResult] = useState(null);
   const csvRequestRef = React.useRef(0);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const missingOptionalTablesRef = React.useRef(
@@ -1749,6 +1757,8 @@ function ServiceChargeContent({ currentUser = null }) {
   });
 
   const openDetails = (row, isMaster) => {
+    csvRequestRef.current += 1;
+    setCsvResult(null);
     setInspectError('');
     setIsInspectingMaster(isMaster);
     setInspectedRow(row);
@@ -1789,13 +1799,11 @@ function ServiceChargeContent({ currentUser = null }) {
     }
   };
 
-  const handlePreviewCsv = async (row) => {
+  const handleDownloadCsv = async (row) => {
     csvRequestRef.current += 1;
     const requestId = csvRequestRef.current;
-    const show = (value) => {
-      if (requestId === csvRequestRef.current) setCsvPreview(value);
-    };
-    setCsvPreview({ isLoading: true });
+    const isLatest = () => requestId === csvRequestRef.current;
+    setCsvResult({ isLoading: true });
     try {
       const monthIndex = getMonthIndex(row);
       const year = getYearText(row);
@@ -1806,25 +1814,33 @@ function ServiceChargeContent({ currentUser = null }) {
         safeFetchOptionalTable(BANK_TABLE_NAMES),
         safeFetchOptionalTable([COMPANY_TABLE]),
       ]);
-      show(
-        buildPaymentCsv({
-          masterRow: row,
-          paymentRows: payments.filter((r) => getMonthIndex(r) === monthIndex && getYearText(r) === year),
-          employeeRows: employees,
-          bankRows: banks,
-          companyRows: companies,
-          userCompany: getLoggedInUserCompany(currentUser),
-          today: new Date(),
-        })
-      );
+      if (!isLatest()) return;
+      const today = new Date();
+      const result = buildPaymentCsv({
+        masterRow: row,
+        paymentRows: payments.filter((r) => getMonthIndex(r) === monthIndex && getYearText(r) === year),
+        employeeRows: employees,
+        bankRows: banks,
+        companyRows: companies,
+        userCompany: getLoggedInUserCompany(currentUser),
+        today,
+      });
+      if (result.count === 0) throw new Error(`No ${DETAIL_TABLE} records found for this Month and Year.`);
+
+      const pad2 = (n) => String(n).padStart(2, '0');
+      const fileName = `${pad2(today.getDate())}_${pad2(today.getMonth() + 1)}_${today.getFullYear()}_Official_Service_Charge.csv`;
+      downloadTextFile(fileName, result.csv);
+      setCsvResult({ ...result, fileName });
     } catch (err) {
-      show({ error: err?.message || 'Failed to build the CSV preview.' });
+      if (isLatest()) setCsvResult({ error: err?.message || 'Failed to create the CSV.' });
     }
   };
 
-  const closeCsvPreview = () => {
+  const closeDetails = () => {
+    // Batalkan unduhan yang masih diproses
     csvRequestRef.current += 1;
-    setCsvPreview(null);
+    setCsvResult(null);
+    setInspectedRow(null);
   };
 
   const handleConfirmDelete = async () => {
@@ -1935,16 +1951,6 @@ function ServiceChargeContent({ currentUser = null }) {
     return Array.from(set);
   }, [masterRows]);
 
-  const detailStatusOptions = useMemo(() => {
-    const set = new Set();
-    detailRows.forEach((r) => {
-      const val = getFieldValue(r, STATUS_KEYS, '');
-      const safeVal = toSafePrimitiveText(val, '');
-      if (safeVal !== '') set.add(safeVal);
-    });
-    return Array.from(set);
-  }, [detailRows]);
-
   const filteredMasterRows = useMemo(() => {
     const q = masterSearch.trim().toLowerCase();
     return masterRows.filter((r) => {
@@ -1955,16 +1961,6 @@ function ServiceChargeContent({ currentUser = null }) {
     });
   }, [masterRows, masterSearch, masterStatusFilter]);
 
-  const filteredDetailRows = useMemo(() => {
-    const q = detailSearch.trim().toLowerCase();
-    return detailRows.filter((r) => {
-      const st = String(getFieldValue(r, STATUS_KEYS, '')).trim();
-      if (detailStatusFilter !== 'ALL' && st !== detailStatusFilter) return false;
-      if (!q) return true;
-      return Object.values(r).some((v) => String(v ?? '').toLowerCase().includes(q));
-    });
-  }, [detailRows, detailSearch, detailStatusFilter]);
-
   const masterTotalPages = useMemo(() => {
     if (masterPageSize === 'ALL') return 1;
     return Math.max(1, Math.ceil(filteredMasterRows.length / masterPageSize));
@@ -1972,8 +1968,8 @@ function ServiceChargeContent({ currentUser = null }) {
 
   const detailTotalPages = useMemo(() => {
     if (detailPageSize === 'ALL') return 1;
-    return Math.max(1, Math.ceil(filteredDetailRows.length / detailPageSize));
-  }, [filteredDetailRows.length, detailPageSize]);
+    return Math.max(1, Math.ceil(detailRows.length / detailPageSize));
+  }, [detailRows.length, detailPageSize]);
 
   const paginatedMasterRows = useMemo(() => {
     if (masterPageSize === 'ALL') return filteredMasterRows;
@@ -1982,10 +1978,10 @@ function ServiceChargeContent({ currentUser = null }) {
   }, [filteredMasterRows, masterPage, masterPageSize]);
 
   const paginatedDetailRows = useMemo(() => {
-    if (detailPageSize === 'ALL') return filteredDetailRows;
+    if (detailPageSize === 'ALL') return detailRows;
     const start = (detailPage - 1) * detailPageSize;
-    return filteredDetailRows.slice(start, start + detailPageSize);
-  }, [filteredDetailRows, detailPage, detailPageSize]);
+    return detailRows.slice(start, start + detailPageSize);
+  }, [detailRows, detailPage, detailPageSize]);
 
   return (
     <div className="p-3 sm:p-5 space-y-4 bg-slate-50 min-h-screen text-slate-800 tracking-[0.01em] leading-relaxed">
@@ -2287,7 +2283,7 @@ function ServiceChargeContent({ currentUser = null }) {
               </p>
             </div>
             <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[11px] font-semibold tracking-[0.02em]">
-              {renderStrictChild(filteredDetailRows.length, 0)} rows
+              {renderStrictChild(detailRows.length, 0)} rows
             </span>
           </div>
 
@@ -2297,34 +2293,6 @@ function ServiceChargeContent({ currentUser = null }) {
             </div>
           ) : (
             <>
-              <div className="p-3 border-b border-slate-100 bg-slate-50/60 flex flex-col sm:flex-row gap-2">
-                <input
-                  type="text"
-                  value={detailSearch}
-                  onChange={(e) => {
-                    setDetailSearch(e.target.value);
-                    setDetailPage(1);
-                  }}
-                  placeholder="Search service charge records..."
-                  className="flex-1 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs tracking-[0.015em] focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
-                <select
-                  value={detailStatusFilter}
-                  onChange={(e) => {
-                    setDetailStatusFilter(e.target.value);
-                    setDetailPage(1);
-                  }}
-                  className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs tracking-[0.015em] focus:outline-none focus:ring-2 focus:ring-blue-500"
-                >
-                  <option value="ALL">All Status</option>
-                  {detailStatusOptions.map((st) => (
-                    <option key={st} value={st}>
-                      {renderStrictChild(st, '-')}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
               {detailError && (
                 <div className="p-3 text-xs text-rose-700 bg-rose-50 border-b border-rose-200">
                   {renderStrictChild(detailError, '')}
@@ -2535,7 +2503,7 @@ function ServiceChargeContent({ currentUser = null }) {
 
       {/* Modal Detail Baris */}
       {inspectedRow && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" {...closeOnOutsideClick(() => setInspectedRow(null))}>
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" {...closeOnOutsideClick(closeDetails)}>
           <div className="bg-white rounded-2xl border border-slate-200 shadow-xl w-full max-w-2xl max-h-[85vh] flex flex-col overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
               <div className="flex flex-wrap items-center gap-2">
@@ -2555,22 +2523,44 @@ function ServiceChargeContent({ currentUser = null }) {
                     )}
                     <button
                       type="button"
-                      onClick={() => handlePreviewCsv(inspectedRow)}
-                      className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold"
+                      disabled={Boolean(csvResult?.isLoading)}
+                      onClick={() => handleDownloadCsv(inspectedRow)}
+                      className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold disabled:opacity-50"
                     >
-                      Preview CSV
+                      {csvResult?.isLoading ? 'Preparing...' : 'Download CSV'}
                     </button>
                   </>
                 )}
               </div>
               <button
                 type="button"
-                onClick={() => setInspectedRow(null)}
+                onClick={closeDetails}
                 className="text-slate-400 hover:text-slate-700 font-bold"
               >
                 ✕
               </button>
             </div>
+            {csvResult?.error && (
+              <div className="px-5 py-2.5 text-xs text-rose-700 bg-rose-50 border-b border-rose-200">
+                {csvResult.error}
+              </div>
+            )}
+            {csvResult?.fileName && (
+              <div className="px-5 py-2.5 text-xs border-b border-slate-200 space-y-1.5 max-h-[35vh] overflow-y-auto shrink-0">
+                <div className="font-semibold text-slate-700">
+                  Downloaded {csvResult.fileName}: {csvResult.count} payments, total{' '}
+                  {formatCellValue('amount', csvResult.total)}
+                </div>
+                {csvResult.warnings.map((warning) => (
+                  <div
+                    key={warning}
+                    className="p-2.5 rounded-lg text-orange-800 bg-orange-50 border border-orange-200 break-words"
+                  >
+                    {warning}
+                  </div>
+                ))}
+              </div>
+            )}
             {inspectError && (
               <div className="px-5 py-2.5 text-xs text-rose-700 bg-rose-50 border-b border-rose-200">{inspectError}</div>
             )}
@@ -2602,49 +2592,6 @@ function ServiceChargeContent({ currentUser = null }) {
                     </div>
                   );
                 })}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Modal Preview CSV */}
-      {csvPreview && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" {...closeOnOutsideClick(closeCsvPreview)}>
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-xl w-full max-w-5xl max-h-[85vh] flex flex-col overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-              <h3 className="text-base font-bold text-slate-900">Preview CSV</h3>
-              <button
-                type="button"
-                aria-label="Close CSV preview"
-                onClick={closeCsvPreview}
-                className="text-slate-400 hover:text-slate-700 font-bold"
-              >
-                ✕
-              </button>
-            </div>
-            <div className="p-5 overflow-y-auto space-y-3 text-xs">
-              {csvPreview.isLoading && <div className="py-8 text-center text-slate-400">Loading...</div>}
-              {csvPreview.error && (
-                <div className="p-3 rounded-lg text-rose-700 bg-rose-50 border border-rose-200">{csvPreview.error}</div>
-              )}
-              {csvPreview.csv && (
-                <>
-                  <div className="font-semibold text-slate-700">
-                    {csvPreview.count} payments, total {formatCellValue('amount', csvPreview.total)}
-                  </div>
-                  {csvPreview.warnings.map((warning) => (
-                    <div
-                      key={warning}
-                      className="p-3 rounded-lg text-orange-800 bg-orange-50 border border-orange-200 break-words"
-                    >
-                      {warning}
-                    </div>
-                  ))}
-                  <pre className="p-3 rounded-lg bg-slate-50 border border-slate-200 font-mono text-[11px] leading-relaxed text-slate-800 overflow-x-auto whitespace-pre">
-                    {csvPreview.csv}
-                  </pre>
-                </>
-              )}
             </div>
           </div>
         </div>
