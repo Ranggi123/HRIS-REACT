@@ -154,12 +154,6 @@ function parseDateValue(val) {
     return String(value);
   };
 
-  // Helper untuk mengecek apakah kolom merupakan kode/ID agar diberi spasi antar karakter yang nyaman dibaca
-const isCodeOrIdColumn = (colName) => {
-  const c = String(colName || '').toLowerCase();
-  return c.includes('id') || c.includes('code') || c.includes('email');
-};
-
 // Mendeteksi objek berbentuk React element mentah (misalnya hasil serialisasi JSON/data kotor)
 function isRawReactElementLike(val) {
   if (!val || typeof val !== 'object') return false;
@@ -1755,30 +1749,21 @@ function computeServiceChargeForEmployee(emp, masterDateStr, monthNum, yearNum, 
 
 function ServiceChargeContent({ currentUser = null }) {
   const [masterRows, setMasterRows] = useState([]);
-  const [detailRows, setDetailRows] = useState([]);
-  const [selectedMasterRow, setSelectedMasterRow] = useState(null);
 
   const [isLoadingMaster, setIsLoadingMaster] = useState(false);
-  const [isLoadingDetail, setIsLoadingDetail] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
   const [masterError, setMasterError] = useState('');
-  const [detailError, setDetailError] = useState('');
   const [feedbackMessage, setFeedbackMessage] = useState('');
 
-  // Mode tampilan default: 'stacked' (atas-bawah / ke bawah) atau 'split' (berdampingan kiri-kanan)
-  const [viewMode, setViewMode] = useState('stacked');
   const [masterSearch, setMasterSearch] = useState('');
   const [masterStatusFilter, setMasterStatusFilter] = useState('ALL');
 
   const [masterPage, setMasterPage] = useState(1);
   const [masterPageSize, setMasterPageSize] = useState(3);
-  const [detailPage, setDetailPage] = useState(1);
-  const [detailPageSize, setDetailPageSize] = useState(50);
 
   const [isAddMasterOpen, setIsAddMasterOpen] = useState(false);
   const [inspectedRow, setInspectedRow] = useState(null);
-  const [isInspectingMaster, setIsInspectingMaster] = useState(false);
   const [inspectError, setInspectError] = useState('');
   const [csvResult, setCsvResult] = useState(null);
   const csvRequestRef = React.useRef(0);
@@ -1835,16 +1820,6 @@ function ServiceChargeContent({ currentUser = null }) {
     status: 'Pending',
     date: monthBounds.todayStr,
   }));
-
-  const selectedMasterId = useMemo(() => {
-    if (!selectedMasterRow) return '';
-    return String(getFieldValue(selectedMasterRow, MASTER_ID_KEYS, '')).trim();
-  }, [selectedMasterRow]);
-
-  // Disimpan di ref agar klik baris tidak memuat ulang seluruh tabel master
-  const selectedMasterIdRef = React.useRef('');
-  selectedMasterIdRef.current = selectedMasterId;
-  const detailRequestRef = React.useRef(0);
 
   const fetchAllRows = useCallback(async (tableName) => {
     const all = [];
@@ -1904,23 +1879,12 @@ function ServiceChargeContent({ currentUser = null }) {
   }, [markOptionalTableMissing]);
 
   const loadMasterData = useCallback(
-    async (keepSelectedId = '') => {
+    async () => {
       setIsLoadingMaster(true);
       setMasterError('');
       try {
         const rows = await fetchAllRows(MASTER_TABLE);
-        const sorted = sortByPaidDateDesc(rows);
-        setMasterRows(sorted);
-
-        if (sorted.length > 0) {
-          const targetId = keepSelectedId || selectedMasterIdRef.current;
-          const matched = targetId
-            ? sorted.find((r) => String(getFieldValue(r, MASTER_ID_KEYS, '')).trim() === targetId)
-            : null;
-          setSelectedMasterRow(matched || sorted[0]);
-        } else {
-          setSelectedMasterRow(null);
-        }
+        setMasterRows(sortByPaidDateDesc(rows));
       } catch (err) {
         setMasterError(err?.message || 'Failed to load sc_master');
       } finally {
@@ -1930,43 +1894,9 @@ function ServiceChargeContent({ currentUser = null }) {
     [fetchAllRows]
   );
 
-  const loadDetailData = useCallback(
-    async (masterId) => {
-      // Hanya hasil dari klik terakhir yang ditampilkan
-      detailRequestRef.current += 1;
-      const requestId = detailRequestRef.current;
-      const isLatest = () => requestId === detailRequestRef.current;
-      setDetailRows([]);
-      if (!masterId) {
-        setIsLoadingDetail(false);
-        return;
-      }
-      setIsLoadingDetail(true);
-      setDetailError('');
-      try {
-        const allPayments = await fetchAllRows(DETAIL_TABLE);
-        const filtered = allPayments.filter(
-          (r) => String(getFieldValue(r, DETAIL_MASTER_ID_KEYS, '')).trim() === String(masterId).trim()
-        );
-        const sorted = sortByPaidDateDesc(filtered);
-        if (isLatest()) setDetailRows(sorted);
-      } catch (err) {
-        if (isLatest()) setDetailError(err?.message || 'Failed to load service charge records');
-      } finally {
-        if (isLatest()) setIsLoadingDetail(false);
-      }
-    },
-    [fetchAllRows]
-  );
-
   useEffect(() => {
     loadMasterData();
   }, [loadMasterData]);
-
-  useEffect(() => {
-    loadDetailData(selectedMasterId);
-    setDetailPage(1);
-  }, [selectedMasterId, loadDetailData]);
 
   const alignPayloadToSchema = (payload, sampleRows = []) => {
     const sampleKeys = sampleRows.length > 0 ? Object.keys(sampleRows[0]) : [];
@@ -2112,8 +2042,7 @@ function ServiceChargeContent({ currentUser = null }) {
       setFeedbackMessage(
         `Service Charge Master (${finalMasterId}) created with ${eligibleEmployees.length} employee service charge records.`
       );
-      await loadMasterData(finalMasterId);
-      await loadDetailData(finalMasterId);
+      await loadMasterData();
     } catch (err) {
       setFeedbackMessage(err?.message || 'Failed to create service charge master and records.');
     } finally {
@@ -2158,12 +2087,11 @@ function ServiceChargeContent({ currentUser = null }) {
     });
   };
 
-  const openDetails = (row, isMaster) => {
-    if (isMaster) loadRelatedData(row);
+  const openDetails = (row) => {
+    loadRelatedData(row);
     csvRequestRef.current += 1;
     setCsvResult(null);
     setInspectError('');
-    setIsInspectingMaster(isMaster);
     setInspectedRow(row);
   };
 
@@ -2190,7 +2118,6 @@ function ServiceChargeContent({ currentUser = null }) {
       const updatedRow = { ...row, [statusColumn]: 'Approved' };
       const isSame = (r) => r && r[keyColumn] === row[keyColumn];
       setMasterRows((prev) => prev.map((r) => (isSame(r) ? updatedRow : r)));
-      setSelectedMasterRow((prev) => (isSame(prev) ? updatedRow : prev));
       setInspectedRow((prev) => (isSame(prev) ? updatedRow : prev));
       setFeedbackMessage(`Service Charge ${getFieldValue(row, MASTER_ID_KEYS, '')} approved.`);
     } catch (err) {
@@ -2259,98 +2186,66 @@ function ServiceChargeContent({ currentUser = null }) {
     setIsSaving(true);
     setFeedbackMessage('');
     try {
-      if (deleteTarget.type === 'master') {
-        const masterRow = deleteTarget.row;
-        // Jika kolom Service Charge ID ada tetapi kosong, jangan memakai 'id' agar data lain tidak ikut terhapus
-        const masterIdColumn = findColumnName(masterRow, DETAIL_MASTER_ID_KEYS) || 'id';
-        const targetMasterId = String(masterRow?.[masterIdColumn] ?? '').trim();
-        const isLinked = (r) => String(getFieldValue(r, DETAIL_MASTER_ID_KEYS, '')).trim() === targetMasterId;
-        const deletedCounts = { [DETAIL_TABLE]: 0, [PRORATE_TABLE]: 0 };
+      const masterRow = deleteTarget.row;
+      // Jika kolom Service Charge ID ada tetapi kosong, jangan memakai 'id' agar data lain tidak ikut terhapus
+      const masterIdColumn = findColumnName(masterRow, DETAIL_MASTER_ID_KEYS) || 'id';
+      const targetMasterId = String(masterRow?.[masterIdColumn] ?? '').trim();
+      const isLinked = (r) => String(getFieldValue(r, DETAIL_MASTER_ID_KEYS, '')).trim() === targetMasterId;
+      const deletedCounts = { [DETAIL_TABLE]: 0, [PRORATE_TABLE]: 0 };
 
-        if (targetMasterId) {
-          // Baca kedua tabel lebih dulu: jika salah satunya gagal, belum ada data yang terhapus
-          const childTables = [];
-          for (const tableName of [PRORATE_TABLE, DETAIL_TABLE]) {
-            let rows;
-            try {
-              rows = await fetchAllRows(tableName);
-            } catch (err) {
-              throw new Error(`Nothing was deleted. Could not read ${tableName}: ${err?.message || 'unknown error'}`);
-            }
-            const linkColumn = rows.length > 0 ? findColumnName(rows[0], DETAIL_MASTER_ID_KEYS) : '';
-            if (rows.length > 0 && !linkColumn) {
-              throw new Error(`Nothing was deleted. No Service Charge ID column found in ${tableName}.`);
-            }
-            childTables.push({ tableName, linkColumn, linked: rows.filter(isLinked) });
+      if (targetMasterId) {
+        // Baca kedua tabel lebih dulu: jika salah satunya gagal, belum ada data yang terhapus
+        const childTables = [];
+        for (const tableName of [PRORATE_TABLE, DETAIL_TABLE]) {
+          let rows;
+          try {
+            rows = await fetchAllRows(tableName);
+          } catch (err) {
+            throw new Error(`Nothing was deleted. Could not read ${tableName}: ${err?.message || 'unknown error'}`);
           }
-
-          for (const { tableName, linkColumn, linked } of childTables) {
-            if (linked.length === 0) continue;
-            for (const value of new Set(linked.map((r) => r[linkColumn]))) {
-              const { error } = await supabase.from(tableName).delete().eq(linkColumn, value);
-              if (error) throw new Error(`Failed to delete from ${tableName}: ${error.message}`);
-            }
-            // Supabase tidak memberi error jika RLS menolak hapus, jadi pastikan datanya benar-benar hilang
-            const remaining = (await fetchAllRows(tableName)).filter(isLinked).length;
-            if (remaining > 0) {
-              throw new Error(
-                `${remaining} records in ${tableName} could not be deleted (check the RLS delete policy). The master was kept.`
-              );
-            }
-            deletedCounts[tableName] = linked.length;
+          const linkColumn = rows.length > 0 ? findColumnName(rows[0], DETAIL_MASTER_ID_KEYS) : '';
+          if (rows.length > 0 && !linkColumn) {
+            throw new Error(`Nothing was deleted. No Service Charge ID column found in ${tableName}.`);
           }
+          childTables.push({ tableName, linkColumn, linked: rows.filter(isLinked) });
         }
 
-        const pkColumn = ['id', 'ID'].find((k) => masterRow?.[k] !== undefined && masterRow[k] !== null && masterRow[k] !== '');
-        if (!pkColumn && !targetMasterId) throw new Error('This record has no ID, so it cannot be deleted.');
-        const { error: masterDelErr } = await supabase
-          .from(MASTER_TABLE)
-          .delete()
-          .eq(pkColumn || masterIdColumn, masterRow[pkColumn || masterIdColumn]);
-        if (masterDelErr) throw masterDelErr;
-        setFeedbackMessage(
-          `Deleted Service Charge ${targetMasterId}, with ${deletedCounts[DETAIL_TABLE]} ${DETAIL_TABLE} and ${deletedCounts[PRORATE_TABLE]} ${PRORATE_TABLE} records.`
-        );
-        await loadMasterData('');
-      } else if (deleteTarget.type === 'detail') {
-        const rowId = deleteTarget.row?.id ?? deleteTarget.row?.ID;
-        const payId = getFieldValue(deleteTarget.row, PAYMENT_ID_KEYS, '');
-        if (rowId !== undefined && rowId !== null) {
-          const { error } = await supabase.from(DETAIL_TABLE).delete().eq('id', rowId);
-          if (error) throw error;
-        } else if (payId) {
-          const { error } = await supabase.from(DETAIL_TABLE).delete().eq(findColumnName(deleteTarget.row, PAYMENT_ID_KEYS), payId);
-          if (error) throw error;
+        for (const { tableName, linkColumn, linked } of childTables) {
+          if (linked.length === 0) continue;
+          for (const value of new Set(linked.map((r) => r[linkColumn]))) {
+            const { error } = await supabase.from(tableName).delete().eq(linkColumn, value);
+            if (error) throw new Error(`Failed to delete from ${tableName}: ${error.message}`);
+          }
+          // Supabase tidak memberi error jika RLS menolak hapus, jadi pastikan datanya benar-benar hilang
+          const remaining = (await fetchAllRows(tableName)).filter(isLinked).length;
+          if (remaining > 0) {
+            throw new Error(
+              `${remaining} records in ${tableName} could not be deleted (check the RLS delete policy). The master was kept.`
+            );
+          }
+          deletedCounts[tableName] = linked.length;
         }
-        setFeedbackMessage('Deleted service charge record.');
-        await loadDetailData(selectedMasterId);
       }
+
+      const pkColumn = ['id', 'ID'].find((k) => masterRow?.[k] !== undefined && masterRow[k] !== null && masterRow[k] !== '');
+      if (!pkColumn && !targetMasterId) throw new Error('This record has no ID, so it cannot be deleted.');
+      const { error: masterDelErr } = await supabase
+        .from(MASTER_TABLE)
+        .delete()
+        .eq(pkColumn || masterIdColumn, masterRow[pkColumn || masterIdColumn]);
+      if (masterDelErr) throw masterDelErr;
+      setFeedbackMessage(
+        `Deleted Service Charge ${targetMasterId}, with ${deletedCounts[DETAIL_TABLE]} ${DETAIL_TABLE} and ${deletedCounts[PRORATE_TABLE]} ${PRORATE_TABLE} records.`
+      );
+      await loadMasterData();
       setDeleteTarget(null);
     } catch (err) {
       setFeedbackMessage(err?.message || 'Failed to delete record.');
       setDeleteTarget(null);
-      loadDetailData(selectedMasterId);
     } finally {
       setIsSaving(false);
     }
   };
-
-  const detailColumns = useMemo(() => {
-    if (detailRows.length === 0) {
-      return [
-        'SC Payment ID',
-        'Service Charge ID',
-        'Date to be Paid in',
-        'Employee Name',
-        'Employee Email',
-        'Employee Status',
-        'Day Service Charge',
-        'Service Charge',
-      ];
-    }
-    const keys = Object.keys(detailRows[0]).filter((k) => k !== 'id' && k !== 'ID');
-    return keys.length > 0 ? keys : ['SC Payment ID', 'Employee Name', 'Service Charge'];
-  }, [detailRows]);
 
   const masterStatusOptions = useMemo(() => {
     const set = new Set();
@@ -2377,22 +2272,11 @@ function ServiceChargeContent({ currentUser = null }) {
     return Math.max(1, Math.ceil(filteredMasterRows.length / masterPageSize));
   }, [filteredMasterRows.length, masterPageSize]);
 
-  const detailTotalPages = useMemo(() => {
-    if (detailPageSize === 'ALL') return 1;
-    return Math.max(1, Math.ceil(detailRows.length / detailPageSize));
-  }, [detailRows.length, detailPageSize]);
-
   const paginatedMasterRows = useMemo(() => {
     if (masterPageSize === 'ALL') return filteredMasterRows;
     const start = (masterPage - 1) * masterPageSize;
     return filteredMasterRows.slice(start, start + masterPageSize);
   }, [filteredMasterRows, masterPage, masterPageSize]);
-
-  const paginatedDetailRows = useMemo(() => {
-    if (detailPageSize === 'ALL') return detailRows;
-    const start = (detailPage - 1) * detailPageSize;
-    return detailRows.slice(start, start + detailPageSize);
-  }, [detailRows, detailPage, detailPageSize]);
 
   return (
     <div className="p-3 sm:p-5 space-y-4 bg-slate-50 min-h-screen text-slate-800 tracking-[0.01em] leading-relaxed">
@@ -2401,61 +2285,14 @@ function ServiceChargeContent({ currentUser = null }) {
         <div>
           <h1 className="text-lg sm:text-xl font-bold text-slate-900 tracking-normal">Service Charge Management</h1>
           <p className="text-xs text-slate-500 tracking-[0.015em] leading-relaxed mt-0.5">
-            Select a row from{' '}
-            <span className="font-mono font-semibold text-slate-700 tracking-[0.04em] px-1">
-              {MASTER_TABLE}
-            </span>{' '}
-            to view matching{' '}
-            <span className="font-mono font-semibold text-slate-700 tracking-[0.04em] px-1">
-              Service Charge ID
-            </span>{' '}
-            records.
+            Click a row to view its details.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {/* Tombol switch tampilan Split / Stacked (icon saja) */}
-          <div
-            className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5"
-            role="group"
-            aria-label="Layout view switcher"
-          >
-            <button
-              type="button"
-              onClick={() => setViewMode('split')}
-              title="Split View"
-              aria-label="Split View"
-              className={`p-1.5 rounded-md transition ${
-                viewMode === 'split' ? 'bg-white text-blue-600 shadow-xs' : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <rect x="3" y="4" width="18" height="16" rx="2" />
-                <line x1="12" y1="4" x2="12" y2="20" />
-              </svg>
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('stacked')}
-              title="Stacked View"
-              aria-label="Stacked View"
-              className={`p-1.5 rounded-md transition ${
-                viewMode === 'stacked' ? 'bg-white text-blue-600 shadow-xs' : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <rect x="3" y="4" width="18" height="7" rx="1.5" />
-                <rect x="3" y="13" width="18" height="7" rx="1.5" />
-              </svg>
-            </button>
-          </div>
-
           <button
             type="button"
-            onClick={() => {
-              loadMasterData(selectedMasterId);
-              if (selectedMasterId) loadDetailData(selectedMasterId);
-            }}
+            onClick={() => loadMasterData()}
             className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition"
           >
             Refresh
@@ -2484,13 +2321,10 @@ function ServiceChargeContent({ currentUser = null }) {
         </div>
       )}
 
-      {/* Area Utama Dua Tabel */}
-      <div className={viewMode === 'split' ? 'grid grid-cols-1 lg:grid-cols-12 gap-4 items-start' : 'space-y-4'}>
-        {/* TABEL 1: sc_master */}
+      <div>
+        {/* Tabel sc_master */}
         <section
-          className={`${
-            viewMode === 'split' ? 'lg:col-span-5' : 'w-full'
-          } bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden flex flex-col`}
+          className="w-full bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden flex flex-col"
         >
           <div className="p-3.5 border-b border-slate-200 flex items-center justify-between gap-2">
             <div>
@@ -2566,14 +2400,15 @@ function ServiceChargeContent({ currentUser = null }) {
                 ) : (
                   paginatedMasterRows.map((row, idx) => {
                     const rowMasterId = String(getFieldValue(row, MASTER_ID_KEYS, '')).trim();
-                    const isSelected = Boolean(rowMasterId && rowMasterId === selectedMasterId);
                     return (
                       <tr
                         key={toSafePrimitiveText(row?.id ?? rowMasterId ?? idx, String(idx))}
-                        onClick={() => setSelectedMasterRow(row)}
-                        className={`cursor-pointer transition ${
-                          isSelected ? 'bg-blue-50/90 hover:bg-blue-100/70' : 'hover:bg-slate-50'
-                        }`}
+                        tabIndex={0}
+                        onClick={() => openDetails(row)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && e.target === e.currentTarget) openDetails(row);
+                        }}
+                        className="cursor-pointer transition hover:bg-blue-50 focus:outline-none focus-visible:bg-blue-50"
                       >
                         {MASTER_TABLE_COLUMNS.map((col) => (
                           <td
@@ -2604,17 +2439,7 @@ function ServiceChargeContent({ currentUser = null }) {
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              openDetails(row, true);
-                            }}
-                            className="mr-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold tracking-[0.02em] bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 transition"
-                          >
-                            Details
-                          </button>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setDeleteTarget({ type: 'master', row });
+                              setDeleteTarget({ row });
                             }}
                             className="px-2.5 py-1 rounded-md text-[11px] font-semibold tracking-[0.02em] bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 transition"
                           >
@@ -2673,151 +2498,6 @@ function ServiceChargeContent({ currentUser = null }) {
               </div>
             )}
           </div>
-        </section>
-
-        {/* TABEL 2: Detail sc_payment berdasarkan Service Charge ID yang dipilih */}
-        <section
-          className={`${
-            viewMode === 'split' ? 'lg:col-span-7' : 'w-full'
-          } bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden flex flex-col`}
-        >
-          <div className="p-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="text-sm sm:text-base font-bold text-slate-900 tracking-normal">Service Charge Payment</h2>
-              <p className="text-[11px] text-slate-500 tracking-[0.015em] flex flex-wrap items-center gap-1.5 mt-0.5">
-                <span>
-                  Filtered by <span className="font-semibold">Service Charge ID</span>:
-                </span>
-                <span className="font-mono font-semibold text-blue-700 bg-blue-50 border border-blue-200/80 px-2 py-0.5 rounded tracking-[0.06em]">
-                  {renderStrictChild(selectedMasterId, '-')}
-                </span>
-              </p>
-            </div>
-            <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[11px] font-semibold tracking-[0.02em]">
-              {renderStrictChild(detailRows.length, 0)} rows
-            </span>
-          </div>
-
-          {!selectedMasterId ? (
-            <div className="py-12 px-4 text-center text-xs sm:text-sm text-slate-400">
-              Select a service charge master row to view matching records.
-            </div>
-          ) : (
-            <>
-              {detailError && (
-                <div className="p-3 text-xs text-rose-700 bg-rose-50 border-b border-rose-200">
-                  {renderStrictChild(detailError, '')}
-                </div>
-              )}
-
-              <div className="overflow-auto max-h-[62vh] relative">
-                <table className="min-w-full text-left border-collapse text-xs tracking-[0.015em]">
-                  <thead className="bg-slate-100 text-slate-600 uppercase text-[11px] tracking-[0.05em] sticky top-0 z-10">
-                    <tr>
-                      {detailColumns.map((col) => (
-                        <th
-                          key={col}
-                          className="py-2.5 px-3 font-semibold border-b border-slate-200 whitespace-nowrap"
-                        >
-                          {renderStrictChild(col, '-')}
-                        </th>
-                      ))}
-                      <th className="py-2.5 px-3 font-semibold border-b border-slate-200 whitespace-nowrap text-right">
-                        Action
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {paginatedDetailRows.length === 0 ? (
-                      <tr>
-                        <td colSpan={detailColumns.length + 1} className="py-8 px-4 text-center text-slate-400">
-                          {isLoadingDetail ? 'Loading...' : 'No service charge records found for this Service Charge ID.'}
-                        </td>
-                      </tr>
-                    ) : (
-                      paginatedDetailRows.map((row, idx) => (
-                        <tr
-                          key={toSafePrimitiveText(row?.id ?? idx, String(idx))}
-                          onClick={() => openDetails(row, false)}
-                          className="cursor-pointer hover:bg-slate-50 transition"
-                        >
-                          {detailColumns.map((col) => {
-                            const isIdCol = isCodeOrIdColumn(col);
-                            return (
-                              <td
-                                key={col}
-                                className={`py-2.5 px-3 whitespace-nowrap text-slate-700 font-medium ${
-                                  isIdCol ? 'font-mono tracking-[0.05em]' : 'tracking-[0.015em]'
-                                }`}
-                              >
-                                {renderStrictChild(renderSafeCellContent(col, row), '-')}
-                              </td>
-                            );
-                          })}
-                          <td className="py-2.5 px-3 whitespace-nowrap text-right">
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setDeleteTarget({ type: 'detail', row });
-                              }}
-                              className="px-2.5 py-1 rounded-md text-[11px] font-semibold tracking-[0.02em] bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 transition"
-                            >
-                              Delete
-                            </button>
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-
-              <div className="p-2.5 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2 text-xs">
-                <label className="flex items-center gap-1.5 text-slate-600">
-                  <span>Rows:</span>
-                  <select
-                    value={detailPageSize}
-                    onChange={(e) => {
-                      const val = e.target.value === 'ALL' ? 'ALL' : Number(e.target.value);
-                      setDetailPageSize(val);
-                      setDetailPage(1);
-                    }}
-                    className="px-1.5 py-0.5 rounded border border-slate-300 bg-white text-xs"
-                  >
-                    <option value={25}>25</option>
-                    <option value={50}>50</option>
-                    <option value={100}>100</option>
-                    <option value="ALL">All</option>
-                  </select>
-                </label>
-
-                {detailPageSize !== 'ALL' && detailTotalPages > 1 && (
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      disabled={detailPage <= 1}
-                      onClick={() => setDetailPage((p) => Math.max(1, p - 1))}
-                      className="px-2.5 py-1 rounded border border-slate-300 bg-white disabled:opacity-40"
-                    >
-                      Prev
-                    </button>
-                    <span className="px-1.5 font-semibold">
-                      {renderStrictChild(detailPage, 1)} / {renderStrictChild(detailTotalPages, 1)}
-                    </span>
-                    <button
-                      type="button"
-                      disabled={detailPage >= detailTotalPages}
-                      onClick={() => setDetailPage((p) => Math.min(detailTotalPages, p + 1))}
-                      className="px-2.5 py-1 rounded border border-slate-300 bg-white disabled:opacity-40"
-                    >
-                      Next
-                    </button>
-                  </div>
-                )}
-              </div>
-            </>
-          )}
         </section>
       </div>
 
@@ -2919,29 +2599,25 @@ function ServiceChargeContent({ currentUser = null }) {
             <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
               <div className="flex flex-wrap items-center gap-2">
                 <h3 className="text-base font-bold text-slate-900">Record Details</h3>
-                {isInspectingMaster && (
-                  <>
-                    <StatusBadge statusValue={getFieldValue(inspectedRow, STATUS_KEYS, '-')} />
-                    {!isApprovedRow(inspectedRow) && (
-                      <button
-                        type="button"
-                        disabled={isSaving}
-                        onClick={() => handleApprove(inspectedRow)}
-                        className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold disabled:opacity-50"
-                      >
-                        {isSaving ? 'Saving...' : 'Approval'}
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      disabled={Boolean(csvResult?.isLoading)}
-                      onClick={() => handleDownloadCsv(inspectedRow)}
-                      className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold disabled:opacity-50"
-                    >
-                      {csvResult?.isLoading ? 'Preparing...' : 'Download CSV'}
-                    </button>
-                  </>
+                <StatusBadge statusValue={getFieldValue(inspectedRow, STATUS_KEYS, '-')} />
+                {!isApprovedRow(inspectedRow) && (
+                  <button
+                    type="button"
+                    disabled={isSaving}
+                    onClick={() => handleApprove(inspectedRow)}
+                    className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold disabled:opacity-50"
+                  >
+                    {isSaving ? 'Saving...' : 'Approval'}
+                  </button>
                 )}
+                <button
+                  type="button"
+                  disabled={Boolean(csvResult?.isLoading)}
+                  onClick={() => handleDownloadCsv(inspectedRow)}
+                  className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold disabled:opacity-50"
+                >
+                  {csvResult?.isLoading ? 'Preparing...' : 'Download CSV'}
+                </button>
               </div>
               <button
                 type="button"
@@ -2975,38 +2651,7 @@ function ServiceChargeContent({ currentUser = null }) {
             {inspectError && (
               <div className="px-5 py-2.5 text-xs text-rose-700 bg-rose-50 border-b border-rose-200">{inspectError}</div>
             )}
-            {isInspectingMaster ? (
-              <MasterDetails row={inspectedRow} related={relatedData} readDate={createPaidDateReader(masterRows)} />
-            ) : (
-              <div className="p-5 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                {Object.entries(inspectedRow)
-                  .filter(
-                    ([key, val]) =>
-                      !React.isValidElement(val) &&
-                      !isRawReactElementLike(val) &&
-                      key !== '$$typeof' &&
-                      key !== '_owner' &&
-                      key !== '_store' &&
-                      key !== '_self' &&
-                      key !== '_source'
-                  )
-                  .map(([key, val]) => {
-                    const safeDisplay = renderSafeModalValue(key, val);
-                    return (
-                      <div key={key} className="p-2.5 rounded-lg bg-slate-50 border border-slate-100">
-                        <div className="text-[11px] font-semibold text-slate-500">
-                          {renderStrictChild(key, '-')}
-                        </div>
-                        <div className="mt-0.5 font-medium text-slate-800 break-words">
-                          {React.isValidElement(safeDisplay)
-                            ? safeDisplay
-                            : renderStrictChild(safeDisplay, '-')}
-                        </div>
-                      </div>
-                    );
-                  })}
-              </div>
-            )}
+            <MasterDetails row={inspectedRow} related={relatedData} readDate={createPaidDateReader(masterRows)} />
           </div>
         </div>
       )}
@@ -3017,12 +2662,10 @@ function ServiceChargeContent({ currentUser = null }) {
           <div className="bg-white rounded-2xl border border-slate-200 shadow-xl w-full max-w-sm p-5 space-y-4 text-xs">
             <h3 className="text-base font-bold text-slate-900">Confirm Delete</h3>
             <p className="text-slate-600">
-              {deleteTarget.type === 'master'
-                ? `Delete Service Charge ${toSafePrimitiveText(
-                    getFieldValue(deleteTarget.row, MASTER_ID_KEYS, ''),
-                    ''
-                  )}? All ${DETAIL_TABLE} and ${PRORATE_TABLE} records with the same Service Charge ID will also be deleted. This cannot be undone.`
-                : 'Are you sure you want to delete this service charge record? This cannot be undone.'}
+              {`Delete Service Charge ${toSafePrimitiveText(
+                getFieldValue(deleteTarget.row, MASTER_ID_KEYS, ''),
+                ''
+              )}? All ${DETAIL_TABLE} and ${PRORATE_TABLE} records with the same Service Charge ID will also be deleted. This cannot be undone.`}
             </p>
             <div className="flex items-center justify-end gap-2 pt-2">
               <button
