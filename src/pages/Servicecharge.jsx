@@ -350,6 +350,30 @@ function createRestSupabaseClient(baseUrl) {
           return { data: Array.isArray(json) ? json : json ? [json] : [], error: null };
         }
 
+        if (state.mode === 'update') {
+          const params = new URLSearchParams();
+          state.filters.forEach((f) => {
+            params.set(f.column, `${f.op}.${f.value}`);
+          });
+          headers.Prefer = 'return=representation';
+          const url = `${cleanBase}/rest/v1/${encodeURIComponent(tableName)}?${params.toString()}`;
+          const res = await fetch(url, { method: 'PATCH', headers, body: JSON.stringify(state.payload) });
+          const text = await res.text();
+          let json = null;
+          try {
+            json = text ? JSON.parse(text) : null;
+          } catch {
+            json = null;
+          }
+          if (!res.ok) {
+            return {
+              data: null,
+              error: { message: json?.message || `HTTP ${res.status} (${res.statusText})`, status: res.status },
+            };
+          }
+          return { data: Array.isArray(json) ? json : [], error: null };
+        }
+
         if (state.mode === 'delete') {
           const params = new URLSearchParams();
           state.filters.forEach((f) => {
@@ -406,7 +430,7 @@ function createRestSupabaseClient(baseUrl) {
       },
       eq(column, value) {
         state.filters.push({ column, op: 'eq', value });
-        if (state.mode === 'delete') {
+        if (state.mode === 'delete' || state.mode === 'update') {
           return execute();
         }
         return builder;
@@ -414,6 +438,11 @@ function createRestSupabaseClient(baseUrl) {
       insert(rows) {
         state.mode = 'insert';
         state.payload = rows;
+        return builder;
+      },
+      update(values) {
+        state.mode = 'update';
+        state.payload = values;
         return builder;
       },
       delete() {
@@ -591,30 +620,249 @@ const MASTER_TABLE_COLUMNS = [
   { label: 'Year', keys: ['Year'] },
   { label: 'Revenue', keys: ['Revenue', 'Total Revenue'] },
   { label: 'Date To Be Paid In', keys: ['Date to be Paid in', 'Date to be Paid', 'Date to be Paid on'] },
+  { label: 'Status', keys: STATUS_KEYS },
 ];
 
 const PAID_DATE_KEYS = ['Date to be Paid in', 'Date to be Paid', 'Date to be Paid on'];
 
+// Membuat pembaca Date to be Paid in. Format 12/28/2026 hanya dipakai jika datanya membuktikan demikian,
+// selain itu dibaca dd/mm/yyyy.
+function createPaidDateReader(rows) {
+  const slashPattern = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})/;
+  const rawOf = (row) => String(getFieldValue(row, PAID_DATE_KEYS, '')).trim();
+  const parts = rows.map((row) => rawOf(row).match(slashPattern)).filter(Boolean);
+  const isMonthFirst = parts.some((m) => Number(m[2]) > 12) && !parts.some((m) => Number(m[1]) > 12);
+  return (row) => {
+    const raw = rawOf(row);
+    const iso = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (iso) return new Date(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3]));
+    const m = raw.match(slashPattern);
+    if (!m) return parseDateValue(raw);
+    const [day, month] = isMonthFirst ? [m[2], m[1]] : [m[1], m[2]];
+    return new Date(Number(m[3]), Number(month) - 1, Number(day));
+  };
+}
+
 // Mengurutkan berdasarkan Date to be Paid in (terbaru di atas) sebagai tanggal, bukan teks.
 // Baris tanpa tanggal tampil paling atas agar data baru tidak tersembunyi; jika sama, pakai Created On.
 function sortByPaidDateDesc(rows) {
-  const slashPattern = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})/;
-  const rawDates = rows.map((row) => String(getFieldValue(row, PAID_DATE_KEYS, '')).trim());
-  const parts = rawDates.map((raw) => raw.match(slashPattern));
-  // Format 12/28/2026 hanya dipakai jika datanya membuktikan demikian, selain itu dd/mm/yyyy
-  const isMonthFirst = parts.some((m) => m && Number(m[2]) > 12) && !parts.some((m) => m && Number(m[1]) > 12);
-  const toTime = (raw, m) => {
-    if (m) {
-      const [day, month] = isMonthFirst ? [m[2], m[1]] : [m[1], m[2]];
-      return new Date(Number(m[3]), Number(month) - 1, Number(day)).getTime();
-    }
-    const parsed = parseDateValue(raw);
-    return parsed ? parsed.getTime() : Number.MAX_SAFE_INTEGER;
-  };
+  const readDate = createPaidDateReader(rows);
   return rows
-    .map((row, i) => ({ row, paid: toTime(rawDates[i], parts[i]), created: getCreatedOnTimestamp(row) }))
+    .map((row) => {
+      const date = readDate(row);
+      return { row, paid: date ? date.getTime() : Number.MAX_SAFE_INTEGER, created: getCreatedOnTimestamp(row) };
+    })
     .sort((a, b) => b.paid - a.paid || b.created - a.created)
     .map((item) => item.row);
+}
+
+// Nilai tetap pada template Service Charge Official CSV
+const CSV_TEMPLATE = {
+  currency: 'IDR',
+  bankCity: 'Denpasar',
+  columnCount: 44,
+};
+
+// Tabel referensi bank ([BANK_UID].[NAMA SINGKAT] pada template); tabel pertama yang ditemukan dipakai
+const BANK_TABLE_NAMES = ['bank', 'banks', 'bank_list', 'bank_codes', 'bank_directory', 'master_bank'];
+const BANK_UID_KEYS = ['BANK_UID', 'Bank ID', 'UID', 'id'];
+const BANK_SHORT_NAME_KEYS = ['NAMA SINGKAT'];
+const BANK_CHOICE_KEYS = ['Bank Choice'];
+const BANK_CODE_KEYS = ['Bank Code'];
+const CSV_DESCRIPTION_KEYS = ['CSV Description Month Year'];
+
+const BANK_ACCOUNT_KEYS = [
+  'BANK ACC NUMBER FORMATTED',
+  'Bank Account Number',
+  'Bank Account No',
+  'Bank Account No.',
+  'Bank Account',
+  'Account Number',
+  'Account No',
+  'Account No.',
+  'No Rekening',
+  'No. Rekening',
+  'Nomor Rekening',
+  'Rekening',
+];
+const ACCOUNT_NAME_KEYS = [
+  'Bank Account Name',
+  'Bank Account Holder',
+  'Account Holder Name',
+  'Account Holder',
+  'Account Name',
+  'Nama Rekening',
+];
+const EMAIL_KEYS = ['Employee Email', 'Email', 'Employee work email', 'work_email'];
+const EMPLOYEE_NAME_KEYS = ['Employee Name', 'Name', 'full_name'];
+const PAYMENT_AMOUNT_KEYS = ['Amount'];
+const COMPANY_TABLE = 'company';
+const COMPANY_MATCH_KEYS = [...COMPANY_KEYS, 'Name', 'id'];
+const BANK_PAYROLL_KEYS = ['Bank Payroll'];
+const MONTH_NAMES = [
+  'JANUARY', 'FEBRUARY', 'MARCH', 'APRIL', 'MAY', 'JUNE',
+  'JULY', 'AUGUST', 'SEPTEMBER', 'OCTOBER', 'NOVEMBER', 'DECEMBER',
+];
+
+// Membaca Month berupa angka (12) maupun nama (December / Dec); hasil 0-11, atau -1 jika tidak dikenali
+function getMonthIndex(row) {
+  const value = String(getFieldValue(row, ['Month'], '')).trim();
+  if (/^\d+$/.test(value)) return Number(value) >= 1 && Number(value) <= 12 ? Number(value) - 1 : -1;
+  return value.length >= 3 ? MONTH_NAMES.findIndex((m) => m.startsWith(value.toUpperCase().slice(0, 3))) : -1;
+}
+
+function getYearText(row) {
+  return String(getFieldValue(row, ['Year'], '')).trim();
+}
+
+// Baris company milik user yang login: INDEX(SELECT(company[...], Company = User login company), 1)
+function findUserCompanyRow(companyRows, userCompany) {
+  const target = String(userCompany || '').trim().toLowerCase();
+  if (!target) return null;
+  return (
+    companyRows.find((row) =>
+      COMPANY_MATCH_KEYS.some((key) => String(row?.[findColumnName(row, [key])] ?? '').trim().toLowerCase() === target)
+    ) || null
+  );
+}
+
+// Menyusun CSV sesuai template Service Charge Official: semua baris sc_payment ikut ditulis,
+// dan data yang kurang ditandai lewat peringatan
+function buildPaymentCsv({ masterRow, paymentRows, employeeRows, bankRows, companyRows, userCompany, today }) {
+  const text = (row, keys) => String(getFieldValue(row, keys, '')).trim();
+  const toCsvField = (value) => {
+    const str = String(value).replace(/[\r\n]+/g, ' ').trim();
+    return /[",]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
+  };
+
+  const byEmail = new Map();
+  employeeRows.forEach((emp) => {
+    const email = text(emp, EMAIL_KEYS).toLowerCase();
+    if (email) byEmail.set(email, emp);
+  });
+  const bankByUid = new Map();
+  bankRows.forEach((bank) => {
+    const uid = text(bank, BANK_UID_KEYS).toLowerCase();
+    if (uid) bankByUid.set(uid, bank);
+  });
+
+  // [CSV Description Month Year], atau disusun dari Month dan Year jika kolomnya tidak ada
+  const describeMonthYear = (row) => {
+    const monthIndex = getMonthIndex(row);
+    const year = getYearText(row);
+    return MONTH_NAMES[monthIndex] && year ? `${MONTH_NAMES[monthIndex]} ${year.slice(-2)}` : '';
+  };
+
+  const problems = {
+    'No matching employee in employee_directory': [],
+    'Missing or invalid bank account number': [],
+    'Missing Bank Account Name': [],
+    'Missing Bank Choice': [],
+    'Missing Bank Code': [],
+    'Missing bank short name (NAMA SINGKAT)': [],
+    'Missing month and year in the description': [],
+    'Amount is 0 or empty': [],
+  };
+  const seen = new Map();
+  const lines = [];
+  let total = 0;
+
+  paymentRows.forEach((payment) => {
+    const email = text(payment, EMAIL_KEYS);
+    const employee = byEmail.get(email.toLowerCase());
+    const pick = (keys) => text(employee, keys) || text(payment, keys);
+    const accountName = pick(ACCOUNT_NAME_KEYS);
+    const label = accountName || pick(EMPLOYEE_NAME_KEYS) || email || 'Unnamed employee';
+    const account = pick(BANK_ACCOUNT_KEYS).replace(/[\s'-]/g, '');
+    const amount = Math.round(parseNumericFlexible(getFieldValue(payment, PAYMENT_AMOUNT_KEYS, 0), 0));
+    const bankChoice = pick(BANK_CHOICE_KEYS);
+    const bankCode = pick(BANK_CODE_KEYS).replace(/,/g, '');
+    const bank = bankByUid.get(pick(['BANK_UID']).toLowerCase());
+    const bankShortName = text(bank, BANK_SHORT_NAME_KEYS) || pick(BANK_SHORT_NAME_KEYS);
+    const monthYear =
+      text(payment, CSV_DESCRIPTION_KEYS) || describeMonthYear(payment) || describeMonthYear(masterRow);
+
+    if (!employee) {
+      problems['No matching employee in employee_directory'].push(label);
+    } else {
+      if (!/^\d+$/.test(account)) problems['Missing or invalid bank account number'].push(label);
+      if (!accountName) problems['Missing Bank Account Name'].push(label);
+      if (!bankChoice) problems['Missing Bank Choice'].push(label);
+      if (!bankCode) problems['Missing Bank Code'].push(label);
+      if (!bankShortName) problems['Missing bank short name (NAMA SINGKAT)'].push(label);
+    }
+    if (!monthYear) problems['Missing month and year in the description'].push(label);
+    if (!(amount > 0)) problems['Amount is 0 or empty'].push(label);
+
+    if (account) seen.set(account, [...(seen.get(account) || []), label]);
+    total += amount;
+    const cols = new Array(CSV_TEMPLATE.columnCount).fill('');
+    cols[0] = account;
+    cols[1] = accountName;
+    cols[5] = CSV_TEMPLATE.currency;
+    cols[6] = amount;
+    cols[7] = `SERVICE CHARGE ${monthYear}`;
+    cols[9] = bankChoice;
+    cols[10] = bankCode;
+    cols[11] = bankShortName;
+    cols[12] = CSV_TEMPLATE.bankCity;
+    cols[16] = 'Y';
+    cols[17] = email;
+    cols[38] = 'OUR';
+    cols[39] = '1';
+    cols[40] = 'E';
+    lines.push(cols.map(toCsvField).join(','));
+  });
+
+  const warnings = Object.entries(problems)
+    .filter(([, names]) => names.length > 0)
+    .map(([title, names]) => `${title} (${names.length}): ${names.join('; ')}.`);
+  const duplicates = [...seen.values()].filter((names) => names.length > 1);
+  if (duplicates.length > 0) {
+    warnings.unshift(
+      `Possible double payment: ${duplicates.length} bank accounts appear more than once (${duplicates
+        .map((names) => `${names[0]} x${names.length}`)
+        .join('; ')}).`
+    );
+  }
+
+  // Data dipilih berdasarkan Year dan Month, jadi tandai jika ada data dari Service Charge ID lain
+  const masterId = text(masterRow, MASTER_ID_KEYS);
+  const fromOthers = paymentRows.filter((r) => text(r, DETAIL_MASTER_ID_KEYS) !== masterId);
+  if (fromOthers.length > 0) {
+    const otherTotal = fromOthers.reduce(
+      (sum, r) => sum + Math.round(parseNumericFlexible(getFieldValue(r, PAYMENT_AMOUNT_KEYS, 0), 0)),
+      0
+    );
+    warnings.unshift(
+      `${fromOthers.length} payments (${formatCellValue('amount', otherTotal)}) have the same Month and Year but a different Service Charge ID.`
+    );
+  }
+  if (lines.length === 0) warnings.unshift(`No ${DETAIL_TABLE} records found for this Month and Year.`);
+
+  const companyRow = findUserCompanyRow(companyRows, userCompany);
+  const debitAccount = text(companyRow, BANK_PAYROLL_KEYS).replace(/[\s'-]/g, '');
+  if (!userCompany) {
+    warnings.unshift('Debit account is blank: the company of the logged-in user was not found.');
+  } else if (!companyRow) {
+    warnings.unshift(`Debit account is blank: "${userCompany}" was not found in the ${COMPANY_TABLE} table.`);
+  } else if (!/^\d+$/.test(debitAccount)) {
+    warnings.unshift(`Bank Payroll for "${userCompany}" is empty or is not an account number.`);
+  }
+
+  const pad2 = (n) => String(n).padStart(2, '0');
+  const header = new Array(CSV_TEMPLATE.columnCount).fill(' ');
+  header[0] = 'P';
+  header[1] = `${today.getFullYear()}${pad2(today.getMonth() + 1)}${pad2(today.getDate())}`;
+  header[2] = toCsvField(debitAccount);
+  header[3] = lines.length;
+  header[4] = total;
+  header[CSV_TEMPLATE.columnCount - 1] = '';
+  return { csv: `${[header.join(','), ...lines].join('\n')}\n`, count: lines.length, total, warnings };
+}
+
+function isApprovedRow(row) {
+  return String(getFieldValue(row, STATUS_KEYS, '')).trim().toLowerCase() === 'approved';
 }
 
 function getDaysInMonth(year, monthIndex0) {
@@ -672,8 +920,9 @@ function StatusBadge({ statusValue }) {
   let badgeClass = 'bg-slate-100 text-slate-700 border-slate-200';
   if (lower.includes('paid') || lower.includes('approved') || lower === 'active') {
     badgeClass = 'bg-emerald-50 text-emerald-700 border-emerald-200';
+  } else if (lower.includes('pending')) {
+    badgeClass = 'bg-orange-50 text-orange-700 border-orange-200';
   } else if (
-    lower.includes('pending') ||
     lower.includes('draft') ||
     lower.includes('off-boarding') ||
     lower.includes('off boarding')
@@ -1146,6 +1395,10 @@ function ServiceChargeContent({ currentUser = null }) {
 
   const [isAddMasterOpen, setIsAddMasterOpen] = useState(false);
   const [inspectedRow, setInspectedRow] = useState(null);
+  const [isInspectingMaster, setIsInspectingMaster] = useState(false);
+  const [inspectError, setInspectError] = useState('');
+  const [csvPreview, setCsvPreview] = useState(null);
+  const csvRequestRef = React.useRef(0);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const missingOptionalTablesRef = React.useRef(
     (() => {
@@ -1463,6 +1716,7 @@ function ServiceChargeContent({ currentUser = null }) {
           [detailMasterIdColumn]: finalMasterId,
           ...(paymentIdColumn ? { [paymentIdColumn]: generateUniqueId('SCP') } : {}),
           ...computed,
+          Amount: computed['Service Charge'],
           'Created On': createdAtNow,
         };
         const insertedPayment = await insertWithColumnFallback(DETAIL_TABLE, detailPayload, paymentSample);
@@ -1480,6 +1734,97 @@ function ServiceChargeContent({ currentUser = null }) {
     } finally {
       setIsSaving(false);
     }
+  };
+
+  // Menutup modal saat area di luar kotak diklik. Klik harus dimulai di luar kotak,
+  // agar menyeleksi teks lalu melepas mouse di luar tidak ikut menutup modal
+  const outsidePressRef = React.useRef(false);
+  const closeOnOutsideClick = (onClose) => ({
+    onMouseDown: (e) => {
+      outsidePressRef.current = e.target === e.currentTarget;
+    },
+    onClick: (e) => {
+      if (outsidePressRef.current && e.target === e.currentTarget) onClose();
+    },
+  });
+
+  const openDetails = (row, isMaster) => {
+    setInspectError('');
+    setIsInspectingMaster(isMaster);
+    setInspectedRow(row);
+  };
+
+  const handleApprove = async (row) => {
+    if (isSaving) return;
+    setIsSaving(true);
+    setFeedbackMessage('');
+    setInspectError('');
+    try {
+      const statusColumn = findColumnName(row, STATUS_KEYS);
+      if (!statusColumn) throw new Error(`No status column found in ${MASTER_TABLE}.`);
+      const hasValue = (k) => row?.[k] !== undefined && row[k] !== null && String(row[k]).trim() !== '';
+      const keyColumn = ['id', 'ID', findColumnName(row, DETAIL_MASTER_ID_KEYS)].find((k) => k && hasValue(k));
+      if (!keyColumn) throw new Error('This record has no ID, so it cannot be approved.');
+
+      const { data, error } = await supabase
+        .from(MASTER_TABLE)
+        .update({ [statusColumn]: 'Approved' })
+        .eq(keyColumn, row[keyColumn]);
+      if (error) throw error;
+      // Supabase tidak memberi error jika RLS menolak update, hanya mengembalikan 0 baris
+      if (data.length === 0) throw new Error('Status was not changed (check the RLS update policy).');
+
+      const updatedRow = { ...row, [statusColumn]: 'Approved' };
+      const isSame = (r) => r && r[keyColumn] === row[keyColumn];
+      setMasterRows((prev) => prev.map((r) => (isSame(r) ? updatedRow : r)));
+      setSelectedMasterRow((prev) => (isSame(prev) ? updatedRow : prev));
+      setInspectedRow((prev) => (isSame(prev) ? updatedRow : prev));
+      setFeedbackMessage(`Service Charge ${getFieldValue(row, MASTER_ID_KEYS, '')} approved.`);
+    } catch (err) {
+      const message = err?.message || 'Failed to approve.';
+      setFeedbackMessage(message);
+      setInspectError(message);
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handlePreviewCsv = async (row) => {
+    csvRequestRef.current += 1;
+    const requestId = csvRequestRef.current;
+    const show = (value) => {
+      if (requestId === csvRequestRef.current) setCsvPreview(value);
+    };
+    setCsvPreview({ isLoading: true });
+    try {
+      const monthIndex = getMonthIndex(row);
+      const year = getYearText(row);
+      if (monthIndex < 0 || !year) throw new Error('Month or Year is empty on this record.');
+      const [payments, employees, banks, companies] = await Promise.all([
+        fetchAllRows(DETAIL_TABLE),
+        fetchAllRows(EMPLOYEE_TABLE),
+        safeFetchOptionalTable(BANK_TABLE_NAMES),
+        safeFetchOptionalTable([COMPANY_TABLE]),
+      ]);
+      show(
+        buildPaymentCsv({
+          masterRow: row,
+          paymentRows: payments.filter((r) => getMonthIndex(r) === monthIndex && getYearText(r) === year),
+          employeeRows: employees,
+          bankRows: banks,
+          companyRows: companies,
+          userCompany: getLoggedInUserCompany(currentUser),
+          today: new Date(),
+        })
+      );
+    } catch (err) {
+      show({ error: err?.message || 'Failed to build the CSV preview.' });
+    }
+  };
+
+  const closeCsvPreview = () => {
+    csvRequestRef.current += 1;
+    setCsvPreview(null);
   };
 
   const handleConfirmDelete = async () => {
@@ -1835,11 +2180,24 @@ function ServiceChargeContent({ currentUser = null }) {
                           </td>
                         ))}
                         <td className="py-2.5 px-3 whitespace-nowrap text-right">
+                          {!isApprovedRow(row) && (
+                            <button
+                              type="button"
+                              disabled={isSaving}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleApprove(row);
+                              }}
+                              className="mr-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold tracking-[0.02em] bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200 transition disabled:opacity-50"
+                            >
+                              Approve
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              setInspectedRow(row);
+                              openDetails(row, true);
                             }}
                             className="mr-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold tracking-[0.02em] bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 transition"
                           >
@@ -2001,7 +2359,7 @@ function ServiceChargeContent({ currentUser = null }) {
                       paginatedDetailRows.map((row, idx) => (
                         <tr
                           key={toSafePrimitiveText(row?.id ?? idx, String(idx))}
-                          onClick={() => setInspectedRow(row)}
+                          onClick={() => openDetails(row, false)}
                           className="cursor-pointer hover:bg-slate-50 transition"
                         >
                           {detailColumns.map((col) => {
@@ -2177,10 +2535,34 @@ function ServiceChargeContent({ currentUser = null }) {
 
       {/* Modal Detail Baris */}
       {inspectedRow && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" {...closeOnOutsideClick(() => setInspectedRow(null))}>
           <div className="bg-white rounded-2xl border border-slate-200 shadow-xl w-full max-w-2xl max-h-[85vh] flex flex-col overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-              <h3 className="text-base font-bold text-slate-900">Record Details</h3>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-base font-bold text-slate-900">Record Details</h3>
+                {isInspectingMaster && (
+                  <>
+                    <StatusBadge statusValue={getFieldValue(inspectedRow, STATUS_KEYS, '-')} />
+                    {!isApprovedRow(inspectedRow) && (
+                      <button
+                        type="button"
+                        disabled={isSaving}
+                        onClick={() => handleApprove(inspectedRow)}
+                        className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold disabled:opacity-50"
+                      >
+                        {isSaving ? 'Saving...' : 'Approval'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handlePreviewCsv(inspectedRow)}
+                      className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold"
+                    >
+                      Preview CSV
+                    </button>
+                  </>
+                )}
+              </div>
               <button
                 type="button"
                 onClick={() => setInspectedRow(null)}
@@ -2189,10 +2571,14 @@ function ServiceChargeContent({ currentUser = null }) {
                 ✕
               </button>
             </div>
+            {inspectError && (
+              <div className="px-5 py-2.5 text-xs text-rose-700 bg-rose-50 border-b border-rose-200">{inspectError}</div>
+            )}
             <div className="p-5 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
               {Object.entries(inspectedRow)
                 .filter(
                   ([key, val]) =>
+                    !(isInspectingMaster && key === findColumnName(inspectedRow, STATUS_KEYS)) &&
                     !React.isValidElement(val) &&
                     !isRawReactElementLike(val) &&
                     key !== '$$typeof' &&
@@ -2216,6 +2602,49 @@ function ServiceChargeContent({ currentUser = null }) {
                     </div>
                   );
                 })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Preview CSV */}
+      {csvPreview && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" {...closeOnOutsideClick(closeCsvPreview)}>
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xl w-full max-w-5xl max-h-[85vh] flex flex-col overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900">Preview CSV</h3>
+              <button
+                type="button"
+                aria-label="Close CSV preview"
+                onClick={closeCsvPreview}
+                className="text-slate-400 hover:text-slate-700 font-bold"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="p-5 overflow-y-auto space-y-3 text-xs">
+              {csvPreview.isLoading && <div className="py-8 text-center text-slate-400">Loading...</div>}
+              {csvPreview.error && (
+                <div className="p-3 rounded-lg text-rose-700 bg-rose-50 border border-rose-200">{csvPreview.error}</div>
+              )}
+              {csvPreview.csv && (
+                <>
+                  <div className="font-semibold text-slate-700">
+                    {csvPreview.count} payments, total {formatCellValue('amount', csvPreview.total)}
+                  </div>
+                  {csvPreview.warnings.map((warning) => (
+                    <div
+                      key={warning}
+                      className="p-3 rounded-lg text-orange-800 bg-orange-50 border border-orange-200 break-words"
+                    >
+                      {warning}
+                    </div>
+                  ))}
+                  <pre className="p-3 rounded-lg bg-slate-50 border border-slate-200 font-mono text-[11px] leading-relaxed text-slate-800 overflow-x-auto whitespace-pre">
+                    {csvPreview.csv}
+                  </pre>
+                </>
+              )}
             </div>
           </div>
         </div>
