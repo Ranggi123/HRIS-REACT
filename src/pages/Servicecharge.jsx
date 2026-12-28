@@ -11,42 +11,34 @@ const EMPLOYEE_TABLE = 'employee_directory';
 
 const MASTER_ID_KEYS = [
   'SC Master ID',
+  'Service Charge Master ID',
   'sc_master_id',
-  'Service Charge Master ID',
   'service_charge_master_id',
+  'scmasterid',
+  'servicechargemasterid',
+  'Master ID',
+  'master_id',
   'Payrol Master ID',
-  'Service Charge Master ID',
+  'Payroll Master ID',
   'payrol_master_id',
   'payroll_master_id',
-  'payrolmasterid',
-  'payrollmasterid',
-  'master_id',
   'id',
 ];
 
-// Kolom penghubung di sc_payment. 'id' dikecualikan karena itu primary key milik sc_payment sendiri
-const DETAIL_MASTER_ID_KEYS = MASTER_ID_KEYS.filter((k) => k !== 'id');
-
-const PAYMENT_ID_KEYS = [
+const DETAIL_ID_KEYS = [
+  'sc payment id',
   'SC Payment ID',
   'sc_payment_id',
   'Service Charge Payment ID',
   'service_charge_payment_id',
+  'Payment ID',
+  'payment_id',
+  'SC ID',
+  'sc_id',
   'payroll id',
+  'Payroll ID',
   'payroll_id',
 ];
-
-const normalizeColumnName = (name) => String(name || '').toLowerCase().replace(/[\s_-]/g, '');
-
-// Mencari nama kolom aktual pada sebuah baris berdasarkan daftar kandidat nama
-function findColumnName(row, keys) {
-  const rowKeys = Object.keys(row || {});
-  for (const key of keys) {
-    const matched = rowKeys.find((k) => normalizeColumnName(k) === normalizeColumnName(key));
-    if (matched) return matched;
-  }
-  return '';
-}
 
 const STATUS_KEYS = ['status', 'Status', 'STATUS', 'Employee Status', 'employee_status'];
 const COMPANY_KEYS = [
@@ -60,6 +52,23 @@ const COMPANY_KEYS = [
   'Company Name',
   'company_name',
 ];
+
+// Mendeteksi nama kolom aktual dari sample baris tabel agar selaras dengan skema database
+function resolveColumnName(sampleRows = [], candidateKeys = [], fallbackKey = '') {
+  if (!Array.isArray(sampleRows) || sampleRows.length === 0) return fallbackKey;
+  const rowKeys = Object.keys(sampleRows[0] || {}).filter(
+    (k) => k.toLowerCase() !== 'id'
+  );
+  for (const key of candidateKeys) {
+    if (key.toLowerCase() === 'id') continue;
+    const exact = rowKeys.find((rk) => rk === key);
+    if (exact) return exact;
+    const norm = key.toLowerCase().replace(/[\s_-]/g, '');
+    const fuzzy = rowKeys.find((rk) => rk.toLowerCase().replace(/[\s_-]/g, '') === norm);
+    if (fuzzy) return fuzzy;
+  }
+  return fallbackKey;
+}
 
 // Mengambil data company milik user yang sedang login dari props atau localStorage (hris_session_data)
 function getLoggedInUserCompany(propUser) {
@@ -101,33 +110,45 @@ function parseDateValue(val) {
   return null;
 }
 
-  const formatCellValue = (key, value) => {
-    if (value === null || value === undefined || value === '') return '-';
-    if (typeof value === 'object') {
-      if (React.isValidElement(value)) {
-        return '-';
-      }
-      if (
-        Object.prototype.hasOwnProperty.call(value, '$$typeof') ||
-        Object.prototype.hasOwnProperty.call(value, 'type') ||
-        Object.prototype.hasOwnProperty.call(value, 'props')
-      ) {
-        return '-';
-      }
-      try {
-        return JSON.stringify(value);
-      } catch {
-        return '-';
-      }
+const formatCellValue = (key, value) => {
+  if (value === null || value === undefined || value === '') return '-';
+  if (typeof value === 'object') {
+    if (React.isValidElement(value)) {
+      return '-';
     }
-    const lowerKey = String(key || '').toLowerCase();
-    const num = Number(value);
-    const isCurrencyKey =
-      !lowerKey.startsWith('day') &&
-      !lowerKey.startsWith('eligible') &&
-      (lowerKey.includes('salary') ||
+    if (
+      Object.prototype.hasOwnProperty.call(value, '$$typeof') ||
+      Object.prototype.hasOwnProperty.call(value, 'type') ||
+      Object.prototype.hasOwnProperty.call(value, 'props')
+    ) {
+      return '-';
+    }
+    try {
+      return JSON.stringify(value);
+    } catch {
+      return '-';
+    }
+  }
+  const lowerKey = String(key || '').toLowerCase();
+  const num = Number(value);
+  const isNonCurrencyField =
+    lowerKey.includes('id') ||
+    lowerKey.includes('code') ||
+    lowerKey.includes('day') ||
+    lowerKey.includes('eligible') ||
+    lowerKey.includes('point') ||
+    lowerKey.includes('month') ||
+    lowerKey.includes('year');
+
+  const isCurrencyKey =
+    !isNonCurrencyField &&
+    (lowerKey.includes('salary') ||
       lowerKey.includes('allowance') ||
       lowerKey.includes('charge') ||
+      lowerKey.includes('amount') ||
+      lowerKey.includes('pool') ||
+      lowerKey.includes('payment') ||
+      lowerKey.includes('total sc') ||
       lowerKey.includes('jht') ||
       lowerKey.includes('jp') ||
       lowerKey.includes('bpjs') ||
@@ -137,20 +158,19 @@ function parseDateValue(val) {
       lowerKey.includes('gross') ||
       lowerKey.includes('bruto') ||
       lowerKey.includes('take home') ||
-      lowerKey.includes('amount') ||
-      lowerKey.includes('total payroll'));
+      lowerKey.includes('net'));
 
-    if (isCurrencyKey && !Number.isNaN(num) && String(value).trim() !== '') {
-      return new Intl.NumberFormat('en-US', {
-        style: 'currency',
-        currency: 'IDR',
-        maximumFractionDigits: 0,
-      }).format(num);
-    }
-    return String(value);
-  };
+  if (isCurrencyKey && !Number.isNaN(num) && String(value).trim() !== '') {
+    return new Intl.NumberFormat('en-US', {
+      style: 'currency',
+      currency: 'IDR',
+      maximumFractionDigits: 0,
+    }).format(num);
+  }
+  return String(value);
+};
 
-  // Helper untuk mengecek apakah kolom merupakan kode/ID agar diberi spasi antar karakter yang nyaman dibaca
+// Helper untuk mengecek apakah kolom merupakan kode/ID agar diberi spasi antar karakter yang nyaman dibaca
 const isCodeOrIdColumn = (colName) => {
   const c = String(colName || '').toLowerCase();
   return c.includes('id') || c.includes('code') || c.includes('email');
@@ -594,20 +614,15 @@ function parseNumericFlexible(val, fallback = 0) {
   let str = String(val).trim();
   if (!str) return fallback;
 
-  // Hilangkan label mata uang atau spasi
   str = str.replace(/idr|rp|\s+/gi, '');
 
-  // Jika ada koma dan titik, tentukan separator desimal vs ribuan
   if (str.includes(',') && str.includes('.')) {
     if (str.lastIndexOf('.') > str.lastIndexOf(',')) {
-      // Format US: 1,000,000.50
       str = str.replace(/,/g, '');
     } else {
-      // Format ID: 1.000.000,50
       str = str.replace(/\./g, '').replace(',', '.');
     }
   } else if (str.includes('.')) {
-    // Jika titik dipakai sebagai pemisah ribuan seperti 5.000.000 atau 10.500
     const parts = str.split('.');
     if (parts.length > 2 || (parts.length === 2 && parts[1].length === 3)) {
       str = parts.join('');
@@ -658,34 +673,22 @@ function StatusBadge({ statusValue }) {
   );
 }
 
-// Menghitung seluruh komponen gaji, tunjangan, BPJS, PPh 21/TER, THR, Service Charge, dan Take Home Pay
-function computeServiceChargeForEmployee(emp, masterDateStr, monthNum, yearNum, lookupTables) {
-  const {
-    bpjsRows = [],
-    thrDatesRows = [],
-    thrPaymentsRows = [],
-    serviceChargeRows = [],
-    incomeTaxRows = [],
-  } = lookupTables;
+// Menghitung komponen Service Charge dan data karyawan terkait untuk diselaraskan ke tabel sc_payment
+function computeServiceChargeForEmployee(emp, masterDateStr, monthNum, yearNum, lookupTables = {}) {
+  const { serviceChargeRows = [] } = lookupTables;
 
   const empEmail = String(getFieldValue(emp, ['email', 'Email', 'Employee work email', 'work_email'], '')).trim();
   const empId = String(getFieldValue(emp, ['employee id', 'employee_id', 'Employee ID', 'id'], '')).trim();
   const empName = String(getFieldValue(emp, ['name', 'Name', 'full_name', 'fullname'], '')).trim();
   const empStatus = String(getFieldValue(emp, ['status', 'Status'], 'Active')).trim();
-  const empType = String(getFieldValue(emp, ['Employee Type', 'employee_type', 'type'], '')).trim();
-  const nationality = String(getFieldValue(emp, ['Nationality', 'nationality'], 'Indonesian')).trim();
-  const religion = String(getFieldValue(emp, ['Religion', 'religion'], '')).trim();
   const jobGrade = String(getFieldValue(emp, ['Job Grade', 'job_grade'], '')).trim();
-  const eligibleServiceCharge = getFieldValue(emp, ['Eligible for Service Charge?', 'eligible_for_service_charge'], '');
-  const bpjsTkStatus = String(
-    getFieldValue(emp, ['BPJS Ketenagakerjaan Status', 'bpjs_ketenagakerjaan_status', 'bpjs_tk_status'], '')
-  ).trim();
-  const bpjsKesStatus = String(
-    getFieldValue(emp, ['BPJS Kesehatan Status', 'bpjs_kesehatan_status', 'bpjs_kes_status'], '')
-  ).trim();
-  const terCategory = String(getFieldValue(emp, ['TER', 'ter', 'TER Category', 'Jenis TER'], '')).trim();
-  const rawTaxAllowanceFlag = String(getFieldValue(emp, ['Tax Allowance?', 'tax_allowance', 'Tax Allowance'], '')).trim().toLowerCase();
-  const taxAllowanceFlag = rawTaxAllowanceFlag === 'true' || rawTaxAllowanceFlag === 'yes' || rawTaxAllowanceFlag === '1';
+  const department = String(getFieldValue(emp, ['Department', 'department'], '')).trim();
+  const position = String(getFieldValue(emp, ['Job Title', 'job_title', 'Position', 'position'], '')).trim();
+  const eligibleServiceCharge = getFieldValue(
+    emp,
+    ['Eligible for Service Charge?', 'eligible_for_service_charge'],
+    ''
+  );
 
   const joinDate = parseDateValue(getFieldValue(emp, ['Join Date', 'join_date', 'joindate'], ''));
   const lastWorkingDate = parseDateValue(getFieldValue(emp, ['Last Working Date', 'last_working_date'], ''));
@@ -700,141 +703,10 @@ function computeServiceChargeForEmployee(emp, masterDateStr, monthNum, yearNum, 
     : joinDate
       ? Math.max(0, (yearNum - joinDate.getFullYear()) * 12 + (monthNum - (joinDate.getMonth() + 1)))
       : 1;
-  const daysWorked1stMonth = parseNumericFlexible(
-    getFieldValue(emp, ['No of days worked on 1st Month', 'no_of_days_worked_on_1st_month'], 0),
-    0
-  );
 
-  const rawBasicSalaryField = getFieldValue(emp, ['Basic Salary', 'basic_salary'], '');
-  const isBasicSalaryBlank =
-    rawBasicSalaryField === null ||
-    rawBasicSalaryField === undefined ||
-    String(rawBasicSalaryField).trim() === '';
-  const baseBasicSalary = parseNumericFlexible(rawBasicSalaryField, 0);
-  const proratedBasic1stMonth = parseNumericFlexible(
-    getFieldValue(emp, ['Prorated Basic Salary 1st Month', 'prorated_basic_salary_1st_month'], baseBasicSalary),
-    baseBasicSalary
-  );
-  const basicSalaryLastMonth = parseNumericFlexible(
-    getFieldValue(emp, ['Basic Salary Last Month', 'basic_salary_last_month'], baseBasicSalary),
-    baseBasicSalary
-  );
-  const baseTravelAllow = parseNumericFlexible(
-    getFieldValue(emp, ['Travel & Communication Allowance', 'travel_communication_allowance'], 0),
-    0
-  );
-  const baseMealAllow = parseNumericFlexible(getFieldValue(emp, ['Meal Allowance', 'meal_allowance'], 0), 0);
-  const otherAllowances = parseNumericFlexible(getFieldValue(emp, ['Other Allowances', 'other_allowances'], 0), 0);
-  const basePositionAllow = parseNumericFlexible(
-    getFieldValue(emp, ['Position Allowance', 'position_allowance'], 0),
-    0
-  );
-  const bonus = parseNumericFlexible(getFieldValue(emp, ['Bonus', 'bonus'], 0), 0);
+  const daysInSelectedMonth = getDaysInMonth(yearNum, monthNum - 1);
+  let dayServiceCharge = daysInSelectedMonth;
 
-  const now = new Date();
-  const curMonth = now.getMonth() + 1;
-  const curYear = now.getFullYear();
-  const masterDate = parseDateValue(masterDateStr) || now;
-  const prevMonthDays = getDaysInMonth(masterDate.getFullYear(), masterDate.getMonth() - 1);
-  const rawJoinedAfterCutoff = getFieldValue(emp, ['Joined after Cutoff Date?', 'joined_after_cutoff'], '');
-  const joinedAfterCutoff =
-    String(rawJoinedAfterCutoff).trim() !== ''
-      ? ['true', 'yes', '1'].includes(String(rawJoinedAfterCutoff).trim().toLowerCase())
-      : Boolean(
-          joinDate &&
-            joinDate.getDate() > 20 &&
-            joinDate.getMonth() + 1 === curMonth &&
-            joinDate.getFullYear() === curYear
-        );
-
-  let basicSalary = 0;
-  const statusLower = empStatus.toLowerCase();
-  if (statusLower === 'active') {
-    if (monthsSinceJoin > 0) {
-      basicSalary = baseBasicSalary;
-    } else if (joinDate && joinDate.getMonth() + 1 === curMonth && joinDate.getDate() > 20) {
-      basicSalary = 0;
-    } else {
-      basicSalary = proratedBasic1stMonth > 0 ? proratedBasic1stMonth : baseBasicSalary;
-    }
-  } else if (statusLower.includes('off-boarding') || statusLower.includes('off boarding')) {
-    if (lastWorkingDate) {
-      const lwdMonth = lastWorkingDate.getMonth() + 1;
-      const lwdDay = lastWorkingDate.getDate();
-      if (lwdMonth === curMonth && lwdDay <= 20) {
-        basicSalary = basicSalaryLastMonth;
-      } else if ((lwdMonth < curMonth || (lwdMonth === 12 && curMonth === 1)) && lwdDay > 20) {
-        basicSalary = basicSalaryLastMonth;
-      } else if (lwdMonth === curMonth && lwdDay > 20) {
-        basicSalary = baseBasicSalary;
-      } else if (lwdMonth > curMonth) {
-        basicSalary = baseBasicSalary;
-      } else {
-        basicSalary = 0;
-      }
-    }
-  }
-
-  let travelAllowance = 0;
-  if (statusLower === 'active') {
-    if (monthsSinceJoin > 0) {
-      travelAllowance = baseTravelAllow;
-    } else if (joinDate && joinDate.getMonth() + 1 === curMonth && joinDate.getDate() > 20) {
-      travelAllowance = 0;
-    } else {
-      travelAllowance = prevMonthDays ? (baseTravelAllow / prevMonthDays) * daysWorked1stMonth : 0;
-    }
-  } else if ((statusLower.includes('off-boarding') || statusLower.includes('off boarding')) && lastWorkingDate) {
-    const lwdMonth = lastWorkingDate.getMonth() + 1;
-    const lwdDay = lastWorkingDate.getDate();
-    if (lwdMonth === curMonth && lwdDay <= 20) {
-      travelAllowance = prevMonthDays ? (baseTravelAllow / prevMonthDays) * (lwdDay + prevMonthDays - 20) : 0;
-    } else if (lwdMonth < curMonth && lwdDay > 20) {
-      travelAllowance = prevMonthDays ? (baseTravelAllow / prevMonthDays) * (lwdDay - 20) : 0;
-    } else if (lwdMonth === curMonth && lwdDay > 20) {
-      travelAllowance = baseTravelAllow;
-    } else if (lwdMonth > curMonth) {
-      travelAllowance = baseTravelAllow;
-    }
-  }
-
-  let mealAllowance = 0;
-  if (statusLower === 'active') {
-    if (monthsSinceJoin > 0) {
-      mealAllowance = baseMealAllow;
-    } else if (joinDate && joinDate.getMonth() + 1 === curMonth && joinDate.getDate() > 20) {
-      mealAllowance = 0;
-    } else {
-      mealAllowance = prevMonthDays ? (baseMealAllow * daysWorked1stMonth) / prevMonthDays : 0;
-    }
-  } else if ((statusLower.includes('off-boarding') || statusLower.includes('off boarding')) && lastWorkingDate) {
-    const lwdMonth = lastWorkingDate.getMonth() + 1;
-    const lwdDay = lastWorkingDate.getDate();
-    if (lwdMonth === curMonth && lwdDay <= 20) {
-      mealAllowance = prevMonthDays ? (baseMealAllow * (lwdDay + prevMonthDays - 20)) / prevMonthDays : 0;
-    } else if (lwdMonth < curMonth && lwdDay > 20) {
-      mealAllowance = prevMonthDays ? (baseMealAllow * (lwdDay - 20)) / prevMonthDays : 0;
-    } else if (lwdMonth === curMonth && lwdDay > 20) {
-      mealAllowance = baseMealAllow;
-    } else if (lwdMonth > curMonth) {
-      mealAllowance = baseMealAllow;
-    }
-  }
-
-  let daysUntilResign = 0;
-  if (lastWorkingDate) {
-    const lwdYear = lastWorkingDate.getFullYear();
-    const lwdMonth = lastWorkingDate.getMonth() + 1;
-    const lwdDay = lastWorkingDate.getDate();
-    const lwdMonthDays = getDaysInMonth(lwdYear, lastWorkingDate.getMonth());
-    if (lwdYear === curYear && lwdMonth === curMonth && lwdDay < 20) {
-      daysUntilResign = lwdDay + lwdMonthDays - 20;
-    } else if (lwdYear === curYear && lwdMonth === curMonth - 1 && lwdDay > 20) {
-      daysUntilResign = lwdDay - 20;
-    }
-  }
-
-  let dayServiceCharge = 0;
   if (lastWorkingDate) {
     const lwdMonthDays = getDaysInMonth(lastWorkingDate.getFullYear(), lastWorkingDate.getMonth());
     if (
@@ -843,11 +715,21 @@ function computeServiceChargeForEmployee(emp, masterDateStr, monthNum, yearNum, 
       lastWorkingDate.getDate() !== lwdMonthDays
     ) {
       dayServiceCharge = lastWorkingDate.getDate();
-    } else if (monthsSinceJoin <= 1 && joinDate) {
+    } else if (
+      monthsSinceJoin <= 1 &&
+      joinDate &&
+      joinDate.getFullYear() === yearNum &&
+      joinDate.getMonth() + 1 === monthNum
+    ) {
       const joinMonthDays = getDaysInMonth(joinDate.getFullYear(), joinDate.getMonth());
       dayServiceCharge = joinMonthDays - joinDate.getDate() + 1;
     }
-  } else if (monthsSinceJoin <= 1 && joinDate) {
+  } else if (
+    monthsSinceJoin <= 1 &&
+    joinDate &&
+    joinDate.getFullYear() === yearNum &&
+    joinDate.getMonth() + 1 === monthNum
+  ) {
     const joinMonthDays = getDaysInMonth(joinDate.getFullYear(), joinDate.getMonth());
     dayServiceCharge = joinMonthDays - joinDate.getDate() + 1;
   }
@@ -858,228 +740,33 @@ function computeServiceChargeForEmployee(emp, masterDateStr, monthNum, yearNum, 
     const rYear = Number(getFieldValue(r, ['Year', 'year'], 0));
     return rEmail === empEmail.toLowerCase() && rMonth === monthNum && rYear === yearNum;
   });
-  const serviceCharge = matchedSc
-    ? parseNumericFlexible(getFieldValue(matchedSc, ['Rounded Amount', 'rounded_amount', 'amount'], 0), 0)
+
+  const amount = matchedSc
+    ? parseNumericFlexible(getFieldValue(matchedSc, ['Amount', 'amount', 'Service Charge'], 0), 0)
     : 0;
-
-  const getBpjsRule = (bpjsName) => {
-    const targetNorm = bpjsName.toLowerCase().trim();
-    return (
-      bpjsRows.find((r) => {
-        const rYear = parseNumericFlexible(getFieldValue(r, ['Year', 'year'], 0), 0);
-        const rName = String(getFieldValue(r, ['BPJS Name', 'bpjs_name', 'name'], '')).trim().toLowerCase();
-        return rYear === yearNum && (rName === targetNorm || rName.includes(targetNorm.split(' ')[0].toLowerCase()));
-      }) || {}
-    );
-  };
-
-  const calcBpjsAmount = (bpjsName, sideKey, applyMaxCap, allowEmptyString) => {
-    if (joinedAfterCutoff) return 0;
-    const rule = getBpjsRule(bpjsName);
-    const minVal = parseNumericFlexible(getFieldValue(rule, ['Minimum', 'minimum'], 0), 0);
-    const rawMax = getFieldValue(rule, ['Maximum', 'maximum'], '');
-    const maxVal =
-      rawMax !== null && rawMax !== undefined && String(rawMax).trim() !== ''
-        ? parseNumericFlexible(rawMax, Infinity)
-        : Infinity;
-    const pct = parseNumericFlexible(
-      getFieldValue(rule, [sideKey, sideKey.toLowerCase().replace(/[^a-z0-9]/g, '_')], 0),
-      0
-    );
-
-    if (bpjsName === 'JHT (Jaminan Hari Tua)') {
-      if (!(bpjsTkStatus.toLowerCase() === 'active' && empType.toLowerCase() !== 'dw contract')) {
-        return allowEmptyString ? '' : 0;
-      }
-      const base = basicSalary <= minVal ? minVal : basicSalary;
-      return (base * pct) / 100;
-    }
-    if (bpjsName === 'JP (Jaminan Pensiun)') {
-      if (!(bpjsTkStatus.toLowerCase() === 'active' && nationality.toLowerCase() === 'indonesian' && empType.toLowerCase() !== 'dw contract')) {
-        return allowEmptyString ? '' : 0;
-      }
-      let base = basicSalary;
-      if (basicSalary <= minVal) base = minVal;
-      else if (applyMaxCap && basicSalary >= maxVal) base = maxVal;
-      return (base * pct) / 100;
-    }
-    if (bpjsName === 'BPJS Health/Jaminan Kesehatan') {
-      if (bpjsKesStatus.toLowerCase() !== 'active') return allowEmptyString ? '' : 0;
-      let base = basicSalary;
-      if (basicSalary <= minVal) base = minVal;
-      else if (applyMaxCap && basicSalary >= maxVal) base = maxVal;
-      return (base * pct) / 100;
-    }
-    if (bpjsTkStatus.toLowerCase() !== 'active') return allowEmptyString ? '' : 0;
-    const base = basicSalary <= minVal ? minVal : basicSalary;
-    return (base * pct) / 100;
-  };
-
-  const jhtEmployeeRaw = calcBpjsAmount('JHT (Jaminan Hari Tua)', 'Employee %', false, true);
-  const jpEmployeeRaw = calcBpjsAmount('JP (Jaminan Pensiun)', 'Employee %', true, true);
-  const bpjsHealthEmpRaw = calcBpjsAmount('BPJS Health/Jaminan Kesehatan', 'Employee %', true, true);
-
-  const jhtCompanyRaw = calcBpjsAmount('JHT (Jaminan Hari Tua)', 'Company %', false, true);
-  const jpCompanyRaw = calcBpjsAmount('JP (Jaminan Pensiun)', 'Company %', true, true);
-  const bpjsHealthCompRaw = calcBpjsAmount('BPJS Health/Jaminan Kesehatan', 'Company %', true, true);
-  const jkmRaw = calcBpjsAmount('JKM (Jaminan Kematian)', 'Company %', false, true);
-  const jkkRaw = calcBpjsAmount('JKK (Jaminan Kecelakaan Kerja)', 'Company %', false, true);
-
-  const jhtEmployee = Number(jhtEmployeeRaw) || 0;
-  const jpEmployee = Number(jpEmployeeRaw) || 0;
-  const bpjsHealthEmp = Number(bpjsHealthEmpRaw) || 0;
-  const bpjsHealthComp = Number(bpjsHealthCompRaw) || 0;
-  const jkm = Number(jkmRaw) || 0;
-  const jkk = Number(jkkRaw) || 0;
-
-  const matchedThrDate = thrDatesRows.find((r) => {
-    const rMonth = parseNumericFlexible(getFieldValue(r, ['Month', 'month'], 0), 0);
-    const rYear = parseNumericFlexible(getFieldValue(r, ['Year', 'year'], 0), 0);
-    const rRel = String(getFieldValue(r, ['Religion', 'religion'], '')).trim().toLowerCase();
-    const rSt = String(getFieldValue(r, ['Status', 'status'], '')).trim().toLowerCase();
-    return rMonth === monthNum && rYear === yearNum && rRel === religion.toLowerCase() && rSt === 'approved';
-  });
-  let thrAmount = '';
-  if (matchedThrDate) {
-    const matchedThrPay = thrPaymentsRows.find((r) => {
-      const rEmail = String(getFieldValue(r, ['Employee Email', 'employee_email', 'email'], '')).trim().toLowerCase();
-      const rYear = parseNumericFlexible(getFieldValue(r, ['Year', 'year'], 0), 0);
-      return rEmail === empEmail.toLowerCase() && rYear === yearNum;
-    });
-    thrAmount = matchedThrPay ? parseNumericFlexible(getFieldValue(matchedThrPay, ['Amount', 'amount'], 0), 0) : 0;
-  }
-
-  // Position Allowance: "" when condition does not match, numeric when matched
-  let positionAllowance = '';
-  if (
-    (statusLower.includes('off-boarding') || statusLower.includes('off boarding')) &&
-    lastWorkingDate &&
-    lastWorkingDate.getMonth() + 1 === curMonth
-  ) {
-    const lwdDays = getDaysInMonth(lastWorkingDate.getFullYear(), lastWorkingDate.getMonth());
-    positionAllowance = lwdDays ? (basePositionAllow / lwdDays) * lastWorkingDate.getDate() : 0;
-  } else if (statusLower === 'active' && monthsSinceJoin === 1 && joinDate) {
-    const joinDays = getDaysInMonth(joinDate.getFullYear(), joinDate.getMonth());
-    positionAllowance = joinDays ? (basePositionAllow / joinDays) * daysWorked1stMonth : 0;
-  } else if (statusLower === 'active' && monthsSinceJoin > 1) {
-    positionAllowance = basePositionAllow;
-  }
-  const positionAllowanceNum = Number(positionAllowance) || 0;
-
-  const netAmount = basicSalary + mealAllowance + travelAllowance + serviceCharge + jkk + jkm + bpjsHealthComp;
-  const matchedTax = incomeTaxRows.find((r) => {
-    const jenis = String(getFieldValue(r, ['Jenis TER', 'jenis_ter', 'ter'], '')).trim().toLowerCase();
-    const fromVal = parseNumericFlexible(getFieldValue(r, ['From', 'from'], -Infinity), -Infinity);
-    const rawTo = getFieldValue(r, ['To', 'to'], '');
-    const toVal =
-      rawTo !== null && rawTo !== undefined && String(rawTo).trim() !== ''
-        ? parseNumericFlexible(rawTo, Infinity)
-        : Infinity;
-    return jenis === terCategory.toLowerCase() && fromVal <= netAmount && toVal >= netAmount;
-  });
-  const terArt21 = matchedTax
-    ? parseNumericFlexible(getFieldValue(matchedTax, ['Percentage', 'percentage'], 0), 0)
-    : 0;
-  // Normalisasi persentase TER jika disimpan dalam bentuk angka persen (misalnya 5 -> 0.05) maupun desimal (0.05)
-  const terRateFactor = terArt21 > 1 ? terArt21 / 100 : terArt21;
-  const grossUpCalc = terRateFactor > 0 && terRateFactor < 1 ? netAmount / (1 - terRateFactor) : netAmount;
-  // Income Tax Art. 21 = [Gross Up Calculation] * [TER Art. 21]
-  const incomeTaxArt21 = grossUpCalc * terRateFactor;
-  const taxAllowance = taxAllowanceFlag ? incomeTaxArt21 : 0;
-
-  const thrNum = Number(thrAmount) || 0;
-  const totalBruto =
-    basicSalary + serviceCharge + travelAllowance + mealAllowance + thrNum + bonus + otherAllowances + bpjsHealthComp;
-
-  // Total Gross Income: IF(ISNOTBLANK([Basic Salary]), ... , "")
-  const totalGrossIncome = !isBasicSalaryBlank
-    ? basicSalary +
-      mealAllowance +
-      travelAllowance +
-      otherAllowances +
-      taxAllowance +
-      positionAllowanceNum -
-      (jpEmployee + jhtEmployee + bpjsHealthEmp + incomeTaxArt21)
-    : '';
-
-  const takeHomePay =
-    basicSalary +
-    serviceCharge +
-    mealAllowance +
-    travelAllowance +
-    otherAllowances +
-    taxAllowance +
-    positionAllowanceNum -
-    (jpEmployee + jhtEmployee + bpjsHealthEmp + incomeTaxArt21);
-
-  const jpRule = getBpjsRule('JP (Jaminan Pensiun)');
-  const jpMin = parseNumericFlexible(getFieldValue(jpRule, ['Minimum', 'minimum'], 0), 0);
-  const rawJpMax = getFieldValue(jpRule, ['Maximum', 'maximum'], '');
-  const jpMax =
-    rawJpMax !== null && rawJpMax !== undefined && String(rawJpMax).trim() !== ''
-      ? parseNumericFlexible(rawJpMax, Infinity)
-      : Infinity;
-  let bpjsTkRate = 0;
-  if (!joinedAfterCutoff) {
-    if (basicSalary <= jpMin) bpjsTkRate = jpMin;
-    else if (basicSalary >= jpMax) bpjsTkRate = jpMax;
-    else bpjsTkRate = basicSalary;
-  }
-
-  const kesRule = getBpjsRule('BPJS Health/Jaminan Kesehatan');
-  const kesMin = parseNumericFlexible(getFieldValue(kesRule, ['Minimum', 'minimum'], 0), 0);
-  const rawKesMax = getFieldValue(kesRule, ['Maximum', 'maximum'], '');
-  const kesMax =
-    rawKesMax !== null && rawKesMax !== undefined && String(rawKesMax).trim() !== ''
-      ? parseNumericFlexible(rawKesMax, Infinity)
-      : Infinity;
-  let bpjsKesRate = 0;
-  if (!joinedAfterCutoff) {
-    if (basicSalary <= kesMin) bpjsKesRate = kesMin;
-    else if (basicSalary >= kesMax) bpjsKesRate = kesMax;
-    else bpjsKesRate = basicSalary;
-  }
+  const roundedAmount = matchedSc
+    ? parseNumericFlexible(getFieldValue(matchedSc, ['Rounded Amount', 'rounded_amount', 'amount'], amount), amount)
+    : Math.round(amount);
 
   return {
     'Employee Email': empEmail,
     'Employee ID': empId,
     'Employee Name': empName,
     'Employee Status': empStatus,
+    status: 'Pending',
     Company: String(getFieldValue(emp, COMPANY_KEYS, '')).trim(),
+    Department: department,
+    Position: position,
+    'Job Grade': jobGrade,
+    'Eligible for Service Charge?': eligibleServiceCharge,
     Date: masterDateStr,
     Month: monthNum,
     Year: yearNum,
-    'Basic Salary': basicSalary,
-    'Travel & Communication Allowance': travelAllowance,
-    'Meal Allowance': mealAllowance,
-    'Other Allowances': otherAllowances,
     'Months Since Join Date': monthsSinceJoin,
-    'Days in Month Until Resign Date': daysUntilResign,
     'Day Service Charge': dayServiceCharge,
-    'Service Charge': serviceCharge,
-    'JHT Employee': jhtEmployeeRaw,
-    'JP Employee': jpEmployeeRaw,
-    'BPJS Health/Jaminan Kesehatan Employee': bpjsHealthEmpRaw,
-    'Income Tax Art. 21': incomeTaxArt21,
-    'TAKE HOME PAY': takeHomePay,
-    'JHT Company': jhtCompanyRaw,
-    'JP Company': jpCompanyRaw,
-    'BPJS Health/Jaminan Kesehatan Company': bpjsHealthCompRaw,
-    'JKM (Jaminan Kematian)': jkmRaw,
-    'JKK (Jaminan Kecelakaan Kerja)': jkkRaw,
-    'Religious Holiday Allowance/THR': thrAmount,
-    'Total Gross Income': totalGrossIncome,
-    'TER Category': terCategory,
-    'TER Art. 21': terArt21,
-    'Tax Allowance': taxAllowance,
-    'Position Allowance': positionAllowance,
-    'Total Bruto': totalBruto,
-    'BPJS Ketenagakerjaan Rate': bpjsTkRate,
-    'BPJS Kesehatan Rate': bpjsKesRate,
-    'Net Amount': netAmount,
-    'Gross Up Calculation': grossUpCalc,
-    'Job Grade': jobGrade,
-    'Eligible for Service Charge?': eligibleServiceCharge,
+    Amount: amount,
+    'Rounded Amount': roundedAmount,
+    'Service Charge': roundedAmount,
   };
 }
 
@@ -1096,7 +783,7 @@ function ServiceChargeContent({ currentUser = null }) {
   const [detailError, setDetailError] = useState('');
   const [feedbackMessage, setFeedbackMessage] = useState('');
 
-  // Mode tampilan default: 'stacked' (atas-bawah / ke bawah) atau 'split' (berdampingan kiri-kanan)
+  // Mode tampilan default: 'stacked' (atas-bawah) atau 'split' (berdampingan kiri-kanan)
   const [viewMode, setViewMode] = useState('stacked');
   const [masterSearch, setMasterSearch] = useState('');
   const [masterStatusFilter, setMasterStatusFilter] = useState('ALL');
@@ -1162,6 +849,11 @@ function ServiceChargeContent({ currentUser = null }) {
     date: monthBounds.todayStr,
   }));
 
+  const activeMasterIdLabel = useMemo(
+    () => resolveColumnName(masterRows, MASTER_ID_KEYS, 'SC Master ID'),
+    [masterRows]
+  );
+
   const selectedMasterId = useMemo(() => {
     if (!selectedMasterRow) return '';
     return String(getFieldValue(selectedMasterRow, MASTER_ID_KEYS, '')).trim();
@@ -1183,46 +875,49 @@ function ServiceChargeContent({ currentUser = null }) {
     return all;
   }, []);
 
-  const safeFetchOptionalTable = useCallback(async (tableNames) => {
-    for (const name of tableNames) {
-      const normalizedTableKey = String(name || '').trim().toLowerCase();
-      if (!normalizedTableKey || missingOptionalTablesRef.current.has(normalizedTableKey)) {
-        continue;
-      }
-      try {
-        const { data, error } = await supabase.from(name).select('*').limit(1000);
-        if (error) {
-          const msg = String(error.message || '').toLowerCase();
+  const safeFetchOptionalTable = useCallback(
+    async (tableNames) => {
+      for (const name of tableNames) {
+        const normalizedTableKey = String(name || '').trim().toLowerCase();
+        if (!normalizedTableKey || missingOptionalTablesRef.current.has(normalizedTableKey)) {
+          continue;
+        }
+        try {
+          const { data, error } = await supabase.from(name).select('*').limit(1000);
+          if (error) {
+            const msg = String(error.message || '').toLowerCase();
+            if (
+              error.status === 404 ||
+              error.status === 400 ||
+              msg.includes('not found') ||
+              msg.includes('does not exist') ||
+              msg.includes('404')
+            ) {
+              markOptionalTableMissing(normalizedTableKey);
+            }
+            continue;
+          }
+          const rows = sanitizeRowsArray(Array.isArray(data) ? data : []);
+          if (rows.length > 0) {
+            return rows;
+          }
+        } catch (err) {
+          const msg = String(err?.message || '').toLowerCase();
           if (
-            error.status === 404 ||
-            error.status === 400 ||
+            !err ||
+            err.status === 404 ||
+            err.status === 400 ||
             msg.includes('not found') ||
-            msg.includes('does not exist') ||
-            msg.includes('404')
+            msg.includes('does not exist')
           ) {
             markOptionalTableMissing(normalizedTableKey);
           }
-          continue;
-        }
-        const rows = sanitizeRowsArray(Array.isArray(data) ? data : []);
-        if (rows.length > 0) {
-          return rows;
-        }
-      } catch (err) {
-        const msg = String(err?.message || '').toLowerCase();
-        if (
-          !err ||
-          err.status === 404 ||
-          err.status === 400 ||
-          msg.includes('not found') ||
-          msg.includes('does not exist')
-        ) {
-          markOptionalTableMissing(normalizedTableKey);
         }
       }
-    }
-    return [];
-  }, [markOptionalTableMissing]);
+      return [];
+    },
+    [markOptionalTableMissing]
+  );
 
   const loadMasterData = useCallback(
     async (keepSelectedId = '') => {
@@ -1243,7 +938,7 @@ function ServiceChargeContent({ currentUser = null }) {
           setSelectedMasterRow(null);
         }
       } catch (err) {
-        setMasterError(err?.message || 'Failed to load sc_master');
+        setMasterError(err?.message || `Failed to load ${MASTER_TABLE}`);
       } finally {
         setIsLoadingMaster(false);
       }
@@ -1262,12 +957,12 @@ function ServiceChargeContent({ currentUser = null }) {
       try {
         const allPayments = await fetchAllRows(DETAIL_TABLE);
         const filtered = allPayments.filter(
-          (r) => String(getFieldValue(r, DETAIL_MASTER_ID_KEYS, '')).trim() === String(masterId).trim()
+          (r) => String(getFieldValue(r, MASTER_ID_KEYS, '')).trim() === String(masterId).trim()
         );
         const sorted = [...filtered].sort((a, b) => getCreatedOnTimestamp(b) - getCreatedOnTimestamp(a));
         setDetailRows(sorted);
       } catch (err) {
-        setDetailError(err?.message || 'Failed to load service charge records');
+        setDetailError(err?.message || `Failed to load ${DETAIL_TABLE} records`);
         setDetailRows([]);
       } finally {
         setIsLoadingDetail(false);
@@ -1304,20 +999,9 @@ function ServiceChargeContent({ currentUser = null }) {
     return Object.keys(aligned).length > 0 ? aligned : payload;
   };
 
-  // Menentukan nama kolom aktual di database, juga saat tabel masih kosong
-  const resolveColumnName = async (tableName, keys, sampleRows = []) => {
-    if (sampleRows.length > 0) return findColumnName(sampleRows[0], keys);
-    for (const key of keys) {
-      const { error } = await supabase.from(tableName).select(`"${key}"`).limit(1);
-      if (!error) return key;
-      if (error.status !== 400) throw error;
-    }
-    return '';
-  };
-
   const insertWithColumnFallback = async (tableName, rowPayload, sampleRows = []) => {
     let candidate = alignPayloadToSchema(rowPayload, sampleRows);
-    for (let attempt = 0; attempt <= Object.keys(rowPayload).length; attempt += 1) {
+    for (let attempt = 0; attempt < 20; attempt += 1) {
       const { data, error } = await supabase.from(tableName).insert([candidate]).select();
       if (!error) return Array.isArray(data) && data.length > 0 ? data[0] : candidate;
       const msg = String(error.message || '');
@@ -1330,8 +1014,6 @@ function ServiceChargeContent({ currentUser = null }) {
             delete nextCandidate[key];
           }
         }
-        // Error bukan karena kolom tidak dikenal: tampilkan error aslinya
-        if (Object.keys(nextCandidate).length === Object.keys(candidate).length) throw error;
         candidate = nextCandidate;
         continue;
       }
@@ -1363,17 +1045,9 @@ function ServiceChargeContent({ currentUser = null }) {
     setFeedbackMessage('');
     try {
       const masterIdValue = masterForm.masterId;
-      // Pastikan kolom penghubung tersedia sebelum ada data yang disimpan
-      let paymentSample = await safeFetchOptionalTable([DETAIL_TABLE]);
-      const masterIdColumn = await resolveColumnName(MASTER_TABLE, DETAIL_MASTER_ID_KEYS, masterRows);
-      const detailMasterIdColumn = await resolveColumnName(DETAIL_TABLE, DETAIL_MASTER_ID_KEYS, paymentSample);
-      const paymentIdColumn = await resolveColumnName(DETAIL_TABLE, PAYMENT_ID_KEYS, paymentSample);
-      if (!detailMasterIdColumn) {
-        throw new Error(`No master ID column found in ${DETAIL_TABLE} (e.g. "SC Master ID").`);
-      }
-
+      const masterIdCol = resolveColumnName(masterRows, MASTER_ID_KEYS, 'SC Master ID');
       const rawMasterPayload = {
-        ...(masterIdColumn ? { [masterIdColumn]: masterIdValue } : {}),
+        [masterIdCol]: masterIdValue,
         Month: masterForm.month,
         Year: masterForm.year,
         status: 'Pending',
@@ -1391,19 +1065,20 @@ function ServiceChargeContent({ currentUser = null }) {
         const st = String(getFieldValue(emp, ['status', 'Status'], '')).trim().toLowerCase();
         const isEligibleStatus = st === 'active' || st === 'off-boarding' || st === 'off boarding';
         if (!isEligibleStatus) return false;
+        const rawScFlag = String(
+          getFieldValue(emp, ['Eligible for Service Charge?', 'eligible_for_service_charge'], '')
+        )
+          .trim()
+          .toLowerCase();
+        if (rawScFlag === 'no' || rawScFlag === 'false' || rawScFlag === '0') return false;
         if (!userCompany) return true;
         const empCompany = String(getFieldValue(emp, COMPANY_KEYS, '')).trim().toLowerCase();
         return empCompany === userCompany;
       });
 
-      const [bpjsRows, thrDatesRows, thrPaymentsRows, serviceChargeRows, incomeTaxRows] = await Promise.all([
-        safeFetchOptionalTable(['bpjs', 'BPJS']),
-        safeFetchOptionalTable(['thr_dates', 'THR Dates']),
-        safeFetchOptionalTable(['thr_payments', 'THR Payments']),
-        safeFetchOptionalTable(['service_charge_payments', 'Service Charge Payments']),
-        safeFetchOptionalTable(['income_tax', 'INCOME_TAX']),
-      ]);
-
+      const existingPaymentSample = await safeFetchOptionalTable([DETAIL_TABLE]);
+      const detailMasterIdCol = resolveColumnName(existingPaymentSample, MASTER_ID_KEYS, masterIdCol);
+      const detailPkCol = resolveColumnName(existingPaymentSample, DETAIL_ID_KEYS, 'SC Payment ID');
       const createdAtNow = new Date().toISOString();
 
       for (const emp of eligibleEmployees) {
@@ -1412,26 +1087,25 @@ function ServiceChargeContent({ currentUser = null }) {
           masterForm.date,
           masterForm.month,
           masterForm.year,
-          { bpjsRows, thrDatesRows, thrPaymentsRows, serviceChargeRows, incomeTaxRows }
+          { serviceChargeRows: existingPaymentSample }
         );
         const detailPayload = {
-          [detailMasterIdColumn]: finalMasterId,
-          ...(paymentIdColumn ? { [paymentIdColumn]: generateUniqueId('SCP') } : {}),
+          [detailMasterIdCol]: finalMasterId,
+          [detailPkCol]: generateUniqueId('SCP'),
           ...computed,
           'Created On': createdAtNow,
         };
-        const insertedPayment = await insertWithColumnFallback(DETAIL_TABLE, detailPayload, paymentSample);
-        if (paymentSample.length === 0) paymentSample = [insertedPayment];
+        await insertWithColumnFallback(DETAIL_TABLE, detailPayload, existingPaymentSample);
       }
 
       setIsAddMasterOpen(false);
       setFeedbackMessage(
-        `Service Charge Master (${finalMasterId}) created with ${eligibleEmployees.length} employee service charge records.`
+        `Service Charge Master (${finalMasterId}) created with ${eligibleEmployees.length} employee service charge payment records.`
       );
       await loadMasterData(finalMasterId);
       await loadDetailData(finalMasterId);
     } catch (err) {
-      setFeedbackMessage(err?.message || 'Failed to create service charge master and records.');
+      setFeedbackMessage(err?.message || 'Failed to create service charge master and payment records.');
     } finally {
       setIsSaving(false);
     }
@@ -1445,10 +1119,9 @@ function ServiceChargeContent({ currentUser = null }) {
       if (deleteTarget.type === 'master') {
         const targetMasterId = String(getFieldValue(deleteTarget.row, MASTER_ID_KEYS, '')).trim();
         if (targetMasterId) {
-          // Ambil baris sc_payment yang ada untuk mendeteksi nama kolom aktual dan menghapus baris yang cocok saja
           const existingPayments = await fetchAllRows(DETAIL_TABLE).catch(() => []);
           const matchingDetailRows = existingPayments.filter((r) => {
-            const rawVal = getFieldValue(r, DETAIL_MASTER_ID_KEYS, '');
+            const rawVal = getFieldValue(r, MASTER_ID_KEYS, '');
             return String(rawVal || '').trim().toLowerCase() === targetMasterId.toLowerCase();
           });
 
@@ -1464,8 +1137,12 @@ function ServiceChargeContent({ currentUser = null }) {
               continue;
             }
 
-            const matchedCol = findColumnName(detailRow, DETAIL_MASTER_ID_KEYS);
-            const actualVal = String(getFieldValue(detailRow, DETAIL_MASTER_ID_KEYS, '')).trim();
+            const matchedCol = Object.keys(detailRow || {}).find((k) =>
+              MASTER_ID_KEYS.some(
+                (mk) => mk.toLowerCase().replace(/[\s_-]/g, '') === k.toLowerCase().replace(/[\s_-]/g, '')
+              )
+            );
+            const actualVal = String(getFieldValue(detailRow, MASTER_ID_KEYS, '')).trim();
             if (matchedCol && actualVal) {
               const { error: colDelErr } = await supabase
                 .from(DETAIL_TABLE)
@@ -1478,26 +1155,32 @@ function ServiceChargeContent({ currentUser = null }) {
 
         const rowId = deleteTarget.row?.id ?? deleteTarget.row?.ID;
         if (rowId !== undefined && rowId !== null) {
-          const { error } = await supabase.from(MASTER_TABLE).delete().eq('id', rowId);
+          const pkKey = Object.prototype.hasOwnProperty.call(deleteTarget.row, 'ID') ? 'ID' : 'id';
+          const { error } = await supabase.from(MASTER_TABLE).delete().eq(pkKey, rowId);
           if (error) throw error;
         } else if (targetMasterId) {
-          const { error } = await supabase.from(MASTER_TABLE).delete().eq(findColumnName(deleteTarget.row, MASTER_ID_KEYS), targetMasterId);
+          const masterCol = resolveColumnName([deleteTarget.row], MASTER_ID_KEYS, activeMasterIdLabel);
+          const { error } = await supabase.from(MASTER_TABLE).delete().eq(masterCol, targetMasterId);
           if (error) throw error;
         }
-        setFeedbackMessage(`Deleted Service Charge Master ${targetMasterId || ''} and all matching service charge records.`);
+        setFeedbackMessage(
+          `Deleted Service Charge Master ${targetMasterId || ''} and all matching payment records.`
+        );
         await loadMasterData('');
         await loadDetailData('');
       } else if (deleteTarget.type === 'detail') {
         const rowId = deleteTarget.row?.id ?? deleteTarget.row?.ID;
-        const payId = getFieldValue(deleteTarget.row, PAYMENT_ID_KEYS, '');
+        const payId = getFieldValue(deleteTarget.row, DETAIL_ID_KEYS, '');
         if (rowId !== undefined && rowId !== null) {
-          const { error } = await supabase.from(DETAIL_TABLE).delete().eq('id', rowId);
+          const pkKey = Object.prototype.hasOwnProperty.call(deleteTarget.row, 'ID') ? 'ID' : 'id';
+          const { error } = await supabase.from(DETAIL_TABLE).delete().eq(pkKey, rowId);
           if (error) throw error;
         } else if (payId) {
-          const { error } = await supabase.from(DETAIL_TABLE).delete().eq(findColumnName(deleteTarget.row, PAYMENT_ID_KEYS), payId);
+          const detailCol = resolveColumnName([deleteTarget.row], DETAIL_ID_KEYS, 'SC Payment ID');
+          const { error } = await supabase.from(DETAIL_TABLE).delete().eq(detailCol, payId);
           if (error) throw error;
         }
-        setFeedbackMessage('Deleted service charge record.');
+        setFeedbackMessage('Deleted service charge payment record.');
         await loadDetailData(selectedMasterId);
       }
       setDeleteTarget(null);
@@ -1520,17 +1203,17 @@ function ServiceChargeContent({ currentUser = null }) {
     if (detailRows.length === 0) {
       return [
         'SC Payment ID',
-        'SC Master ID',
+        activeMasterIdLabel,
         'Employee Name',
         'Employee Email',
         'Employee Status',
         'Day Service Charge',
-        'Service Charge',
+        'Rounded Amount',
       ];
     }
     const keys = Object.keys(detailRows[0]).filter((k) => k !== 'id' && k !== 'ID');
-    return keys.length > 0 ? keys : ['SC Payment ID', 'Employee Name', 'Service Charge'];
-  }, [detailRows]);
+    return keys.length > 0 ? keys : ['SC Payment ID', 'Employee Name', 'Rounded Amount'];
+  }, [detailRows, activeMasterIdLabel]);
 
   const masterStatusOptions = useMemo(() => {
     const set = new Set();
@@ -1599,7 +1282,9 @@ function ServiceChargeContent({ currentUser = null }) {
       {/* Header & Toolbar */}
       <div className="bg-white rounded-xl border border-slate-200 p-3.5 sm:p-4 shadow-xs flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-lg sm:text-xl font-bold text-slate-900 tracking-normal">Service Charge Management</h1>
+          <h1 className="text-lg sm:text-xl font-bold text-slate-900 tracking-normal">
+            Service Charge Management
+          </h1>
           <p className="text-xs text-slate-500 tracking-[0.015em] leading-relaxed mt-0.5">
             Select a row from{' '}
             <span className="font-mono font-semibold text-slate-700 tracking-[0.04em] px-1">
@@ -1607,9 +1292,13 @@ function ServiceChargeContent({ currentUser = null }) {
             </span>{' '}
             to view matching{' '}
             <span className="font-mono font-semibold text-slate-700 tracking-[0.04em] px-1">
-              SC Master ID
+              {renderStrictChild(activeMasterIdLabel, 'SC Master ID')}
             </span>{' '}
-            records.
+            records in{' '}
+            <span className="font-mono font-semibold text-slate-700 tracking-[0.04em] px-1">
+              {DETAIL_TABLE}
+            </span>
+            .
           </p>
         </div>
 
@@ -1670,7 +1359,8 @@ function ServiceChargeContent({ currentUser = null }) {
           </button>
         </div>
       </div>
-            {/* Feedback Banner */}
+
+      {/* Feedback Banner */}
       {feedbackMessage && (
         <div className="bg-blue-50 border border-blue-200 text-blue-800 rounded-xl px-4 py-2.5 text-xs font-medium flex items-center justify-between gap-2">
           <span>{renderStrictChild(feedbackMessage, '')}</span>
@@ -1694,7 +1384,9 @@ function ServiceChargeContent({ currentUser = null }) {
         >
           <div className="p-3.5 border-b border-slate-200 flex items-center justify-between gap-2">
             <div>
-              <h2 className="text-sm sm:text-base font-bold text-slate-900 tracking-normal">Service Charge Master</h2>
+              <h2 className="text-sm sm:text-base font-bold text-slate-900 tracking-normal">
+                Service Charge Master
+              </h2>
               <p className="text-[11px] text-slate-500 tracking-[0.015em]">
                 Database source:{' '}
                 <span className="font-mono font-semibold tracking-[0.04em]">{MASTER_TABLE}</span> (Sorted by Created On)
@@ -1872,10 +1564,14 @@ function ServiceChargeContent({ currentUser = null }) {
         >
           <div className="p-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h2 className="text-sm sm:text-base font-bold text-slate-900 tracking-normal">Service Charge Records</h2>
+              <h2 className="text-sm sm:text-base font-bold text-slate-900 tracking-normal">
+                Service Charge Payments
+              </h2>
               <p className="text-[11px] text-slate-500 tracking-[0.015em] flex flex-wrap items-center gap-1.5 mt-0.5">
                 <span>
-                  Filtered by <span className="font-semibold">SC Master ID</span>:
+                  Database source:{' '}
+                  <span className="font-mono font-semibold tracking-[0.04em]">{DETAIL_TABLE}</span> | Filtered by{' '}
+                  <span className="font-semibold">{renderStrictChild(activeMasterIdLabel, 'SC Master ID')}</span>:
                 </span>
                 <span className="font-mono font-semibold text-blue-700 bg-blue-50 border border-blue-200/80 px-2 py-0.5 rounded tracking-[0.06em]">
                   {renderStrictChild(selectedMasterId, '-')}
@@ -1889,7 +1585,7 @@ function ServiceChargeContent({ currentUser = null }) {
 
           {!selectedMasterId ? (
             <div className="py-12 px-4 text-center text-xs sm:text-sm text-slate-400">
-              Select a service charge master row to view matching records.
+              Select a service charge master row to view matching payment records.
             </div>
           ) : (
             <>
@@ -1901,7 +1597,7 @@ function ServiceChargeContent({ currentUser = null }) {
                     setDetailSearch(e.target.value);
                     setDetailPage(1);
                   }}
-                  placeholder="Search service charge records..."
+                  placeholder="Search service charge payments..."
                   className="flex-1 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs tracking-[0.015em] focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
                 <select
@@ -1948,7 +1644,9 @@ function ServiceChargeContent({ currentUser = null }) {
                     {paginatedDetailRows.length === 0 ? (
                       <tr>
                         <td colSpan={detailColumns.length + 1} className="py-8 px-4 text-center text-slate-400">
-                          {isLoadingDetail ? 'Loading...' : 'No service charge records found for this SC Master ID.'}
+                          {isLoadingDetail
+                            ? 'Loading...'
+                            : `No service charge payment records found for this ${activeMasterIdLabel}.`}
                         </td>
                       </tr>
                     ) : (
@@ -2055,7 +1753,9 @@ function ServiceChargeContent({ currentUser = null }) {
 
             <form onSubmit={handleSubmitMaster} className="p-5 space-y-3.5 text-xs">
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">SC Master ID (Locked)</label>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  {renderStrictChild(activeMasterIdLabel, 'SC Master ID')} (Locked)
+                </label>
                 <input
                   type="text"
                   readOnly
@@ -2182,7 +1882,7 @@ function ServiceChargeContent({ currentUser = null }) {
             <h3 className="text-base font-bold text-slate-900">Confirm Delete</h3>
             <p className="text-slate-600">
               Are you sure you want to delete this{' '}
-              {deleteTarget.type === 'master' ? 'service charge master' : 'service charge'} record?
+              {deleteTarget.type === 'master' ? 'service charge master' : 'service charge payment'} record?
             </p>
             <div className="flex items-center justify-end gap-2 pt-2">
               <button
