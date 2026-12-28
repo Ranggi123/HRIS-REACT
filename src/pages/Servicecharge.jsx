@@ -1760,7 +1760,7 @@ function ServiceChargeContent({ currentUser = null }) {
   const [masterStatusFilter, setMasterStatusFilter] = useState('ALL');
 
   const [masterPage, setMasterPage] = useState(1);
-  const [masterPageSize, setMasterPageSize] = useState(3);
+  const [masterPageSize, setMasterPageSize] = useState(7);
 
   const [isAddMasterOpen, setIsAddMasterOpen] = useState(false);
   const [inspectedRow, setInspectedRow] = useState(null);
@@ -2466,7 +2466,7 @@ function ServiceChargeContent({ currentUser = null }) {
                 }}
                 className="px-1.5 py-0.5 rounded border border-slate-300 bg-white text-xs"
               >
-                <option value={3}>3</option>
+                <option value={7}>7</option>
                 <option value={25}>25</option>
                 <option value={50}>50</option>
                 <option value={100}>100</option>
