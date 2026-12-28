@@ -616,8 +616,8 @@ function getCreatedOnTimestamp(row) {
 
 // Kolom yang tampil di tabel master; kolom lainnya dilihat lewat tombol Details
 const MASTER_TABLE_COLUMNS = [
-  { label: 'Month', keys: ['Month'] },
-  { label: 'Year', keys: ['Year'] },
+  { label: 'Month', keys: ['Month', 'Month to be Paid in'] },
+  { label: 'Year', keys: ['Year', 'Year to be Paid in'] },
   { label: 'Revenue', keys: ['Revenue', 'Total Revenue'] },
   { label: 'Date To Be Paid In', keys: ['Date to be Paid in', 'Date to be Paid', 'Date to be Paid on'] },
   { label: 'Status', keys: STATUS_KEYS },
@@ -706,13 +706,17 @@ const MONTH_NAMES = [
 
 // Membaca Month berupa angka (12) maupun nama (December / Dec); hasil 0-11, atau -1 jika tidak dikenali
 function getMonthIndex(row) {
-  const value = String(getFieldValue(row, ['Month'], '')).trim();
+  return parseMonthIndex(getFieldValue(row, ['Month', 'Month to be Paid in', 'Month Paid'], ''));
+}
+
+function parseMonthIndex(rawValue) {
+  const value = String(rawValue ?? '').trim();
   if (/^\d+$/.test(value)) return Number(value) >= 1 && Number(value) <= 12 ? Number(value) - 1 : -1;
   return value.length >= 3 ? MONTH_NAMES.findIndex((m) => m.startsWith(value.toUpperCase().slice(0, 3))) : -1;
 }
 
 function getYearText(row) {
-  return String(getFieldValue(row, ['Year'], '')).trim();
+  return String(getFieldValue(row, ['Year', 'Year to be Paid in', 'Year Paid'], '')).trim();
 }
 
 // Baris company milik user yang login: INDEX(SELECT(company[...], Company = User login company), 1)
@@ -859,6 +863,313 @@ function buildPaymentCsv({ masterRow, paymentRows, employeeRows, bankRows, compa
   header[CSV_TEMPLATE.columnCount - 1] = '';
   return { csv: `${[header.join(','), ...lines].join('\n')}\n`, count: lines.length, total, warnings };
 }
+
+// Susunan Record Details untuk Service Charge Master, urut dari atas ke bawah
+const DETAIL_SECTIONS_TOP = [
+  [
+    { label: 'DATE', keys: [...PAID_DATE_KEYS, 'Date'], type: 'date' },
+    { label: 'Revenue Month', type: 'month' },
+    { label: 'Revenue Year' },
+    { label: 'Month to be Paid in', keys: ['Month to be Paid in', 'Month'], type: 'month' },
+    { label: 'Year to be Paid in', keys: ['Year to be Paid in', 'Year'] },
+    { label: 'Revenue', type: 'money' },
+    { label: 'Total Service Charge', type: 'money' },
+    {
+      label: 'Reserved for Loss & Breakage',
+      keys: ['Reserved for Loss & Breakage', 'Reserved for Loss and Breakage'],
+      type: 'money',
+    },
+    { label: 'Reserved for Employee Development', type: 'money' },
+    {
+      label: 'Distributable Service Charge (90%)',
+      keys: ['Distributable Service Charge (90%)', 'Distributable Service Charge'],
+      type: 'money',
+    },
+    { label: 'Standard Service Charge per Personnel', type: 'money' },
+    {
+      label: 'Standard Service Charge per Personnel (Based on Eligibility Factor)',
+      prefix: 'Standard Service Charge per Personnel Based on',
+      type: 'money',
+    },
+  ],
+  [
+    { label: 'No of All Staff With Full SC' },
+    { label: 'No. of Staff with 75% Allocation' },
+    { label: 'No. of staff with 50% Allocation' },
+    { label: 'No. of Staff with 25% Allocation' },
+    { label: 'No. of staff with Prorated Allocation' },
+  ],
+  [
+    { label: '100% Per Staff', type: 'money' },
+    { label: '75% Per Staff', type: 'money' },
+    { label: '50% Per Staff', type: 'money' },
+    { label: '25% Per Staff', type: 'money' },
+  ],
+];
+const DETAIL_SECTIONS_MIDDLE = [
+  [
+    { label: '100% Allocation', type: 'money' },
+    { label: '75% Allocation', type: 'money' },
+    { label: '50% Allocation', type: 'money' },
+    { label: '25% Allocation', type: 'money' },
+    { label: 'Prorated 100% Allocation', type: 'money' },
+    { label: 'Prorated 75% Allocation', type: 'money' },
+    { label: 'Prorated 50% Allocation', type: 'money' },
+    { label: 'Prorated 25% Allocation', type: 'money' },
+    { label: 'Total Allocation', type: 'money', isTotal: true },
+  ],
+  [
+    { label: 'Eligibility Factor 100%', type: 'factor' },
+    { label: 'Eligibility Factor 75%', type: 'factor' },
+    { label: 'Eligibility Factor 50%', type: 'factor' },
+    { label: 'Eligibility Factor 25%', type: 'factor' },
+    { label: 'Eligibility Factor Prorate', type: 'factor' },
+    { label: 'Sum Eligibility Factor', type: 'factor' },
+  ],
+];
+const DETAIL_SECTIONS_BOTTOM = [
+  [
+    { label: 'LastEditBy', keys: ['LastEditBy', 'Last Edited By'] },
+    { label: 'LastEditDate', keys: ['LastEditDate', 'Last Edited Date'], type: 'datetime' },
+  ],
+];
+
+// Mencocokkan nama kolom tanpa memperhatikan spasi, tanda baca, dan huruf besar/kecil
+const toLooseKey = (name) => String(name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+
+function findDetailColumn(row, field) {
+  const columns = Object.keys(row || {});
+  if (field.prefix) return columns.find((c) => toLooseKey(c).startsWith(toLooseKey(field.prefix))) || '';
+  for (const key of field.keys || [field.label]) {
+    const matched = columns.find((c) => toLooseKey(c) === toLooseKey(key));
+    if (matched) return matched;
+  }
+  return '';
+}
+
+function formatDetailValue(value, type) {
+  const raw = toSafePrimitiveText(value, '').trim();
+  if (raw === '') return '-';
+  if (type === 'money' || type === 'factor') {
+    const num = parseNumericFlexible(value, NaN);
+    if (Number.isNaN(num)) return raw;
+    if (type === 'factor') return num.toFixed(6);
+    const rounded = Math.round(num);
+    return rounded === 0 ? 'Rp -' : `Rp ${rounded.toLocaleString('en-US')}`;
+  }
+  if (type === 'percent') {
+    const num = parseNumericFlexible(raw.replace('%', ''), NaN);
+    if (Number.isNaN(num)) return raw;
+    // Persentase bisa tersimpan sebagai 0.25 maupun 25
+    return `${Number((!raw.includes('%') && num <= 1 ? num * 100 : num).toFixed(2))}%`;
+  }
+  if (type === 'month') {
+    const name = MONTH_NAMES[parseMonthIndex(raw)];
+    return name ? name[0] + name.slice(1).toLowerCase() : raw;
+  }
+  if (type === 'date' || type === 'datetime') {
+    const iso = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    const date = iso ? new Date(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3])) : parseDateValue(raw);
+    if (!date) return raw;
+    const options = { month: 'short', day: 'numeric', year: 'numeric' };
+    if (type === 'datetime') Object.assign(options, { hour: 'numeric', minute: '2-digit' });
+    return date.toLocaleString('en-US', options);
+  }
+  return raw;
+}
+
+function DetailSections({ row, sections, readDate }) {
+  return sections.map((fields, index) => (
+    <div key={fields[0].label} className={`space-y-3 ${index > 0 ? 'mt-4 pt-4 border-t border-dashed border-slate-400' : ''}`}>
+      {fields.map((field) => {
+        const column = findDetailColumn(row, field);
+        const isPaidDate = field.label === 'DATE' && PAID_DATE_KEYS.some((k) => toLooseKey(k) === toLooseKey(column));
+        const value = (isPaidDate && readDate(row)?.toISOString()) || row?.[column];
+        return (
+          <div key={field.label} className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-4">
+            <div className="text-slate-500 font-medium">{field.label}</div>
+            <div
+              className={`break-words text-[13px] ${
+                field.isTotal ? 'font-bold text-emerald-600' : 'font-medium text-slate-800'
+              }`}
+            >
+              {formatDetailValue(value, field.type)}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  ));
+}
+
+const EMPLOYEE_PHOTO_KEYS = ['Photo', 'Employee Photo', 'Profile Picture', 'Profile Photo', 'Picture', 'Image', 'photo_url', 'avatar_url'];
+
+function EmployeeCell({ name, photo }) {
+  return (
+    <div className="flex items-center gap-2">
+      <span className="relative w-6 h-7 shrink-0 overflow-hidden rounded bg-slate-200 text-slate-600 text-[10px] font-semibold flex items-center justify-center">
+        {name.charAt(0).toUpperCase()}
+        {/^https?:\/\//i.test(photo) && (
+          <img
+            src={photo}
+            alt=""
+            loading="lazy"
+            className="absolute inset-0 w-full h-full object-cover"
+            onError={(e) => {
+              e.currentTarget.style.display = 'none';
+            }}
+          />
+        )}
+      </span>
+      <span>{name}</span>
+    </div>
+  );
+}
+
+function RelatedTable({ title, rows, columns, employees, isLoading, error }) {
+  // Kolom karyawan bisa berisi email maupun Employee ID
+  const directory = useMemo(() => {
+    const map = new Map();
+    employees.forEach((emp) => {
+      [EMAIL_KEYS, ['Employee ID'], ['id']].forEach((keys) => {
+        const key = String(getFieldValue(emp, keys, '')).trim().toLowerCase();
+        if (key && !map.has(key)) map.set(key, emp);
+      });
+    });
+    return map;
+  }, [employees]);
+
+  const renderEmployee = (row) => {
+    const refs = [EMAIL_KEYS, ['Employee ID'], ['Employee']].map((keys) => String(getFieldValue(row, keys, '')).trim());
+    const employee = refs.map((ref) => ref && directory.get(ref.toLowerCase())).find(Boolean);
+    const name = String(
+      getFieldValue(employee, EMPLOYEE_NAME_KEYS, '') || getFieldValue(row, ['Employee Name'], '') || refs.find(Boolean) || '-'
+    );
+    return <EmployeeCell name={name} photo={String(getFieldValue(employee, EMPLOYEE_PHOTO_KEYS, ''))} />;
+  };
+
+  return (
+    <div className="my-4 rounded-xl border border-slate-200 overflow-hidden">
+      <div className="px-3 py-2.5 border-b border-slate-200 flex items-center gap-2">
+        <h4 className="text-sm font-semibold text-slate-900">{title}</h4>
+        <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[11px] font-semibold">{rows.length}</span>
+      </div>
+      {error ? (
+        <div className="p-3 text-rose-700 bg-rose-50">{error}</div>
+      ) : (
+        <div className="overflow-auto max-h-80">
+          <table className="min-w-full border-collapse">
+            <thead className="sticky top-0 z-10 bg-slate-50 text-slate-700">
+              <tr>
+                {columns.map((col) => (
+                  <th
+                    key={col.label}
+                    className={`py-2 px-3 font-semibold border-b border-slate-200 whitespace-nowrap ${
+                      col.isNumber ? 'text-right' : 'text-left'
+                    }`}
+                  >
+                    {col.label}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {rows.length === 0 ? (
+                <tr>
+                  <td colSpan={columns.length} className="py-5 px-3 text-center text-slate-400">
+                    {isLoading ? 'Loading...' : 'No records found.'}
+                  </td>
+                </tr>
+              ) : (
+                rows.map((row, index) => (
+                  <tr key={toSafePrimitiveText(row?.id, `row-${index}`)}>
+                    {columns.map((col) => (
+                      <td
+                        key={col.label}
+                        className={`py-1.5 px-3 whitespace-nowrap text-slate-700 ${col.isNumber ? 'text-right' : ''}`}
+                      >
+                        {col.isEmployee
+                          ? renderEmployee(row)
+                          : formatDetailValue(row?.[findDetailColumn(row, col)], col.type)}
+                      </td>
+                    ))}
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const PRORATE_COLUMNS = [
+  { label: 'Employee ID', isEmployee: true },
+  { label: 'Pro Rate %', keys: ['Pro Rate %', 'Pro Rate Percentage'], type: 'percent', isNumber: true },
+  { label: 'Days Worked', keys: ['Days Worked', 'No of Days Worked'], isNumber: true },
+  { label: 'Allocation', type: 'money', isNumber: true },
+  { label: 'Last Working Date', type: 'date' },
+];
+const PAYMENT_COLUMNS = [
+  { label: 'Employee', isEmployee: true },
+  { label: 'Rounded Amount', keys: ['Rounded Amount', 'Amount', 'Service Charge'], type: 'money', isNumber: true },
+  { label: 'Month Paid', keys: ['Month Paid', 'Month'], type: 'month' },
+  { label: 'Year', keys: ['Year', 'Year Paid'], isNumber: true },
+];
+
+function MasterDetails({ row, related, readDate }) {
+  const prorateRate = (r) => {
+    const value = formatDetailValue(r?.[findDetailColumn(r, PRORATE_COLUMNS[1])], 'percent');
+    return parseFloat(value) || 0;
+  };
+  const prorateRows = [...related.prorate].sort((a, b) => prorateRate(b) - prorateRate(a));
+  // Kolom database yang tidak ada di susunan tetap bisa dilihat di bagian paling bawah
+  const usedColumns = new Set(
+    [...DETAIL_SECTIONS_TOP, ...DETAIL_SECTIONS_MIDDLE, ...DETAIL_SECTIONS_BOTTOM].flat().map((f) => findDetailColumn(row, f))
+  );
+  usedColumns.add(findColumnName(row, STATUS_KEYS));
+  const otherColumns = Object.keys(row).filter((c) => !usedColumns.has(c));
+
+  return (
+    <div className="p-5 overflow-y-auto text-xs">
+      <DetailSections row={row} sections={DETAIL_SECTIONS_TOP} readDate={readDate} />
+      <RelatedTable
+        title="Staff with Prorated Allocations"
+        rows={prorateRows}
+        columns={PRORATE_COLUMNS}
+        employees={related.employees}
+        isLoading={related.isLoading}
+        error={related.prorateError}
+      />
+      <DetailSections row={row} sections={DETAIL_SECTIONS_MIDDLE} readDate={readDate} />
+      <RelatedTable
+        title="Related Service Charge Payments"
+        rows={related.payments}
+        columns={PAYMENT_COLUMNS}
+        employees={related.employees}
+        isLoading={related.isLoading}
+        error={related.paymentsError}
+      />
+      <DetailSections row={row} sections={DETAIL_SECTIONS_BOTTOM} readDate={readDate} />
+      {otherColumns.length > 0 && (
+        <details className="mt-4 pt-3 border-t border-slate-200">
+          <summary className="cursor-pointer font-semibold text-slate-500">Other fields ({otherColumns.length})</summary>
+          <div className="mt-3 space-y-3">
+            {otherColumns.map((column) => (
+              <div key={column} className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-4">
+                <div className="text-slate-500 font-medium">{column}</div>
+                <div className="break-words font-medium text-slate-800">{renderSafeModalValue(column, row[column])}</div>
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
+    </div>
+  );
+}
+
+const EMPTY_RELATED = { isLoading: false, prorate: [], payments: [], employees: [], prorateError: '', paymentsError: '' };
 
 function downloadTextFile(fileName, content) {
   const url = URL.createObjectURL(new Blob([content], { type: 'text/csv;charset=utf-8' }));
@@ -1407,6 +1718,8 @@ function ServiceChargeContent({ currentUser = null }) {
   const [inspectError, setInspectError] = useState('');
   const [csvResult, setCsvResult] = useState(null);
   const csvRequestRef = React.useRef(0);
+  const [relatedData, setRelatedData] = useState(EMPTY_RELATED);
+  const relatedRequestRef = React.useRef(0);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const missingOptionalTablesRef = React.useRef(
     (() => {
@@ -1756,7 +2069,33 @@ function ServiceChargeContent({ currentUser = null }) {
     },
   });
 
+  const loadRelatedData = async (row) => {
+    relatedRequestRef.current += 1;
+    const requestId = relatedRequestRef.current;
+    setRelatedData({ ...EMPTY_RELATED, isLoading: true });
+    const masterId = String(getFieldValue(row, MASTER_ID_KEYS, '')).trim();
+    const [prorate, payments, employees] = await Promise.allSettled(
+      [PRORATE_TABLE, DETAIL_TABLE, EMPLOYEE_TABLE].map((tableName) => fetchAllRows(tableName))
+    );
+    if (requestId !== relatedRequestRef.current) return;
+    const linked = (result) =>
+      (result.value || []).filter(
+        (r) => masterId && String(getFieldValue(r, DETAIL_MASTER_ID_KEYS, '')).trim() === masterId
+      );
+    const errorOf = (result, tableName) =>
+      result.status === 'rejected' ? `Could not read ${tableName}: ${result.reason?.message || 'unknown error'}` : '';
+    setRelatedData({
+      isLoading: false,
+      prorate: linked(prorate),
+      payments: linked(payments),
+      employees: employees.value || [],
+      prorateError: errorOf(prorate, PRORATE_TABLE),
+      paymentsError: errorOf(payments, DETAIL_TABLE),
+    });
+  };
+
   const openDetails = (row, isMaster) => {
+    if (isMaster) loadRelatedData(row);
     csvRequestRef.current += 1;
     setCsvResult(null);
     setInspectError('');
@@ -2564,35 +2903,38 @@ function ServiceChargeContent({ currentUser = null }) {
             {inspectError && (
               <div className="px-5 py-2.5 text-xs text-rose-700 bg-rose-50 border-b border-rose-200">{inspectError}</div>
             )}
-            <div className="p-5 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-              {Object.entries(inspectedRow)
-                .filter(
-                  ([key, val]) =>
-                    !(isInspectingMaster && key === findColumnName(inspectedRow, STATUS_KEYS)) &&
-                    !React.isValidElement(val) &&
-                    !isRawReactElementLike(val) &&
-                    key !== '$$typeof' &&
-                    key !== '_owner' &&
-                    key !== '_store' &&
-                    key !== '_self' &&
-                    key !== '_source'
-                )
-                .map(([key, val]) => {
-                  const safeDisplay = renderSafeModalValue(key, val);
-                  return (
-                    <div key={key} className="p-2.5 rounded-lg bg-slate-50 border border-slate-100">
-                      <div className="text-[11px] font-semibold text-slate-500">
-                        {renderStrictChild(key, '-')}
+            {isInspectingMaster ? (
+              <MasterDetails row={inspectedRow} related={relatedData} readDate={createPaidDateReader(masterRows)} />
+            ) : (
+              <div className="p-5 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                {Object.entries(inspectedRow)
+                  .filter(
+                    ([key, val]) =>
+                      !React.isValidElement(val) &&
+                      !isRawReactElementLike(val) &&
+                      key !== '$$typeof' &&
+                      key !== '_owner' &&
+                      key !== '_store' &&
+                      key !== '_self' &&
+                      key !== '_source'
+                  )
+                  .map(([key, val]) => {
+                    const safeDisplay = renderSafeModalValue(key, val);
+                    return (
+                      <div key={key} className="p-2.5 rounded-lg bg-slate-50 border border-slate-100">
+                        <div className="text-[11px] font-semibold text-slate-500">
+                          {renderStrictChild(key, '-')}
+                        </div>
+                        <div className="mt-0.5 font-medium text-slate-800 break-words">
+                          {React.isValidElement(safeDisplay)
+                            ? safeDisplay
+                            : renderStrictChild(safeDisplay, '-')}
+                        </div>
                       </div>
-                      <div className="mt-0.5 font-medium text-slate-800 break-words">
-                        {React.isValidElement(safeDisplay)
-                          ? safeDisplay
-                          : renderStrictChild(safeDisplay, '-')}
-                      </div>
-                    </div>
-                  );
-                })}
-            </div>
+                    );
+                  })}
+              </div>
+            )}
           </div>
         </div>
       )}
