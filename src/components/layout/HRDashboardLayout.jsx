@@ -13,7 +13,6 @@ import {
   X,
   ChevronDown,
   Zap,
-  ArrowLeftRight,
   Clock,
   Wallet,
   FileText
@@ -187,20 +186,6 @@ export default function HRDashboardLayout() {
         window.location.reload();
       }
     }
-  };
-
-  const handleSwitchAccount = async () => {
-    if (currentUser) {
-      const existingOriginal = localStorage.getItem('hris_original_super_admin');
-      if (!existingOriginal) {
-        localStorage.setItem('hris_original_super_admin', JSON.stringify(currentUser));
-      }
-    }
-    await supabase.auth.signOut();
-    localStorage.removeItem('hris_session_data');
-    localStorage.setItem('hris_super_admin_active', 'true');
-    setIsSuperAdminMode(true);
-    navigate('/login');
   };
 
   const getCleanProp = (obj, targetNames, fallback = '') => {
@@ -483,18 +468,6 @@ export default function HRDashboardLayout() {
 
                       {isSuperAdminMode && (
                         <>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setDropdownOpen(false);
-                              handleSwitchAccount();
-                            }}
-                            className="mt-2.5 w-full text-center py-1.5 px-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold shadow-xs transition flex items-center justify-center gap-1.5 cursor-pointer"
-                          >
-                            <ArrowLeftRight className="w-3.5 h-3.5" />
-                            {currentLang === 'id' ? 'Ganti Akun (Login)' : 'Switch Account (Login)'}
-                          </button>
-
                           <div className="mt-2 flex flex-col gap-1.5 border-t border-indigo-100 pt-2">
                             <span className="text-[10px] font-bold text-indigo-500 uppercase px-1">
                               {currentLang === 'id' ? 'Ganti Akun Cepat' : 'Quick Switch'}

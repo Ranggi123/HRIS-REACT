@@ -305,22 +305,6 @@ export default function TopNav({
 
                     {isSuperAdminMode && (
                       <>
-                        <button 
-                          type="button" 
-                          onClick={() => {
-                            setDropdownOpen(false);
-                            if (typeof onSwitchAccount === 'function') {
-                              onSwitchAccount();
-                            }
-                          }}
-                          className="mt-2.5 w-full text-center py-1.5 px-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold shadow-xs transition flex items-center justify-center gap-1.5 cursor-pointer active:scale-98"
-                        >
-                          <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"></path>
-                          </svg>
-                          {currentLang === 'id' ? 'Ganti Akun (Login)' : 'Switch Account (Login)'}
-                        </button>
-
                         <div className="mt-2 flex flex-col gap-1.5 border-t border-indigo-100 pt-2">
                           <span className="text-[10px] font-bold text-indigo-500 uppercase px-1">
                             {currentLang === 'id' ? 'Ganti Akun Cepat' : 'Quick Switch'}
