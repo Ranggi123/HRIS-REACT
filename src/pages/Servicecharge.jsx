@@ -732,7 +732,7 @@ function findUserCompanyRow(companyRows, userCompany) {
 
 // Menyusun CSV sesuai template Service Charge Official: semua baris sc_payment ikut ditulis,
 // dan data yang kurang ditandai lewat peringatan
-function buildPaymentCsv({ masterRow, paymentRows, employeeRows, bankRows, companyRows, userCompany, today }) {
+function buildPaymentCsv({ masterRow, paidDate, paymentRows, employeeRows, bankRows, companyRows, userCompany, today }) {
   const text = (row, keys) => String(getFieldValue(row, keys, '')).trim();
   const toCsvField = (value) => {
     const str = String(value).replace(/[\r\n]+/g, ' ').trim();
@@ -756,6 +756,11 @@ function buildPaymentCsv({ masterRow, paymentRows, employeeRows, bankRows, compa
     const year = getYearText(row);
     return MONTH_NAMES[monthIndex] && year ? `${MONTH_NAMES[monthIndex]} ${year.slice(-2)}` : '';
   };
+
+  // Keterangan memakai bulan pembayaran (Desember), bukan bulan revenue (November)
+  const paidMonthYear = paidDate
+    ? `${MONTH_NAMES[paidDate.getMonth()]} ${String(paidDate.getFullYear()).slice(-2)}`
+    : '';
 
   const problems = {
     'No matching employee in employee_directory': [],
@@ -784,7 +789,7 @@ function buildPaymentCsv({ masterRow, paymentRows, employeeRows, bankRows, compa
     const bank = bankByUid.get(pick(['BANK_UID']).toLowerCase());
     const bankShortName = text(bank, BANK_SHORT_NAME_KEYS) || pick(BANK_SHORT_NAME_KEYS);
     const monthYear =
-      text(payment, CSV_DESCRIPTION_KEYS) || describeMonthYear(payment) || describeMonthYear(masterRow);
+      text(payment, CSV_DESCRIPTION_KEYS) || paidMonthYear || describeMonthYear(payment) || describeMonthYear(masterRow);
 
     if (!employee) {
       problems['No matching employee in employee_directory'].push(label);
@@ -864,14 +869,31 @@ function buildPaymentCsv({ masterRow, paymentRows, employeeRows, bankRows, compa
   return { csv: `${[header.join(','), ...lines].join('\n')}\n`, count: lines.length, total, warnings };
 }
 
+// Mengambil angka dari kolom pertama yang cocok; NaN jika kolom tidak ada atau kosong
+function getDetailNumber(row, keys) {
+  return parseNumericFlexible(row?.[findDetailColumn(row, { keys })], NaN);
+}
+
+const STAFF_COUNT_KEYS = {
+  full: ['No of Full SC', 'No of All Staff With Full SC'],
+  75: ['No. of Staff 75%', 'No. of Staff with 75% Allocation'],
+  50: ['No. of Staff 50%', 'No. of Staff with 50% Allocation'],
+  25: ['No. of Staff 25%', 'No. of Staff with 25% Allocation'],
+};
+
+// Nilai per staff = total alokasi / jumlah staff
+const allocationPerStaff = (percent) => (row) => {
+  const count = getDetailNumber(row, STAFF_COUNT_KEYS[percent]);
+  return count === 0 ? 0 : getDetailNumber(row, [`${percent}% Allocation`]) / count;
+};
+
 // Susunan Record Details untuk Service Charge Master, urut dari atas ke bawah
 const DETAIL_SECTIONS_TOP = [
   [
-    { label: 'DATE', keys: [...PAID_DATE_KEYS, 'Date'], type: 'date' },
-    { label: 'Revenue Month', type: 'month' },
-    { label: 'Revenue Year' },
-    { label: 'Month to be Paid in', keys: ['Month to be Paid in', 'Month'], type: 'month' },
-    { label: 'Year to be Paid in', keys: ['Year to be Paid in', 'Year'] },
+    { label: 'DATE', keys: ['Date'], type: 'date', hideIfMissing: true },
+    { label: 'Revenue Month', keys: ['Month', 'Revenue Month'], type: 'month' },
+    { label: 'Revenue Year', keys: ['Year', 'Revenue Year'] },
+    { label: 'Date to be Paid', keys: PAID_DATE_KEYS, type: 'paidDate' },
     { label: 'Revenue', type: 'money' },
     { label: 'Total Service Charge', type: 'money' },
     {
@@ -882,10 +904,15 @@ const DETAIL_SECTIONS_TOP = [
     { label: 'Reserved for Employee Development', type: 'money' },
     {
       label: 'Distributable Service Charge (90%)',
-      keys: ['Distributable Service Charge (90%)', 'Distributable Service Charge'],
+      type: 'money',
+      // Total Service Charge dikurangi 10%
+      compute: (row) => getDetailNumber(row, ['Total Service Charge']) * 0.9,
+    },
+    {
+      label: 'Standard Service Charge per Personnel',
+      keys: ['Service Charge per Personnel', 'Standard Service Charge per Personnel'],
       type: 'money',
     },
-    { label: 'Standard Service Charge per Personnel', type: 'money' },
     {
       label: 'Standard Service Charge per Personnel (Based on Eligibility Factor)',
       prefix: 'Standard Service Charge per Personnel Based on',
@@ -893,17 +920,20 @@ const DETAIL_SECTIONS_TOP = [
     },
   ],
   [
-    { label: 'No of All Staff With Full SC' },
-    { label: 'No. of Staff with 75% Allocation' },
-    { label: 'No. of staff with 50% Allocation' },
-    { label: 'No. of Staff with 25% Allocation' },
-    { label: 'No. of staff with Prorated Allocation' },
-  ],
-  [
-    { label: '100% Per Staff', type: 'money' },
-    { label: '75% Per Staff', type: 'money' },
-    { label: '50% Per Staff', type: 'money' },
-    { label: '25% Per Staff', type: 'money' },
+    {
+      label: 'No of All Staff With Full SC',
+      keys: STAFF_COUNT_KEYS.full,
+      extra: (row) =>
+        getDetailNumber(row, ['Full of SC per Person', 'Full SC per Person']) *
+        getDetailNumber(row, STAFF_COUNT_KEYS.full),
+    },
+    { label: 'No. of Staff with 75% Allocation', keys: STAFF_COUNT_KEYS[75], extra: allocationPerStaff(75) },
+    { label: 'No. of staff with 50% Allocation', keys: STAFF_COUNT_KEYS[50], extra: allocationPerStaff(50) },
+    { label: 'No. of Staff with 25% Allocation', keys: STAFF_COUNT_KEYS[25], extra: allocationPerStaff(25) },
+    {
+      label: 'No. of staff with Prorated Allocation',
+      keys: ['No. of Prorated', 'No. of Staff Prorated', 'No. of Staff with Prorated Allocation'],
+    },
   ],
 ];
 const DETAIL_SECTIONS_MIDDLE = [
@@ -918,15 +948,17 @@ const DETAIL_SECTIONS_MIDDLE = [
     { label: 'Prorated 25% Allocation', type: 'money' },
     { label: 'Total Allocation', type: 'money', isTotal: true },
   ],
-  [
-    { label: 'Eligibility Factor 100%', type: 'factor' },
-    { label: 'Eligibility Factor 75%', type: 'factor' },
-    { label: 'Eligibility Factor 50%', type: 'factor' },
-    { label: 'Eligibility Factor 25%', type: 'factor' },
-    { label: 'Eligibility Factor Prorate', type: 'factor' },
-    { label: 'Sum Eligibility Factor', type: 'factor' },
-  ],
 ];
+const ELIGIBILITY_FIELDS = [
+  { label: 'Eligibility Factor 100%', type: 'factor' },
+  { label: 'Eligibility Factor 75%', type: 'factor' },
+  { label: 'Eligibility Factor 50%', type: 'factor' },
+  { label: 'Eligibility Factor 25%', type: 'factor' },
+  { label: 'Eligibility Factor Prorate', type: 'factor' },
+  { label: 'Sum Eligibility Factor', type: 'factor' },
+];
+// Kolom yang sengaja tidak ditampilkan
+const HIDDEN_DETAIL_FIELDS = ['100% Per Staff', '75% Per Staff', '50% Per Staff', '25% Per Staff'].map((label) => ({ label }));
 const DETAIL_SECTIONS_BOTTOM = [
   [
     { label: 'LastEditBy', keys: ['LastEditBy', 'Last Edited By'] },
@@ -978,26 +1010,49 @@ function formatDetailValue(value, type) {
   return raw;
 }
 
+// Date to be Paid; jika tanggalnya kosong, gabungkan Month to be Paid in dan Year to be Paid in
+function formatPaidDate(row, readDate) {
+  const date = readDate(row);
+  if (date) return formatDetailValue(date.toISOString(), 'date');
+  const month = formatDetailValue(row?.[findDetailColumn(row, { label: 'Month to be Paid in' })], 'month');
+  const year = formatDetailValue(row?.[findDetailColumn(row, { label: 'Year to be Paid in' })]);
+  return [month, year].filter((part) => part !== '-').join(' ') || '-';
+}
+
+function DetailField({ row, field, readDate }) {
+  const column = findDetailColumn(row, field);
+  if (field.hideIfMissing && !column) return null;
+  const formatNumber = (num, type) => (Number.isFinite(num) ? formatDetailValue(num, type) : '-');
+  let value;
+  if (field.type === 'paidDate') value = formatPaidDate(row, readDate);
+  else if (field.compute) value = formatNumber(field.compute(row), field.type);
+  else value = formatDetailValue(row?.[column], field.type);
+
+  return (
+    <div className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-4">
+      <div className="text-slate-500 font-medium">{field.label}</div>
+      <div
+        className={`break-words text-[13px] ${field.isTotal ? 'font-bold text-emerald-600' : 'font-medium text-slate-800'}`}
+      >
+        {field.extra ? (
+          <div className="flex">
+            <span className="w-16 shrink-0">{value}</span>
+            <span>{formatNumber(field.extra(row), 'money')}</span>
+          </div>
+        ) : (
+          value
+        )}
+      </div>
+    </div>
+  );
+}
+
 function DetailSections({ row, sections, readDate }) {
   return sections.map((fields, index) => (
     <div key={fields[0].label} className={`space-y-3 ${index > 0 ? 'mt-4 pt-4 border-t border-dashed border-slate-400' : ''}`}>
-      {fields.map((field) => {
-        const column = findDetailColumn(row, field);
-        const isPaidDate = field.label === 'DATE' && PAID_DATE_KEYS.some((k) => toLooseKey(k) === toLooseKey(column));
-        const value = (isPaidDate && readDate(row)?.toISOString()) || row?.[column];
-        return (
-          <div key={field.label} className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-4">
-            <div className="text-slate-500 font-medium">{field.label}</div>
-            <div
-              className={`break-words text-[13px] ${
-                field.isTotal ? 'font-bold text-emerald-600' : 'font-medium text-slate-800'
-              }`}
-            >
-              {formatDetailValue(value, field.type)}
-            </div>
-          </div>
-        );
-      })}
+      {fields.map((field) => (
+        <DetailField key={field.label} row={row} field={field} readDate={readDate} />
+      ))}
     </div>
   ));
 }
@@ -1126,7 +1181,15 @@ function MasterDetails({ row, related, readDate }) {
   const prorateRows = [...related.prorate].sort((a, b) => prorateRate(b) - prorateRate(a));
   // Kolom database yang tidak ada di susunan tetap bisa dilihat di bagian paling bawah
   const usedColumns = new Set(
-    [...DETAIL_SECTIONS_TOP, ...DETAIL_SECTIONS_MIDDLE, ...DETAIL_SECTIONS_BOTTOM].flat().map((f) => findDetailColumn(row, f))
+    [
+      ...DETAIL_SECTIONS_TOP,
+      ...DETAIL_SECTIONS_MIDDLE,
+      ...DETAIL_SECTIONS_BOTTOM,
+      ELIGIBILITY_FIELDS,
+      HIDDEN_DETAIL_FIELDS,
+    ]
+      .flat()
+      .map((f) => findDetailColumn(row, f))
   );
   usedColumns.add(findColumnName(row, STATUS_KEYS));
   const otherColumns = Object.keys(row).filter((c) => !usedColumns.has(c));
@@ -1152,19 +1215,20 @@ function MasterDetails({ row, related, readDate }) {
         error={related.paymentsError}
       />
       <DetailSections row={row} sections={DETAIL_SECTIONS_BOTTOM} readDate={readDate} />
-      {otherColumns.length > 0 && (
-        <details className="mt-4 pt-3 border-t border-slate-200">
-          <summary className="cursor-pointer font-semibold text-slate-500">Other fields ({otherColumns.length})</summary>
-          <div className="mt-3 space-y-3">
-            {otherColumns.map((column) => (
-              <div key={column} className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-4">
-                <div className="text-slate-500 font-medium">{column}</div>
-                <div className="break-words font-medium text-slate-800">{renderSafeModalValue(column, row[column])}</div>
-              </div>
-            ))}
-          </div>
-        </details>
-      )}
+      <details className="mt-4 pt-3 border-t border-slate-200">
+        <summary className="cursor-pointer font-semibold text-slate-500">Other Fields ({ELIGIBILITY_FIELDS.length + otherColumns.length})</summary>
+        <div className="mt-3 space-y-3">
+          {ELIGIBILITY_FIELDS.map((field) => (
+            <DetailField key={field.label} row={row} field={field} readDate={readDate} />
+          ))}
+          {otherColumns.map((column) => (
+            <div key={column} className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-4">
+              <div className="text-slate-500 font-medium">{column}</div>
+              <div className="break-words font-medium text-slate-800">{renderSafeModalValue(column, row[column])}</div>
+            </div>
+          ))}
+        </div>
+      </details>
     </div>
   );
 }
@@ -2144,9 +2208,7 @@ function ServiceChargeContent({ currentUser = null }) {
     const isLatest = () => requestId === csvRequestRef.current;
     setCsvResult({ isLoading: true });
     try {
-      const monthIndex = getMonthIndex(row);
-      const year = getYearText(row);
-      if (monthIndex < 0 || !year) throw new Error('Month or Year is empty on this record.');
+      if (getMonthIndex(row) < 0 || !getYearText(row)) throw new Error('Month or Year is empty on this record.');
       const [payments, employees, banks, companies] = await Promise.all([
         fetchAllRows(DETAIL_TABLE),
         fetchAllRows(EMPLOYEE_TABLE),
@@ -2154,10 +2216,20 @@ function ServiceChargeContent({ currentUser = null }) {
         safeFetchOptionalTable([COMPANY_TABLE]),
       ]);
       if (!isLatest()) return;
+      // Month di sc_master adalah bulan revenue, sedangkan di sc_payment bisa bulan pembayaran.
+      // Karena itu periode diambil dari data payment milik Service Charge ini.
+      const masterId = String(getFieldValue(row, MASTER_ID_KEYS, '')).trim();
+      const periodOf = (r) => `${getMonthIndex(r)}|${getYearText(r)}`;
+      const linkedPeriods = payments
+        .filter((r) => masterId && String(getFieldValue(r, DETAIL_MASTER_ID_KEYS, '')).trim() === masterId)
+        .map(periodOf);
+      const periods = new Set(linkedPeriods.length > 0 ? linkedPeriods : [periodOf(row)]);
+
       const today = new Date();
       const result = buildPaymentCsv({
         masterRow: row,
-        paymentRows: payments.filter((r) => getMonthIndex(r) === monthIndex && getYearText(r) === year),
+        paidDate: createPaidDateReader(masterRows)(row),
+        paymentRows: payments.filter((r) => periods.has(periodOf(r))),
         employeeRows: employees,
         bankRows: banks,
         companyRows: companies,
