@@ -747,6 +747,57 @@ function sortRowsByColumn(rows, sort, getValue) {
   return [...filled, ...blanks].map((e) => e.row);
 }
 
+const MASTER_ID_COLUMNS = new Set(MASTER_ID_KEYS.map(normalizeColumn));
+
+// Payrol Master ID hanya dipakai sebagai penghubung data, tidak ditampilkan di daftar maupun detail
+function isHiddenColumn(col) {
+  return MASTER_ID_COLUMNS.has(normalizeColumn(col));
+}
+
+function formatMonthName(val) {
+  const month = toNumberOrNull(val);
+  if (!Number.isInteger(month) || month < 1 || month > 12) return toSafePrimitiveText(val, '-');
+  return new Date(2000, month - 1, 1).toLocaleDateString('en-US', { month: 'long' });
+}
+
+function formatDisplayDate(val) {
+  // Tanggal tanpa jam dibaca sebagai waktu lokal agar tidak bergeser satu hari
+  const isDateOnly = /^\d{4}-\d{2}-\d{2}$/.test(String(val).trim());
+  const date = parseDateValue(isDateOnly ? `${String(val).trim()}T00:00:00` : val);
+  if (!date) return toSafePrimitiveText(val, '-');
+  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+function toCsvCell(val) {
+  let text = toSafePrimitiveText(val, '');
+  // Cegah teks yang diawali =, +, -, @ dijalankan sebagai formula di Excel
+  if (/^[=+\-@\t\r]/.test(text) && Number.isNaN(Number(text))) text = `'${text}`;
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+function downloadCsv(fileName, columns, rows, getValue) {
+  const lines = [columns, ...rows.map((row) => columns.map((col) => getValue(row, col)))];
+  const csv = lines.map((line) => line.map(toCsvCell).join(',')).join('\r\n');
+  // BOM agar Excel membaca UTF-8 dengan benar
+  const url = URL.createObjectURL(new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function DetailField({ label, children }) {
+  return (
+    <div className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-4 text-xs">
+      <dt className="text-slate-500">{label}</dt>
+      <dd className="tabular-nums font-medium text-slate-900">{children}</dd>
+    </div>
+  );
+}
+
 function SortableHeader({ column, sort, onSort }) {
   const isActive = sort.column === column;
   let arrow = '↕';
@@ -1577,7 +1628,7 @@ function PayrollContent({ currentUser = null }) {
   const handleSubmitMaster = async (e) => {
     e.preventDefault();
     if (!masterForm.date || masterForm.date < monthBounds.minDate || masterForm.date > monthBounds.maxDate) {
-      setFeedbackMessage(`Date must be within the current month (${monthBounds.minDate} to ${monthBounds.maxDate}).`);
+      setFeedbackMessage(`Payment Date must be within the current month (${monthBounds.minDate} to ${monthBounds.maxDate}).`);
       return;
     }
 
@@ -1643,7 +1694,7 @@ function PayrollContent({ currentUser = null }) {
 
       setIsAddMasterOpen(false);
       setFeedbackMessage(
-        `Payroll Master (${finalMasterId}) created with ${eligibleEmployees.length} employee payroll records.`
+        `Payroll ${masterForm.month}/${masterForm.year} created with ${eligibleEmployees.length} employee payroll records.`
       );
       // Langsung membuka halaman detail master yang baru dibuat
       await loadMasterData(finalMasterId);
@@ -1703,7 +1754,9 @@ function PayrollContent({ currentUser = null }) {
           const { error } = await supabase.from(MASTER_TABLE).delete().eq('Payrol Master ID', targetMasterId);
           if (error) throw error;
         }
-        setFeedbackMessage(`Deleted Payroll Master ${targetMasterId || ''} and all matching payroll records.`);
+        setFeedbackMessage(
+          `Deleted Payroll ${getFieldValue(deleteTarget.row, ['Month'], '-')}/${getFieldValue(deleteTarget.row, ['Year'], '-')} and all matching payroll records.`
+        );
         await loadMasterData('');
         await loadDetailData('');
       } else if (deleteTarget.type === 'detail') {
@@ -1729,10 +1782,10 @@ function PayrollContent({ currentUser = null }) {
 
   const masterColumns = useMemo(() => {
     if (masterRows.length === 0) {
-      return ['Payrol Master ID', 'Month', 'Year', 'Date', 'Created On', 'status'];
+      return ['Month', 'Year', 'Date', 'Created On', 'status'];
     }
-    const keys = Object.keys(masterRows[0]).filter((k) => k !== 'id' && k !== 'ID');
-    if (keys.length === 0) return ['Payrol Master ID', 'Month', 'Year', 'Date', 'status'];
+    const keys = Object.keys(masterRows[0]).filter((k) => !isHiddenColumn(k));
+    if (keys.length === 0) return ['Month', 'Year', 'Date', 'status'];
     // Status selalu di kolom terakhir, tepat sebelum Action
     const isStatus = (k) => STATUS_KEYS.some((sk) => normalizeColumn(sk) === normalizeColumn(k));
     return [...keys.filter((k) => !isStatus(k)), ...keys.filter(isStatus)];
@@ -1746,7 +1799,7 @@ function PayrollContent({ currentUser = null }) {
     }
     const leadingNormalized = leading.map(normalizeColumn);
     const rest = Object.keys(detailRows[0]).filter(
-      (k) => k !== 'id' && k !== 'ID' && !leadingNormalized.includes(normalizeColumn(k))
+      (k) => !isHiddenColumn(k) && !leadingNormalized.includes(normalizeColumn(k))
     );
     return [...leading, ...rest];
   }, [detailRows]);
@@ -1818,6 +1871,32 @@ function PayrollContent({ currentUser = null }) {
     [filteredDetailRows, detailSort, employeeIndex]
   );
 
+  // Mengunduh baris yang sedang tampil sesuai pencarian, filter, dan urutan aktif
+  const handleDownloadCsv = () => {
+    const columns = detailColumns.filter((col) => col !== 'Employee');
+    const period = [getFieldValue(selectedMasterRow, ['Year'], ''), getFieldValue(selectedMasterRow, ['Month'], '')]
+      .map((part) => String(part).replace(/[^\w]/g, '').padStart(2, '0'))
+      .join('-');
+    downloadCsv(`payroll-${period}.csv`, columns, sortedDetailRows, (row, col) =>
+      col === 'Employee Name'
+        ? getPayrollEmployeeName(row, findEmployeeForPayroll(row, employeeIndex))
+        : getFieldValue(row, [col], '')
+    );
+  };
+
+  // Escape menutup pop up yang paling atas
+  useEffect(() => {
+    if (!selectedMasterRow && !inspectedRow && !deleteTarget) return undefined;
+    const handleKeyDown = (e) => {
+      if (e.key !== 'Escape' || isSaving) return;
+      if (deleteTarget) setDeleteTarget(null);
+      else if (inspectedRow) setInspectedRow(null);
+      else setSelectedMasterRow(null);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [selectedMasterRow, inspectedRow, deleteTarget, isSaving]);
+
   const handleMasterSort = (column) => {
     setMasterSort((prev) => nextSort(prev, column));
     setMasterPage(1);
@@ -1850,450 +1929,476 @@ function PayrollContent({ currentUser = null }) {
     return sortedDetailRows.slice(start, start + detailPageSize);
   }, [sortedDetailRows, detailPage, detailPageSize]);
 
+  const feedbackBanner = feedbackMessage && (
+    <div className="bg-indigo-50 border border-indigo-200 text-indigo-800 rounded-xl px-4 py-2.5 text-xs font-medium flex items-center justify-between gap-2">
+      <span>{renderStrictChild(feedbackMessage, '')}</span>
+      <button
+        type="button"
+        onClick={() => setFeedbackMessage('')}
+        className="text-indigo-600 hover:text-indigo-900 font-bold"
+      >
+        ✕
+      </button>
+    </div>
+  );
+
   return (
     <div className="p-3 sm:p-5 space-y-4 bg-slate-50 min-h-screen text-slate-800 tracking-[0.01em] leading-relaxed">
       {/* Header & Toolbar */}
       <div className="bg-white rounded-xl border border-slate-200 p-3.5 sm:p-4 shadow-xs flex flex-wrap items-center justify-between gap-3">
-        {selectedMasterRow ? (
-          <div className="flex items-center gap-3 min-w-0">
-            <button
-              type="button"
-              onClick={() => setSelectedMasterRow(null)}
-              className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition shrink-0"
-            >
-              ← Back
-            </button>
-            <div className="min-w-0">
-              <h1 className="text-lg sm:text-xl font-bold text-slate-900 tracking-normal">Payroll Detail</h1>
-              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 mt-0.5">
-                <span className="font-mono font-semibold text-indigo-700 tracking-[0.04em]">
-                  {renderStrictChild(selectedMasterId, '-')}
-                </span>
-                <span>
-                  Period {toSafePrimitiveText(getFieldValue(selectedMasterRow, ['Month'], ''), '-')}/
-                  {toSafePrimitiveText(getFieldValue(selectedMasterRow, ['Year'], ''), '-')}
-                </span>
-                <StatusBadge statusValue={getFieldValue(selectedMasterRow, STATUS_KEYS, '')} />
-              </div>
-            </div>
-          </div>
-        ) : (
-          <div>
-            <h1 className="text-lg sm:text-xl font-bold text-slate-900 tracking-normal">Payroll Management</h1>
-            <p className="text-xs text-slate-500 tracking-[0.015em] leading-relaxed mt-0.5">
-              Click a row to view its details.
-            </p>
-          </div>
-        )}
+        <div>
+          <h1 className="text-lg sm:text-xl font-bold text-slate-900 tracking-normal">Payroll Management</h1>
+          <p className="text-xs text-slate-500 tracking-[0.015em] leading-relaxed mt-0.5">
+            Click a row to view its details.
+          </p>
+        </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => {
-              loadMasterData(selectedMasterId);
-              if (selectedMasterId) {
-                loadDetailData(selectedMasterId);
-                loadEmployees();
-              }
+              loadMasterData();
             }}
             className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition"
           >
             Refresh
           </button>
 
-          {!selectedMasterRow && (
-            <button
-              type="button"
-              onClick={openAddMasterModal}
-              className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-xs transition"
-            >
-              + Add
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={openAddMasterModal}
+            className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-xs transition"
+          >
+            + Add
+          </button>
         </div>
       </div>
       {/* Feedback Banner */}
-      {feedbackMessage && (
-        <div className="bg-indigo-50 border border-indigo-200 text-indigo-800 rounded-xl px-4 py-2.5 text-xs font-medium flex items-center justify-between gap-2">
-          <span>{renderStrictChild(feedbackMessage, '')}</span>
-          <button
-            type="button"
-            onClick={() => setFeedbackMessage('')}
-            className="text-indigo-600 hover:text-indigo-900 font-bold"
-          >
-            ✕
-          </button>
+      {!selectedMasterRow && feedbackBanner}
+
+      {/* Daftar payroll_master */}
+      <section className="w-full bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden flex flex-col">
+        <div className="p-3.5 border-b border-slate-200 flex items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm sm:text-base font-bold text-slate-900 tracking-normal">Payroll Master</h2>
+            <p className="text-[11px] text-slate-500 tracking-[0.015em]">
+              Database source: <span className="font-mono font-semibold tracking-[0.04em]">{MASTER_TABLE}</span> (Sorted
+              by Created On, newest first)
+            </p>
+          </div>
+          <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[11px] font-semibold tracking-[0.02em]">
+            {renderStrictChild(filteredMasterRows.length, 0)} rows
+          </span>
         </div>
-      )}
 
-      {!selectedMasterRow ? (
-        /* HALAMAN 1: daftar payroll_master */
-        <section className="w-full bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden flex flex-col">
-          <div className="p-3.5 border-b border-slate-200 flex items-center justify-between gap-2">
-            <div>
-              <h2 className="text-sm sm:text-base font-bold text-slate-900 tracking-normal">Payroll Master</h2>
-              <p className="text-[11px] text-slate-500 tracking-[0.015em]">
-                Database source: <span className="font-mono font-semibold tracking-[0.04em]">{MASTER_TABLE}</span>{' '}
-                (Sorted by Created On, newest first)
-              </p>
-            </div>
-            <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[11px] font-semibold tracking-[0.02em]">
-              {renderStrictChild(filteredMasterRows.length, 0)} rows
-            </span>
+        <div className="p-3 border-b border-slate-100 bg-slate-50/60 flex flex-col sm:flex-row gap-2">
+          <input
+            type="text"
+            value={masterSearch}
+            onChange={(e) => {
+              setMasterSearch(e.target.value);
+              setMasterPage(1);
+            }}
+            placeholder="Search payroll master..."
+            className="flex-1 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs tracking-[0.015em] focus:outline-none focus:ring-2 focus:ring-indigo-500"
+          />
+          <select
+            value={masterStatusFilter}
+            onChange={(e) => {
+              setMasterStatusFilter(e.target.value);
+              setMasterPage(1);
+            }}
+            className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs tracking-[0.015em] focus:outline-none focus:ring-2 focus:ring-indigo-500"
+          >
+            <option value="ALL">All Status</option>
+            {masterStatusOptions.map((st) => (
+              <option key={st} value={st}>
+                {renderStrictChild(st, '-')}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {masterError && (
+          <div className="p-3 text-xs text-rose-700 bg-rose-50 border-b border-rose-200">
+            {renderStrictChild(masterError, '')}
           </div>
+        )}
 
-          <div className="p-3 border-b border-slate-100 bg-slate-50/60 flex flex-col sm:flex-row gap-2">
-            <input
-              type="text"
-              value={masterSearch}
-              onChange={(e) => {
-                setMasterSearch(e.target.value);
-                setMasterPage(1);
-              }}
-              placeholder="Search payroll master..."
-              className="flex-1 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs tracking-[0.015em] focus:outline-none focus:ring-2 focus:ring-indigo-500"
-            />
-            <select
-              value={masterStatusFilter}
-              onChange={(e) => {
-                setMasterStatusFilter(e.target.value);
-                setMasterPage(1);
-              }}
-              className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs tracking-[0.015em] focus:outline-none focus:ring-2 focus:ring-indigo-500"
-            >
-              <option value="ALL">All Status</option>
-              {masterStatusOptions.map((st) => (
-                <option key={st} value={st}>
-                  {renderStrictChild(st, '-')}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {masterError && (
-            <div className="p-3 text-xs text-rose-700 bg-rose-50 border-b border-rose-200">
-              {renderStrictChild(masterError, '')}
-            </div>
-          )}
-
-          <div className="overflow-auto max-h-[62vh] relative">
-            <table className="min-w-full text-left border-collapse text-xs tracking-[0.015em]">
-              <thead className="bg-slate-100 text-slate-600 uppercase text-[11px] tracking-[0.05em] sticky top-0 z-10">
+        <div className="overflow-auto max-h-[62vh] relative">
+          <table className="min-w-full text-left border-collapse text-xs tracking-[0.015em]">
+            <thead className="bg-slate-100 text-slate-600 uppercase text-[11px] tracking-[0.05em] sticky top-0 z-10">
+              <tr>
+                {masterColumns.map((col) => (
+                  <SortableHeader key={col} column={col} sort={masterSort} onSort={handleMasterSort} />
+                ))}
+                <th className="py-2.5 px-3 font-semibold border-b border-slate-200 whitespace-nowrap text-right">
+                  Action
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {paginatedMasterRows.length === 0 ? (
                 <tr>
-                  {masterColumns.map((col) => (
-                    <SortableHeader key={col} column={col} sort={masterSort} onSort={handleMasterSort} />
-                  ))}
-                  <th className="py-2.5 px-3 font-semibold border-b border-slate-200 whitespace-nowrap text-right">
-                    Action
-                  </th>
+                  <td colSpan={masterColumns.length + 1} className="py-8 px-4 text-center text-slate-400">
+                    {isLoadingMaster ? 'Loading...' : 'No payroll master records found.'}
+                  </td>
                 </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {paginatedMasterRows.length === 0 ? (
-                  <tr>
-                    <td colSpan={masterColumns.length + 1} className="py-8 px-4 text-center text-slate-400">
-                      {isLoadingMaster ? 'Loading...' : 'No payroll master records found.'}
-                    </td>
-                  </tr>
-                ) : (
-                  paginatedMasterRows.map((row, idx) => {
-                    const rowMasterId = String(getFieldValue(row, MASTER_ID_KEYS, '')).trim();
-                    return (
-                      <tr
-                        key={toSafePrimitiveText(row?.id ?? rowMasterId ?? idx, String(idx))}
-                        onClick={() => setSelectedMasterRow(row)}
-                        className="cursor-pointer hover:bg-indigo-50/70 transition"
-                      >
-                        {masterColumns.map((col) => {
-                          const isIdCol = isCodeOrIdColumn(col);
-                          return (
-                            <td
-                              key={col}
-                              className={`py-2.5 px-3 whitespace-nowrap text-slate-700 font-medium ${
-                                isIdCol ? 'font-mono tracking-[0.05em]' : 'tracking-[0.015em]'
-                              }`}
-                            >
-                              {renderStrictChild(renderSafeCellContent(col, row), '-')}
-                            </td>
-                          );
-                        })}
-                        <td className="py-2.5 px-3 whitespace-nowrap text-right">
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setDeleteTarget({ type: 'master', row });
-                            }}
-                            className="px-2.5 py-1 rounded-md text-[11px] font-semibold tracking-[0.02em] bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 transition"
+              ) : (
+                paginatedMasterRows.map((row, idx) => {
+                  const rowMasterId = String(getFieldValue(row, MASTER_ID_KEYS, '')).trim();
+                  return (
+                    <tr
+                      key={toSafePrimitiveText(row?.id ?? rowMasterId ?? idx, String(idx))}
+                      onClick={() => setSelectedMasterRow(row)}
+                      className="cursor-pointer hover:bg-indigo-50/70 transition"
+                    >
+                      {masterColumns.map((col) => {
+                        const isIdCol = isCodeOrIdColumn(col);
+                        return (
+                          <td
+                            key={col}
+                            className={`py-2.5 px-3 whitespace-nowrap text-slate-700 font-medium ${
+                              isIdCol ? 'font-mono tracking-[0.05em]' : 'tracking-[0.015em]'
+                            }`}
                           >
-                            Delete
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
-
-          <div className="p-2.5 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2 text-xs">
-            <label className="flex items-center gap-1.5 text-slate-600">
-              <span>Rows:</span>
-              <select
-                value={masterPageSize}
-                onChange={(e) => {
-                  const val = e.target.value === 'ALL' ? 'ALL' : Number(e.target.value);
-                  setMasterPageSize(val);
-                  setMasterPage(1);
-                }}
-                className="px-1.5 py-0.5 rounded border border-slate-300 bg-white text-xs"
-              >
-                <option value={7}>7</option>
-                <option value={10}>10</option>
-                <option value={25}>25</option>
-                <option value={50}>50</option>
-                <option value={100}>100</option>
-                <option value="ALL">All</option>
-              </select>
-            </label>
-
-            {masterPageSize !== 'ALL' && masterTotalPages > 1 && (
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  disabled={masterPage <= 1}
-                  onClick={() => setMasterPage((p) => Math.max(1, p - 1))}
-                  className="px-2.5 py-1 rounded border border-slate-300 bg-white disabled:opacity-40"
-                >
-                  Prev
-                </button>
-                <span className="px-1.5 font-semibold">
-                  {renderStrictChild(masterPage, 1)} / {renderStrictChild(masterTotalPages, 1)}
-                </span>
-                <button
-                  type="button"
-                  disabled={masterPage >= masterTotalPages}
-                  onClick={() => setMasterPage((p) => Math.min(masterTotalPages, p + 1))}
-                  className="px-2.5 py-1 rounded border border-slate-300 bg-white disabled:opacity-40"
-                >
-                  Next
-                </button>
-              </div>
-            )}
-          </div>
-        </section>
-      ) : (
-        /* HALAMAN 2: detail payroll master yang diklik */
-        <div className="space-y-4">
-          <section className="bg-white rounded-xl border border-slate-200 shadow-xs p-4 sm:p-5">
-            <h2 className="text-base font-bold text-slate-900 tracking-normal">Payroll Expenses</h2>
-            <p className="text-[11px] text-slate-500 mt-0.5">Based on {EXPENSE_AMOUNT_COLUMN}</p>
-            {employeeError && (
-              <div className="mt-3 p-2.5 rounded-lg text-xs text-rose-700 bg-rose-50 border border-rose-200">
-                Employee departments could not be loaded: {renderStrictChild(employeeError, '')}
-              </div>
-            )}
-            {isLoadingDetail || isLoadingEmployees ? (
-              <div className="py-8 text-center text-xs text-slate-400">Loading...</div>
-            ) : (
-              <dl className="mt-4 max-w-md space-y-3.5 text-sm">
-                {EXPENSE_CATEGORIES.map((c) => (
-                  <div key={c.key} className="grid grid-cols-2 gap-4">
-                    <dt className="text-xs text-slate-600">{c.label}</dt>
-                    <dd className="tabular-nums text-slate-900">Rp {formatRupiah(expenses.totals[c.key])}</dd>
-                  </div>
-                ))}
-                {expenses.otherCount > 0 && (
-                  <div className="grid grid-cols-2 gap-4">
-                    <dt className="text-xs text-slate-600">
-                      Other Expenses
-                      <span className="block text-[11px] text-slate-400 break-words">
-                        {expenses.otherDepartments.join(', ')}
-                      </span>
-                    </dt>
-                    <dd className="tabular-nums text-slate-900">Rp {formatRupiah(expenses.other)}</dd>
-                  </div>
-                )}
-                <div className="grid grid-cols-2 gap-4 pt-3 border-t border-slate-200 font-bold">
-                  <dt className="text-xs text-slate-800">Total Payroll</dt>
-                  <dd className="tabular-nums text-slate-900">Rp {formatRupiah(expenses.total)}</dd>
-                </div>
-              </dl>
-            )}
-          </section>
-
-          <section className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden flex flex-col">
-            <div className="p-3.5 border-b border-slate-200 flex items-center gap-2">
-              <h2 className="text-base font-bold text-slate-900 tracking-normal">Number of employee</h2>
-              <span className="px-2 py-0.5 rounded bg-slate-200 text-slate-700 text-[11px] font-semibold">
-                {filteredDetailRows.length === detailRows.length
-                  ? detailRows.length
-                  : `${filteredDetailRows.length} / ${detailRows.length}`}
-              </span>
-            </div>
-
-            <div className="p-3 border-b border-slate-100 bg-slate-50/60 flex flex-col sm:flex-row gap-2">
-              <input
-                type="text"
-                value={detailSearch}
-                onChange={(e) => {
-                  setDetailSearch(e.target.value);
-                  setDetailPage(1);
-                }}
-                placeholder="Search payroll records..."
-                className="flex-1 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs tracking-[0.015em] focus:outline-none focus:ring-2 focus:ring-indigo-500"
-              />
-              <select
-                value={detailStatusFilter}
-                onChange={(e) => {
-                  setDetailStatusFilter(e.target.value);
-                  setDetailPage(1);
-                }}
-                className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs tracking-[0.015em] focus:outline-none focus:ring-2 focus:ring-indigo-500"
-              >
-                <option value="ALL">All Status</option>
-                {detailStatusOptions.map((st) => (
-                  <option key={st} value={st}>
-                    {renderStrictChild(st, '-')}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {detailError && (
-              <div className="p-3 text-xs text-rose-700 bg-rose-50 border-b border-rose-200">
-                {renderStrictChild(detailError, '')}
-              </div>
-            )}
-
-            <div className="overflow-auto max-h-[62vh] relative">
-              <table className="min-w-full text-left border-collapse text-xs tracking-[0.015em]">
-                <thead className="bg-slate-100 text-slate-600 uppercase text-[11px] tracking-[0.05em] sticky top-0 z-10">
-                  <tr>
-                    {detailColumns.map((col) => (
-                      <SortableHeader key={col} column={col} sort={detailSort} onSort={handleDetailSort} />
-                    ))}
-                    <th className="py-2.5 px-3 font-semibold border-b border-slate-200 whitespace-nowrap text-right">
-                      Action
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {paginatedDetailRows.length === 0 ? (
-                    <tr>
-                      <td colSpan={detailColumns.length + 1} className="py-8 px-4 text-center text-slate-400">
-                        {isLoadingDetail ? 'Loading...' : 'No payroll records found for this Payrol Master ID.'}
+                            {renderStrictChild(renderSafeCellContent(col, row), '-')}
+                          </td>
+                        );
+                      })}
+                      <td className="py-2.5 px-3 whitespace-nowrap text-right">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setDeleteTarget({ type: 'master', row });
+                          }}
+                          className="px-2.5 py-1 rounded-md text-[11px] font-semibold tracking-[0.02em] bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 transition"
+                        >
+                          Delete
+                        </button>
                       </td>
                     </tr>
-                  ) : (
-                    paginatedDetailRows.map((row, idx) => {
-                      const employee = findEmployeeForPayroll(row, employeeIndex);
-                      const employeeName = getPayrollEmployeeName(row, employee);
-                      return (
-                        <tr
-                          key={toSafePrimitiveText(row?.id ?? idx, String(idx))}
-                          onClick={() => setInspectedRow(row)}
-                          className="cursor-pointer hover:bg-slate-50 transition"
-                        >
-                          {detailColumns.map((col) => {
-                            if (col === 'Employee') {
-                              return (
-                                <td key={col} className="py-1.5 px-3 whitespace-nowrap text-slate-700 font-medium">
-                                  <div className="flex items-center gap-2">
-                                    <EmployeeAvatar
-                                      name={employeeName}
-                                      photo={toSafePrimitiveText(getFieldValue(employee, PHOTO_KEYS, ''), '')}
-                                    />
-                                    <span>{employeeName}</span>
-                                  </div>
-                                </td>
-                              );
-                            }
-                            const isIdCol = isCodeOrIdColumn(col);
-                            return (
-                              <td
-                                key={col}
-                                className={`py-2.5 px-3 whitespace-nowrap text-slate-700 font-medium ${
-                                  isIdCol ? 'font-mono tracking-[0.05em]' : 'tracking-[0.015em]'
-                                }`}
-                              >
-                                {col === 'Employee Name'
-                                  ? employeeName
-                                  : renderStrictChild(renderSafeCellContent(col, row), '-')}
-                              </td>
-                            );
-                          })}
-                          <td className="py-2.5 px-3 whitespace-nowrap text-right">
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setDeleteTarget({ type: 'detail', row });
-                              }}
-                              className="px-2.5 py-1 rounded-md text-[11px] font-semibold tracking-[0.02em] bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 transition"
-                            >
-                              Delete
-                            </button>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        <div className="p-2.5 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <label className="flex items-center gap-1.5 text-slate-600">
+            <span>Rows:</span>
+            <select
+              value={masterPageSize}
+              onChange={(e) => {
+                const val = e.target.value === 'ALL' ? 'ALL' : Number(e.target.value);
+                setMasterPageSize(val);
+                setMasterPage(1);
+              }}
+              className="px-1.5 py-0.5 rounded border border-slate-300 bg-white text-xs"
+            >
+              <option value={7}>7</option>
+              <option value={10}>10</option>
+              <option value={25}>25</option>
+              <option value={50}>50</option>
+              <option value={100}>100</option>
+              <option value="ALL">All</option>
+            </select>
+          </label>
+
+          {masterPageSize !== 'ALL' && masterTotalPages > 1 && (
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={masterPage <= 1}
+                onClick={() => setMasterPage((p) => Math.max(1, p - 1))}
+                className="px-2.5 py-1 rounded border border-slate-300 bg-white disabled:opacity-40"
+              >
+                Prev
+              </button>
+              <span className="px-1.5 font-semibold">
+                {renderStrictChild(masterPage, 1)} / {renderStrictChild(masterTotalPages, 1)}
+              </span>
+              <button
+                type="button"
+                disabled={masterPage >= masterTotalPages}
+                onClick={() => setMasterPage((p) => Math.min(masterTotalPages, p + 1))}
+                className="px-2.5 py-1 rounded border border-slate-300 bg-white disabled:opacity-40"
+              >
+                Next
+              </button>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Pop up detail payroll master yang diklik */}
+      {selectedMasterRow && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4"
+          style={{ margin: 0 }}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setSelectedMasterRow(null);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="payroll-detail-title"
+            className="bg-white rounded-2xl border border-slate-200 shadow-xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden"
+          >
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 id="payroll-detail-title" className="text-base font-bold text-slate-900">
+                  Record Details
+                </h2>
+                <StatusBadge statusValue={getFieldValue(selectedMasterRow, STATUS_KEYS, '')} />
+                <button
+                  type="button"
+                  disabled={isLoadingDetail || sortedDetailRows.length === 0}
+                  onClick={handleDownloadCsv}
+                  className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition disabled:opacity-50"
+                >
+                  Download CSV
+                </button>
+              </div>
+              <button
+                type="button"
+                aria-label="Close"
+                onClick={() => setSelectedMasterRow(null)}
+                className="text-slate-400 hover:text-slate-700 font-bold"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="p-5 overflow-y-auto overscroll-contain space-y-4">
+              {feedbackBanner}
+              <dl className="space-y-3">
+                <DetailField label="Payroll Month">
+                  {formatMonthName(getFieldValue(selectedMasterRow, ['Month'], ''))}
+                </DetailField>
+                <DetailField label="Payroll Year">
+                  {toSafePrimitiveText(getFieldValue(selectedMasterRow, ['Year'], ''), '-')}
+                </DetailField>
+                <DetailField label="Date">
+                  {formatDisplayDate(getFieldValue(selectedMasterRow, ['Date'], ''))}
+                </DetailField>
+              </dl>
+
+              <section className="pt-4 border-t border-dashed border-slate-300">
+                <h3 className="text-sm font-bold text-slate-900 tracking-normal">Payroll Expenses</h3>
+                <p className="text-[11px] text-slate-500 mt-0.5">Based on {EXPENSE_AMOUNT_COLUMN}</p>
+                {employeeError && (
+                  <div className="mt-3 p-2.5 rounded-lg text-xs text-rose-700 bg-rose-50 border border-rose-200">
+                    Employee departments could not be loaded: {renderStrictChild(employeeError, '')}
+                  </div>
+                )}
+                {isLoadingDetail || isLoadingEmployees ? (
+                  <div className="py-8 text-center text-xs text-slate-400">Loading...</div>
+                ) : (
+                  <dl className="mt-3 space-y-3">
+                    {EXPENSE_CATEGORIES.map((c) => (
+                      <DetailField key={c.key} label={c.label}>
+                        Rp {formatRupiah(expenses.totals[c.key])}
+                      </DetailField>
+                    ))}
+                    {expenses.otherCount > 0 && (
+                      <DetailField
+                        label={
+                          <>
+                            Other Expenses
+                            <span className="block text-[11px] text-slate-400 break-words">
+                              {expenses.otherDepartments.join(', ')}
+                            </span>
+                          </>
+                        }
+                      >
+                        Rp {formatRupiah(expenses.other)}
+                      </DetailField>
+                    )}
+                    <div className="pt-3 border-t border-slate-200">
+                      <DetailField label={<span className="font-bold text-slate-900">Total Payroll</span>}>
+                        <span className="font-bold">Rp {formatRupiah(expenses.total)}</span>
+                      </DetailField>
+                    </div>
+                  </dl>
+                )}
+              </section>
+
+              <section className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden flex flex-col">
+                <div className="p-3.5 border-b border-slate-200 flex items-center gap-2">
+                  <h3 className="text-sm font-bold text-slate-900 tracking-normal">Number of employee</h3>
+                  <span className="px-2 py-0.5 rounded bg-slate-200 text-slate-700 text-[11px] font-semibold">
+                    {filteredDetailRows.length === detailRows.length
+                      ? detailRows.length
+                      : `${filteredDetailRows.length} / ${detailRows.length}`}
+                  </span>
+                </div>
+
+                <div className="p-3 border-b border-slate-100 bg-slate-50/60 flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    value={detailSearch}
+                    onChange={(e) => {
+                      setDetailSearch(e.target.value);
+                      setDetailPage(1);
+                    }}
+                    placeholder="Search payroll records..."
+                    className="flex-1 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs tracking-[0.015em] focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                  <select
+                    value={detailStatusFilter}
+                    onChange={(e) => {
+                      setDetailStatusFilter(e.target.value);
+                      setDetailPage(1);
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs tracking-[0.015em] focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  >
+                    <option value="ALL">All Status</option>
+                    {detailStatusOptions.map((st) => (
+                      <option key={st} value={st}>
+                        {renderStrictChild(st, '-')}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {detailError && (
+                  <div className="p-3 text-xs text-rose-700 bg-rose-50 border-b border-rose-200">
+                    {renderStrictChild(detailError, '')}
+                  </div>
+                )}
+
+                <div className="overflow-auto max-h-[50vh] relative">
+                  <table className="min-w-full text-left border-collapse text-xs tracking-[0.015em]">
+                    <thead className="bg-slate-100 text-slate-600 uppercase text-[11px] tracking-[0.05em] sticky top-0 z-10">
+                      <tr>
+                        {detailColumns.map((col) => (
+                          <SortableHeader key={col} column={col} sort={detailSort} onSort={handleDetailSort} />
+                        ))}
+                        <th className="py-2.5 px-3 font-semibold border-b border-slate-200 whitespace-nowrap text-right">
+                          Action
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {paginatedDetailRows.length === 0 ? (
+                        <tr>
+                          <td colSpan={detailColumns.length + 1} className="py-8 px-4 text-center text-slate-400">
+                            {isLoadingDetail ? 'Loading...' : 'No payroll records found for this payroll.'}
                           </td>
                         </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
-
-            <div className="p-2.5 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2 text-xs">
-              <label className="flex items-center gap-1.5 text-slate-600">
-                <span>Rows:</span>
-                <select
-                  value={detailPageSize}
-                  onChange={(e) => {
-                    const val = e.target.value === 'ALL' ? 'ALL' : Number(e.target.value);
-                    setDetailPageSize(val);
-                    setDetailPage(1);
-                  }}
-                  className="px-1.5 py-0.5 rounded border border-slate-300 bg-white text-xs"
-                >
-                  <option value={25}>25</option>
-                  <option value={50}>50</option>
-                  <option value={100}>100</option>
-                  <option value="ALL">All</option>
-                </select>
-              </label>
-
-              {detailPageSize !== 'ALL' && detailTotalPages > 1 && (
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    disabled={detailPage <= 1}
-                    onClick={() => setDetailPage((p) => Math.max(1, p - 1))}
-                    className="px-2.5 py-1 rounded border border-slate-300 bg-white disabled:opacity-40"
-                  >
-                    Prev
-                  </button>
-                  <span className="px-1.5 font-semibold">
-                    {renderStrictChild(detailPage, 1)} / {renderStrictChild(detailTotalPages, 1)}
-                  </span>
-                  <button
-                    type="button"
-                    disabled={detailPage >= detailTotalPages}
-                    onClick={() => setDetailPage((p) => Math.min(detailTotalPages, p + 1))}
-                    className="px-2.5 py-1 rounded border border-slate-300 bg-white disabled:opacity-40"
-                  >
-                    Next
-                  </button>
+                      ) : (
+                        paginatedDetailRows.map((row, idx) => {
+                          const employee = findEmployeeForPayroll(row, employeeIndex);
+                          const employeeName = getPayrollEmployeeName(row, employee);
+                          return (
+                            <tr
+                              key={toSafePrimitiveText(row?.id ?? idx, String(idx))}
+                              onClick={() => setInspectedRow(row)}
+                              className="cursor-pointer hover:bg-slate-50 transition"
+                            >
+                              {detailColumns.map((col) => {
+                                if (col === 'Employee') {
+                                  return (
+                                    <td key={col} className="py-1.5 px-3 whitespace-nowrap text-slate-700 font-medium">
+                                      <div className="flex items-center gap-2">
+                                        <EmployeeAvatar
+                                          name={employeeName}
+                                          photo={toSafePrimitiveText(getFieldValue(employee, PHOTO_KEYS, ''), '')}
+                                        />
+                                        <span>{employeeName}</span>
+                                      </div>
+                                    </td>
+                                  );
+                                }
+                                const isIdCol = isCodeOrIdColumn(col);
+                                return (
+                                  <td
+                                    key={col}
+                                    className={`py-2.5 px-3 whitespace-nowrap text-slate-700 font-medium ${
+                                      isIdCol ? 'font-mono tracking-[0.05em]' : 'tracking-[0.015em]'
+                                    }`}
+                                  >
+                                    {col === 'Employee Name'
+                                      ? employeeName
+                                      : renderStrictChild(renderSafeCellContent(col, row), '-')}
+                                  </td>
+                                );
+                              })}
+                              <td className="py-2.5 px-3 whitespace-nowrap text-right">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setDeleteTarget({ type: 'detail', row });
+                                  }}
+                                  className="px-2.5 py-1 rounded-md text-[11px] font-semibold tracking-[0.02em] bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 transition"
+                                >
+                                  Delete
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
                 </div>
-              )}
+
+                <div className="p-2.5 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <label className="flex items-center gap-1.5 text-slate-600">
+                    <span>Rows:</span>
+                    <select
+                      value={detailPageSize}
+                      onChange={(e) => {
+                        const val = e.target.value === 'ALL' ? 'ALL' : Number(e.target.value);
+                        setDetailPageSize(val);
+                        setDetailPage(1);
+                      }}
+                      className="px-1.5 py-0.5 rounded border border-slate-300 bg-white text-xs"
+                    >
+                      <option value={25}>25</option>
+                      <option value={50}>50</option>
+                      <option value={100}>100</option>
+                      <option value="ALL">All</option>
+                    </select>
+                  </label>
+
+                  {detailPageSize !== 'ALL' && detailTotalPages > 1 && (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={detailPage <= 1}
+                        onClick={() => setDetailPage((p) => Math.max(1, p - 1))}
+                        className="px-2.5 py-1 rounded border border-slate-300 bg-white disabled:opacity-40"
+                      >
+                        Prev
+                      </button>
+                      <span className="px-1.5 font-semibold">
+                        {renderStrictChild(detailPage, 1)} / {renderStrictChild(detailTotalPages, 1)}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={detailPage >= detailTotalPages}
+                        onClick={() => setDetailPage((p) => Math.min(detailTotalPages, p + 1))}
+                        className="px-2.5 py-1 rounded border border-slate-300 bg-white disabled:opacity-40"
+                      >
+                        Next
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </section>
             </div>
-          </section>
+          </div>
         </div>
       )}
 
       {/* Modal Tambah Payroll Master */}
       {isAddMasterOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" style={{ margin: 0 }}>
           <div className="bg-white rounded-2xl border border-slate-200 shadow-xl w-full max-w-md overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
               <h3 className="text-base font-bold text-slate-900">Add Payroll Master</h3>
@@ -2339,7 +2444,7 @@ function PayrollContent({ currentUser = null }) {
               </div>
 
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">Date (Current Month Only)</label>
+                <label className="block font-semibold text-slate-700 mb-1">Payment Date</label>
                 <input
                   type="date"
                   required
@@ -2384,10 +2489,10 @@ function PayrollContent({ currentUser = null }) {
 
       {/* Modal Detail Baris */}
       {inspectedRow && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" style={{ margin: 0 }}>
           <div className="bg-white rounded-2xl border border-slate-200 shadow-xl w-full max-w-2xl max-h-[85vh] flex flex-col overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-              <h3 className="text-base font-bold text-slate-900">Record Details</h3>
+              <h3 className="text-base font-bold text-slate-900">Employee Payroll Details</h3>
               <button
                 type="button"
                 onClick={() => setInspectedRow(null)}
@@ -2402,6 +2507,7 @@ function PayrollContent({ currentUser = null }) {
                   ([key, val]) =>
                     !React.isValidElement(val) &&
                     !isRawReactElementLike(val) &&
+                    !isHiddenColumn(key) &&
                     key !== '$$typeof' &&
                     key !== '_owner' &&
                     key !== '_store' &&
@@ -2426,7 +2532,7 @@ function PayrollContent({ currentUser = null }) {
 
       {/* Modal Konfirmasi Hapus */}
       {deleteTarget && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" style={{ margin: 0 }}>
           <div className="bg-white rounded-2xl border border-slate-200 shadow-xl w-full max-w-sm p-5 space-y-4 text-xs">
             <h3 className="text-base font-bold text-slate-900">Confirm Delete</h3>
             <p className="text-slate-600">
