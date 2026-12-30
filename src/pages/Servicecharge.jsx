@@ -866,6 +866,15 @@ function getDetailNumber(row, keys) {
   return parseNumericFlexible(row?.[findDetailColumn(row, { keys })], NaN);
 }
 
+const TOTAL_SC5_KEYS = ['Total Service Charge (5%)', 'Total Service Charge 5%'];
+const TOTAL_SC10_KEYS = ['Total Service Charge', 'Total Service Charge (10%)'];
+
+// Total Service Charge (5%); dihitung dari Revenue for SC 5% jika kolomnya tidak ada
+function getTotalSc5(row) {
+  const stored = getDetailNumber(row, TOTAL_SC5_KEYS);
+  return Number.isNaN(stored) ? getDetailNumber(row, ['Revenue for SC 5%']) * 0.05 : stored;
+}
+
 const STAFF_COUNT_KEYS = {
   full: ['No of Full SC', 'No of All Staff With Full SC'],
   75: ['No. of Staff 75%', 'No. of Staff with 75% Allocation'],
@@ -887,7 +896,8 @@ const DETAIL_SECTIONS_TOP = [
     { label: 'Revenue Year', keys: ['Year', 'Revenue Year'] },
     { label: 'Date to be Paid', keys: PAID_DATE_KEYS, type: 'paidDate' },
     { label: 'Revenue', type: 'money' },
-    { label: 'Total Service Charge', type: 'money' },
+    { label: 'Total Service Charge (10%)', keys: TOTAL_SC10_KEYS, type: 'money' },
+    { label: 'Total Service Charge (5%)', keys: TOTAL_SC5_KEYS, type: 'money', compute: getTotalSc5 },
     {
       label: 'Reserved for Loss & Breakage',
       keys: ['Reserved for Loss & Breakage', 'Reserved for Loss and Breakage'],
@@ -897,8 +907,8 @@ const DETAIL_SECTIONS_TOP = [
     {
       label: 'Distributable Service Charge (90%)',
       type: 'money',
-      // Total Service Charge dikurangi 10%
-      compute: (row) => getDetailNumber(row, ['Total Service Charge']) * 0.9,
+      // 90% dari Total Service Charge (10%) + Total Service Charge (5%)
+      compute: (row) => (getDetailNumber(row, TOTAL_SC10_KEYS) + (getTotalSc5(row) || 0)) * 0.9,
     },
     {
       label: 'Standard Service Charge per Personnel',
@@ -1348,7 +1358,7 @@ function parseMoneyInput(raw) {
 
 // Menghitung seluruh nilai Service Charge dari payroll dan employee_directory.
 // Setiap karyawan masuk tepat satu kelompok: Prorated, 75%, 50%, 25%, atau 100%.
-function calculateServiceCharge({ month, year, revenue, payrollRows, employeeRows, userCompany }) {
+function calculateServiceCharge({ month, year, revenue, revenueSc5, payrollRows, employeeRows, userCompany }) {
   const text = (row, keys) => String(getFieldValue(row, keys, '')).trim();
   const readJoinDate = createDateReader(employeeRows, ['Join Date', 'joindate']);
   const readLastDate = createDateReader(employeeRows, ['Last Working Date', 'Last Working']);
@@ -1368,6 +1378,7 @@ function calculateServiceCharge({ month, year, revenue, payrollRows, employeeRow
   const warnings = [];
   const unmatched = [];
   const duplicates = [];
+  const excluded = { company: 0, eligible: 0, inactive: 0 };
   const seen = new Set();
   const staff = [];
   const periodRows = payrollRows.filter((r) => getMonthIndex(r) === month - 1 && getYearText(r) === String(year));
@@ -1379,9 +1390,18 @@ function calculateServiceCharge({ month, year, revenue, payrollRows, employeeRow
       unmatched.push(email || text(payroll, EMPLOYEE_NAME_KEYS) || 'no email');
       return;
     }
-    if (usesCompany && text(employee, COMPANY_KEYS).toLowerCase() !== company) return;
-    if (!isTrueValue(getFieldValue(employee, ['Eligible for Service Charge?', 'Eligible for Service Charge'], ''))) return;
-    if (text(employee, ['Status', 'Employee Status']).toLowerCase() === 'inactive') return;
+    if (usesCompany && text(employee, COMPANY_KEYS).toLowerCase() !== company) {
+      excluded.company += 1;
+      return;
+    }
+    if (!isTrueValue(getFieldValue(employee, ['Eligible for Service Charge?', 'Eligible for Service Charge'], ''))) {
+      excluded.eligible += 1;
+      return;
+    }
+    if (text(employee, ['Status', 'Employee Status']).toLowerCase() === 'inactive') {
+      excluded.inactive += 1;
+      return;
+    }
     const name = text(employee, EMPLOYEE_NAME_KEYS) || email;
     if (seen.has(email.toLowerCase())) {
       duplicates.push(name);
@@ -1434,7 +1454,10 @@ function calculateServiceCharge({ month, year, revenue, payrollRows, employeeRow
   const groups = { 100: group(100), 75: group(75), 50: group(50), 25: group(25) };
   const prorated = staff.filter((p) => p.isProrated);
 
-  const totalSc = revenue * 0.1;
+  const totalSc10 = revenue * 0.1;
+  const totalSc5 = revenueSc5 * 0.05;
+  // Cadangan dan Distributable dihitung dari gabungan 10% dan 5%
+  const totalSc = totalSc10 + totalSc5;
   const distributable = totalSc * 0.9;
   const prorateFactor = prorated.reduce((sum, p) => sum + p.factor, 0);
   const sumFactor =
@@ -1447,6 +1470,25 @@ function calculateServiceCharge({ month, year, revenue, payrollRows, employeeRow
   const allocationOf = (list) => list.reduce((sum, p) => sum + p.amount, 0);
   const proratedAllocation = (percent) => allocationOf(prorated.filter((p) => p.percent === percent));
 
+  if (staff.length === 0) {
+    const period = `${MONTH_NAMES[month - 1]} ${year}`;
+    if (payrollRows.length === 0) {
+      warnings.push(`No staff: the ${PAYROLL_TABLE} table is empty or this user is not allowed to read it.`);
+    } else if (periodRows.length === 0) {
+      const periods = [
+        ...new Set(payrollRows.map((r) => `${MONTH_NAMES[getMonthIndex(r)] || 'unknown month'} ${getYearText(r)}`)),
+      ];
+      warnings.push(
+        `No staff: ${PAYROLL_TABLE} has no records for ${period}. Periods found: ${periods.slice(-6).join(', ')}.`
+      );
+    } else {
+      warnings.push(
+        `No staff: ${periodRows.length} ${PAYROLL_TABLE} records found for ${period}, but none can be counted. ` +
+          `Different company from "${userCompany}": ${excluded.company}; not eligible for service charge: ${excluded.eligible}; ` +
+          `inactive: ${excluded.inactive}; email not found: ${unmatched.length}.`
+      );
+    }
+  }
   if (duplicates.length > 0) {
     warnings.push(
       `Payroll has more than one record for ${duplicates.length} employees this month; each is counted once: ${duplicates.join('; ')}.`
@@ -1475,7 +1517,8 @@ function calculateServiceCharge({ month, year, revenue, payrollRows, employeeRow
     prorated,
     payrollCount: periodRows.length,
     warnings,
-    totalSc: Math.round(totalSc),
+    totalSc10: Math.round(totalSc10),
+    totalSc5: Math.round(totalSc5),
     lossBreakage: Math.round(totalSc * 0.08),
     development: Math.round(totalSc * 0.02),
     distributable: Math.round(distributable),
@@ -1533,7 +1576,8 @@ const LOCKED_INPUT_CLASS = 'w-full px-3 py-2 rounded-lg border border-slate-200 
 function CalculationSummary({ calculation: c }) {
   const money = (value) => formatDetailValue(value, 'money');
   const rows = [
-    ['Total Service Charge (10%)', '', money(c.totalSc)],
+    ['Total Service Charge (10%)', '', money(c.totalSc10)],
+    ['Total Service Charge (5%)', '', money(c.totalSc5)],
     ['Reserved for Loss & Breakage (8%)', '', money(c.lossBreakage)],
     ['Reserved for Employee Development (2%)', '', money(c.development)],
     ['Distributable (90%)', '', money(c.distributable)],
@@ -1764,17 +1808,19 @@ function ServiceChargeContent({ currentUser = null }) {
   const formYear = /^20\d{2}$/.test(masterForm?.year || '') ? Number(masterForm.year) : 0;
   const formMonth = masterForm?.month;
   const formRevenue = Number(masterForm?.revenue || 0);
+  const formRevenueSc5 = Number(masterForm?.revenueSc5 || 0);
   const calculation = useMemo(() => {
     if (!isAddMasterOpen || !formYear) return null;
     return calculateServiceCharge({
       month: formMonth,
       year: formYear,
       revenue: formRevenue,
+      revenueSc5: formRevenueSc5,
       payrollRows: formSource.payrollRows,
       employeeRows: formSource.employeeRows,
       userCompany: getLoggedInUserCompany(currentUser),
     });
-  }, [isAddMasterOpen, formMonth, formYear, formRevenue, formSource, currentUser]);
+  }, [isAddMasterOpen, formMonth, formYear, formRevenue, formRevenueSc5, formSource, currentUser]);
 
   const samePeriodRows = masterRows.filter(
     (r) => formYear && getMonthIndex(r) === formMonth - 1 && getYearText(r) === String(formYear)
@@ -1862,7 +1908,8 @@ function ServiceChargeContent({ currentUser = null }) {
         { keys: ['Year to be Paid in'], value: paidYear, optional: true },
         { keys: ['Revenue'], value: formRevenue },
         { keys: ['Revenue for SC 5%'], value: masterForm.revenueSc5 === '' ? null : masterForm.revenueSc5 },
-        { keys: ['Total Service Charge'], value: calc.totalSc },
+        { keys: TOTAL_SC10_KEYS, value: calc.totalSc10 },
+        { keys: TOTAL_SC5_KEYS, value: calc.totalSc5 },
         { keys: ['Reserved for Loss & Breakage', 'Reserved for Loss and Breakage'], value: calc.lossBreakage },
         { keys: ['Reserved for Employee Development'], value: calc.development },
         {
