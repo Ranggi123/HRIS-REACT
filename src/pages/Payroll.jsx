@@ -63,64 +63,60 @@ function parseDateValue(val) {
   if (!Number.isNaN(isoTry.getTime())) return isoTry;
   const dmyMatch = str.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})/);
   if (dmyMatch) {
-    const dt = new Date(
-      parseInt(dmyMatch[3], 10),
-      parseInt(dmyMatch[2], 10) - 1,
-      parseInt(dmyMatch[1], 10)
-    );
+    const dt = new Date(parseInt(dmyMatch[3], 10), parseInt(dmyMatch[2], 10) - 1, parseInt(dmyMatch[1], 10));
     return Number.isNaN(dt.getTime()) ? null : dt;
   }
   return null;
 }
 
-  const formatCellValue = (key, value) => {
-    if (value === null || value === undefined || value === '') return '-';
-    if (typeof value === 'object') {
-      if (React.isValidElement(value)) {
-        return '-';
-      }
-      if (
-        Object.prototype.hasOwnProperty.call(value, '$$typeof') ||
-        Object.prototype.hasOwnProperty.call(value, 'type') ||
-        Object.prototype.hasOwnProperty.call(value, 'props')
-      ) {
-        return '-';
-      }
-      try {
-        return JSON.stringify(value);
-      } catch {
-        return '-';
-      }
+const formatCellValue = (key, value) => {
+  if (value === null || value === undefined || value === '') return '-';
+  if (typeof value === 'object') {
+    if (React.isValidElement(value)) {
+      return '-';
     }
-    const lowerKey = String(key || '').toLowerCase();
-    const num = Number(value);
-    const isCurrencyKey =
-      lowerKey.includes('salary') ||
-      lowerKey.includes('allowance') ||
-      lowerKey.includes('charge') ||
-      lowerKey.includes('jht') ||
-      lowerKey.includes('jp') ||
-      lowerKey.includes('bpjs') ||
-      lowerKey.includes('jkm') ||
-      lowerKey.includes('jkk') ||
-      lowerKey.includes('thr') ||
-      lowerKey.includes('gross') ||
-      lowerKey.includes('bruto') ||
-      lowerKey.includes('take home') ||
-      lowerKey.includes('net amount') ||
-      lowerKey.includes('total payroll');
-
-    if (isCurrencyKey && !Number.isNaN(num) && String(value).trim() !== '') {
-      return new Intl.NumberFormat('en-US', {
-        style: 'currency',
-        currency: 'IDR',
-        maximumFractionDigits: 0,
-      }).format(num);
+    if (
+      Object.prototype.hasOwnProperty.call(value, '$$typeof') ||
+      Object.prototype.hasOwnProperty.call(value, 'type') ||
+      Object.prototype.hasOwnProperty.call(value, 'props')
+    ) {
+      return '-';
     }
-    return String(value);
-  };
+    try {
+      return JSON.stringify(value);
+    } catch {
+      return '-';
+    }
+  }
+  const lowerKey = String(key || '').toLowerCase();
+  const num = Number(value);
+  const isCurrencyKey =
+    lowerKey.includes('salary') ||
+    lowerKey.includes('allowance') ||
+    lowerKey.includes('charge') ||
+    lowerKey.includes('jht') ||
+    lowerKey.includes('jp') ||
+    lowerKey.includes('bpjs') ||
+    lowerKey.includes('jkm') ||
+    lowerKey.includes('jkk') ||
+    lowerKey.includes('thr') ||
+    lowerKey.includes('gross') ||
+    lowerKey.includes('bruto') ||
+    lowerKey.includes('take home') ||
+    lowerKey.includes('net amount') ||
+    lowerKey.includes('total payroll');
 
-  // Helper untuk mengecek apakah kolom merupakan kode/ID agar diberi spasi antar karakter yang nyaman dibaca
+  if (isCurrencyKey && !Number.isNaN(num) && String(value).trim() !== '') {
+    return new Intl.NumberFormat('en-US', {
+      style: 'currency',
+      currency: 'IDR',
+      maximumFractionDigits: 0,
+    }).format(num);
+  }
+  return String(value);
+};
+
+// Helper untuk mengecek apakah kolom merupakan kode/ID agar diberi spasi antar karakter yang nyaman dibaca
 const isCodeOrIdColumn = (colName) => {
   const c = String(colName || '').toLowerCase();
   return c.includes('id') || c.includes('code') || c.includes('email');
@@ -488,9 +484,7 @@ function renderStrictChild(val, fallback = '') {
     return val;
   }
   if (Array.isArray(val)) {
-    return val.map((item, index) => (
-      <React.Fragment key={index}>{renderStrictChild(item, '')}</React.Fragment>
-    ));
+    return val.map((item, index) => <React.Fragment key={index}>{renderStrictChild(item, '')}</React.Fragment>);
   }
   if (typeof val === 'object') {
     if (isRawReactElementLike(val)) {
@@ -595,12 +589,228 @@ function parseNumericFlexible(val, fallback = 0) {
   return Number.isNaN(parsed) ? fallback : parsed;
 }
 
+// ---------------------------------------------------------------------------
+// Payroll Expenses: ringkasan biaya per departemen di halaman detail
+// ---------------------------------------------------------------------------
+
+// Kolom payroll yang dijumlahkan. Ganti ke 'Total Bruto' bila ingin memakai angka bruto.
+const EXPENSE_AMOUNT_COLUMN = 'TAKE HOME PAY';
+
+const DEPARTMENT_KEYS = ['Department', 'Department Name', 'Dept', 'Departemen', 'Division', 'Divisi'];
+
+const PHOTO_KEYS = [
+  'Photo',
+  'Employee Photo',
+  'Profile Photo',
+  'Photo URL',
+  'Image',
+  'Employee Image',
+  'Picture',
+  'Avatar',
+  'Avatar URL',
+];
+
+// Urutan di sini adalah urutan tampil
+const EXPENSE_CATEGORIES = [
+  { key: 'admin', label: 'Admin & General Expense', pattern: /admin|general|a\s*&\s*g/i },
+  { key: 'hr', label: 'Human Resources Expense', pattern: /human\s*(resource|capital)|\bhrd?\b/i },
+  { key: 'finance', label: 'Finance & Accounting Expenses', pattern: /financ|account/i },
+  { key: 'sales', label: 'Sales & Marketing Expenses', pattern: /sales|marketing/i },
+  { key: 'kitchen', label: 'Kitchen Expenses', pattern: /kitchen|culinary/i },
+  { key: 'banquet', label: 'Banquet & Bar Expenses', pattern: /banquet|\bbar\b/i },
+  { key: 'property', label: 'Property Expenses', pattern: /property|engineering|maintenance/i },
+];
+
+// 'admin' dicek terakhir agar "HR & General Affairs" atau "Sales Admin" tidak salah masuk
+const EXPENSE_MATCH_ORDER = [...EXPENSE_CATEGORIES.slice(1), EXPENSE_CATEGORIES[0]];
+
+function normalizeKey(val) {
+  return String(val ?? '')
+    .trim()
+    .toLowerCase();
+}
+
+function normalizeColumn(col) {
+  return String(col || '')
+    .toLowerCase()
+    .replace(/[\s_-]/g, '');
+}
+
+function toNumberOrNull(val) {
+  if (val === null || val === undefined || typeof val === 'boolean' || String(val).trim() === '') return null;
+  const direct = Number(val);
+  if (!Number.isNaN(direct)) return direct;
+  const flexible = parseNumericFlexible(val, NaN);
+  return Number.isNaN(flexible) ? null : flexible;
+}
+
+function formatRupiah(amount) {
+  const rounded = Math.round(Number(amount) || 0);
+  return rounded === 0 ? '-' : new Intl.NumberFormat('en-US').format(rounded);
+}
+
+function buildEmployeeIndex(employees) {
+  const byEmail = new Map();
+  const byId = new Map();
+  employees.forEach((emp) => {
+    const email = normalizeKey(getFieldValue(emp, ['email', 'Employee work email', 'work_email'], ''));
+    const id = normalizeKey(getFieldValue(emp, ['employee id', 'id'], ''));
+    if (email && !byEmail.has(email)) byEmail.set(email, emp);
+    if (id && !byId.has(id)) byId.set(id, emp);
+  });
+  return { byEmail, byId };
+}
+
+function findEmployeeForPayroll(row, index) {
+  const email = normalizeKey(getFieldValue(row, ['Employee Email'], ''));
+  const id = normalizeKey(getFieldValue(row, ['Employee ID'], ''));
+  return (email && index.byEmail.get(email)) || (id && index.byId.get(id)) || null;
+}
+
+function getPayrollEmployeeName(row, emp) {
+  return toSafePrimitiveText(
+    getFieldValue(row, ['Employee Name'], '') || getFieldValue(emp, ['name', 'full_name', 'fullname'], ''),
+    '-'
+  );
+}
+
+function computePayrollExpenses(rows, index) {
+  const totals = {};
+  EXPENSE_CATEGORIES.forEach((c) => {
+    totals[c.key] = 0;
+  });
+  let other = 0;
+  let otherCount = 0;
+  let total = 0;
+  const otherDepartments = new Set();
+  rows.forEach((row) => {
+    const amount = toNumberOrNull(getFieldValue(row, [EXPENSE_AMOUNT_COLUMN], '')) || 0;
+    const department = toSafePrimitiveText(
+      getFieldValue(row, DEPARTMENT_KEYS, '') || getFieldValue(findEmployeeForPayroll(row, index), DEPARTMENT_KEYS, ''),
+      ''
+    ).trim();
+    const category = department ? EXPENSE_MATCH_ORDER.find((c) => c.pattern.test(department)) : null;
+    total += amount;
+    if (category) {
+      totals[category.key] += amount;
+    } else {
+      other += amount;
+      otherCount += 1;
+      otherDepartments.add(department || 'No department');
+    }
+  });
+  return { totals, other, otherCount, otherDepartments: Array.from(otherDepartments), total };
+}
+
+// ---------------------------------------------------------------------------
+// Sortir tabel seperti Excel: klik header = naik, klik lagi = turun, klik lagi = urutan awal
+// ---------------------------------------------------------------------------
+
+const NO_SORT = { column: null, direction: 'asc' };
+
+function nextSort(current, column) {
+  if (current.column !== column) return { column, direction: 'asc' };
+  if (current.direction === 'asc') return { column, direction: 'desc' };
+  return NO_SORT;
+}
+
+function sortRowsByColumn(rows, sort, getValue) {
+  if (!sort.column) return rows;
+  const entries = rows.map((row) => {
+    const raw = getValue(row, sort.column);
+    const isBlank = raw === null || raw === undefined || String(raw).trim() === '' || raw === '-';
+    return { row, raw, isBlank };
+  });
+  const filled = entries.filter((e) => !e.isBlank);
+  const blanks = entries.filter((e) => e.isBlank);
+
+  // Tipe ditentukan per kolom supaya angka, tanggal, dan teks tidak tercampur
+  let toComparable = (raw) => toSafePrimitiveText(raw, '');
+  if (filled.every((e) => toNumberOrNull(e.raw) !== null)) {
+    toComparable = toNumberOrNull;
+  } else if (/date|created|updated/i.test(sort.column) && filled.every((e) => parseDateValue(e.raw))) {
+    toComparable = (raw) => parseDateValue(raw).getTime();
+  }
+
+  const factor = sort.direction === 'desc' ? -1 : 1;
+  filled.forEach((e) => {
+    e.value = toComparable(e.raw);
+  });
+  filled.sort((a, b) => {
+    const diff =
+      typeof a.value === 'number'
+        ? a.value - b.value
+        : a.value.localeCompare(b.value, undefined, { numeric: true, sensitivity: 'base' });
+    return diff * factor;
+  });
+  // Sel kosong selalu di bawah, sama seperti Excel
+  return [...filled, ...blanks].map((e) => e.row);
+}
+
+function SortableHeader({ column, sort, onSort }) {
+  const isActive = sort.column === column;
+  let arrow = '↕';
+  if (isActive) arrow = sort.direction === 'asc' ? '▲' : '▼';
+  let ariaSort = 'none';
+  if (isActive) ariaSort = sort.direction === 'asc' ? 'ascending' : 'descending';
+  return (
+    <th aria-sort={ariaSort} className="p-0 font-semibold border-b border-slate-200 whitespace-nowrap">
+      <button
+        type="button"
+        onClick={() => onSort(column)}
+        title="Click to sort"
+        className={`group w-full flex items-center gap-1.5 py-2.5 px-3 text-left font-semibold uppercase tracking-[0.05em] transition hover:bg-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 ${
+          isActive ? 'text-indigo-700' : ''
+        }`}
+      >
+        <span>{renderStrictChild(column, '-')}</span>
+        <span
+          aria-hidden="true"
+          className={`text-[10px] ${
+            isActive ? '' : 'text-slate-400 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100'
+          }`}
+        >
+          {arrow}
+        </span>
+      </button>
+    </th>
+  );
+}
+
+function EmployeeAvatar({ name, photo }) {
+  const [failedUrl, setFailedUrl] = useState('');
+  const url = /^(https?:|data:image\/)/i.test(photo) ? photo : '';
+  if (url && failedUrl !== url) {
+    return (
+      <img
+        src={url}
+        alt=""
+        loading="lazy"
+        onError={() => setFailedUrl(url)}
+        className="w-7 h-7 rounded object-cover bg-slate-100 shrink-0"
+      />
+    );
+  }
+  const initials = name
+    .split(/\s+/)
+    .filter((part) => /^[\p{L}\p{N}]/u.test(part))
+    .slice(0, 2)
+    .map((part) => part[0].toUpperCase())
+    .join('');
+  return (
+    <span
+      aria-hidden="true"
+      className="w-7 h-7 rounded bg-slate-200 text-slate-600 text-[10px] font-bold flex items-center justify-center shrink-0"
+    >
+      {initials || '?'}
+    </span>
+  );
+}
+
 // Badge status yang membaca langsung nilai kolom status secara aman
 function StatusBadge({ statusValue }) {
   const safeInput =
-    statusValue && (React.isValidElement(statusValue) || isRawReactElementLike(statusValue))
-      ? '-'
-      : statusValue;
+    statusValue && (React.isValidElement(statusValue) || isRawReactElementLike(statusValue)) ? '-' : statusValue;
   const label = toSafePrimitiveText(safeInput, '-');
   const lower = label.toLowerCase();
   let badgeClass = 'bg-slate-100 text-slate-700 border-slate-200';
@@ -622,7 +832,9 @@ function StatusBadge({ statusValue }) {
     badgeClass = 'bg-rose-50 text-rose-700 border-rose-200';
   }
   return (
-    <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold border ${badgeClass}`}>
+    <span
+      className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold border ${badgeClass}`}
+    >
       {label}
     </span>
   );
@@ -654,8 +866,11 @@ function computePayrollForEmployee(emp, masterDateStr, monthNum, yearNum, lookup
     getFieldValue(emp, ['BPJS Kesehatan Status', 'bpjs_kesehatan_status', 'bpjs_kes_status'], '')
   ).trim();
   const terCategory = String(getFieldValue(emp, ['TER', 'ter', 'TER Category', 'Jenis TER'], '')).trim();
-  const rawTaxAllowanceFlag = String(getFieldValue(emp, ['Tax Allowance?', 'tax_allowance', 'Tax Allowance'], '')).trim().toLowerCase();
-  const taxAllowanceFlag = rawTaxAllowanceFlag === 'true' || rawTaxAllowanceFlag === 'yes' || rawTaxAllowanceFlag === '1';
+  const rawTaxAllowanceFlag = String(getFieldValue(emp, ['Tax Allowance?', 'tax_allowance', 'Tax Allowance'], ''))
+    .trim()
+    .toLowerCase();
+  const taxAllowanceFlag =
+    rawTaxAllowanceFlag === 'true' || rawTaxAllowanceFlag === 'yes' || rawTaxAllowanceFlag === '1';
 
   const joinDate = parseDateValue(getFieldValue(emp, ['Join Date', 'join_date', 'joindate'], ''));
   const lastWorkingDate = parseDateValue(getFieldValue(emp, ['Last Working Date', 'last_working_date'], ''));
@@ -677,9 +892,7 @@ function computePayrollForEmployee(emp, masterDateStr, monthNum, yearNum, lookup
 
   const rawBasicSalaryField = getFieldValue(emp, ['Basic Salary', 'basic_salary'], '');
   const isBasicSalaryBlank =
-    rawBasicSalaryField === null ||
-    rawBasicSalaryField === undefined ||
-    String(rawBasicSalaryField).trim() === '';
+    rawBasicSalaryField === null || rawBasicSalaryField === undefined || String(rawBasicSalaryField).trim() === '';
   const baseBasicSalary = parseNumericFlexible(rawBasicSalaryField, 0);
   const proratedBasic1stMonth = parseNumericFlexible(
     getFieldValue(emp, ['Prorated Basic Salary 1st Month', 'prorated_basic_salary_1st_month'], baseBasicSalary),
@@ -712,9 +925,9 @@ function computePayrollForEmployee(emp, masterDateStr, monthNum, yearNum, lookup
       ? ['true', 'yes', '1'].includes(String(rawJoinedAfterCutoff).trim().toLowerCase())
       : Boolean(
           joinDate &&
-            joinDate.getDate() > 20 &&
-            joinDate.getMonth() + 1 === curMonth &&
-            joinDate.getFullYear() === curYear
+          joinDate.getDate() > 20 &&
+          joinDate.getMonth() + 1 === curMonth &&
+          joinDate.getFullYear() === curYear
         );
 
   let basicSalary = 0;
@@ -823,7 +1036,9 @@ function computePayrollForEmployee(emp, masterDateStr, monthNum, yearNum, lookup
   }
 
   const matchedSc = serviceChargeRows.find((r) => {
-    const rEmail = String(getFieldValue(r, ['Employee Email', 'employee_email', 'email'], '')).trim().toLowerCase();
+    const rEmail = String(getFieldValue(r, ['Employee Email', 'employee_email', 'email'], ''))
+      .trim()
+      .toLowerCase();
     const rMonth = Number(getFieldValue(r, ['Month', 'month'], 0));
     const rYear = Number(getFieldValue(r, ['Year', 'year'], 0));
     return rEmail === empEmail.toLowerCase() && rMonth === monthNum && rYear === yearNum;
@@ -837,7 +1052,9 @@ function computePayrollForEmployee(emp, masterDateStr, monthNum, yearNum, lookup
     return (
       bpjsRows.find((r) => {
         const rYear = parseNumericFlexible(getFieldValue(r, ['Year', 'year'], 0), 0);
-        const rName = String(getFieldValue(r, ['BPJS Name', 'bpjs_name', 'name'], '')).trim().toLowerCase();
+        const rName = String(getFieldValue(r, ['BPJS Name', 'bpjs_name', 'name'], ''))
+          .trim()
+          .toLowerCase();
         return rYear === yearNum && (rName === targetNorm || rName.includes(targetNorm.split(' ')[0].toLowerCase()));
       }) || {}
     );
@@ -865,7 +1082,11 @@ function computePayrollForEmployee(emp, masterDateStr, monthNum, yearNum, lookup
       return (base * pct) / 100;
     }
     if (bpjsName === 'JP (Jaminan Pensiun)') {
-      if (!(bpjsTkStatus.toLowerCase() === 'active' && nationality.toLowerCase() === 'indonesian' && empType.toLowerCase() !== 'dw contract')) {
+      if (!(
+        bpjsTkStatus.toLowerCase() === 'active' &&
+        nationality.toLowerCase() === 'indonesian' &&
+        empType.toLowerCase() !== 'dw contract'
+      )) {
         return allowEmptyString ? '' : 0;
       }
       let base = basicSalary;
@@ -905,14 +1126,20 @@ function computePayrollForEmployee(emp, masterDateStr, monthNum, yearNum, lookup
   const matchedThrDate = thrDatesRows.find((r) => {
     const rMonth = parseNumericFlexible(getFieldValue(r, ['Month', 'month'], 0), 0);
     const rYear = parseNumericFlexible(getFieldValue(r, ['Year', 'year'], 0), 0);
-    const rRel = String(getFieldValue(r, ['Religion', 'religion'], '')).trim().toLowerCase();
-    const rSt = String(getFieldValue(r, ['Status', 'status'], '')).trim().toLowerCase();
+    const rRel = String(getFieldValue(r, ['Religion', 'religion'], ''))
+      .trim()
+      .toLowerCase();
+    const rSt = String(getFieldValue(r, ['Status', 'status'], ''))
+      .trim()
+      .toLowerCase();
     return rMonth === monthNum && rYear === yearNum && rRel === religion.toLowerCase() && rSt === 'approved';
   });
   let thrAmount = '';
   if (matchedThrDate) {
     const matchedThrPay = thrPaymentsRows.find((r) => {
-      const rEmail = String(getFieldValue(r, ['Employee Email', 'employee_email', 'email'], '')).trim().toLowerCase();
+      const rEmail = String(getFieldValue(r, ['Employee Email', 'employee_email', 'email'], ''))
+        .trim()
+        .toLowerCase();
       const rYear = parseNumericFlexible(getFieldValue(r, ['Year', 'year'], 0), 0);
       return rEmail === empEmail.toLowerCase() && rYear === yearNum;
     });
@@ -938,7 +1165,9 @@ function computePayrollForEmployee(emp, masterDateStr, monthNum, yearNum, lookup
 
   const netAmount = basicSalary + mealAllowance + travelAllowance + serviceCharge + jkk + jkm + bpjsHealthComp;
   const matchedTax = incomeTaxRows.find((r) => {
-    const jenis = String(getFieldValue(r, ['Jenis TER', 'jenis_ter', 'ter'], '')).trim().toLowerCase();
+    const jenis = String(getFieldValue(r, ['Jenis TER', 'jenis_ter', 'ter'], ''))
+      .trim()
+      .toLowerCase();
     const fromVal = parseNumericFlexible(getFieldValue(r, ['From', 'from'], -Infinity), -Infinity);
     const rawTo = getFieldValue(r, ['To', 'to'], '');
     const toVal =
@@ -947,9 +1176,7 @@ function computePayrollForEmployee(emp, masterDateStr, monthNum, yearNum, lookup
         : Infinity;
     return jenis === terCategory.toLowerCase() && fromVal <= netAmount && toVal >= netAmount;
   });
-  const terArt21 = matchedTax
-    ? parseNumericFlexible(getFieldValue(matchedTax, ['Percentage', 'percentage'], 0), 0)
-    : 0;
+  const terArt21 = matchedTax ? parseNumericFlexible(getFieldValue(matchedTax, ['Percentage', 'percentage'], 0), 0) : 0;
   // Normalisasi persentase TER jika disimpan dalam bentuk angka persen (misalnya 5 -> 0.05) maupun desimal (0.05)
   const terRateFactor = terArt21 > 1 ? terArt21 / 100 : terArt21;
   const grossUpCalc = terRateFactor > 0 && terRateFactor < 1 ? netAmount / (1 - terRateFactor) : netAmount;
@@ -1066,21 +1293,27 @@ function PayrollContent({ currentUser = null }) {
   const [detailError, setDetailError] = useState('');
   const [feedbackMessage, setFeedbackMessage] = useState('');
 
-  // Mode tampilan default: 'stacked' (atas-bawah / ke bawah) atau 'split' (berdampingan kiri-kanan)
-  const [viewMode, setViewMode] = useState('stacked');
+  // Data karyawan untuk departemen dan foto di halaman detail
+  const [employees, setEmployees] = useState([]);
+  const [isLoadingEmployees, setIsLoadingEmployees] = useState(false);
+  const [employeeError, setEmployeeError] = useState('');
+
+  const [masterSort, setMasterSort] = useState(NO_SORT);
+  const [detailSort, setDetailSort] = useState(NO_SORT);
   const [masterSearch, setMasterSearch] = useState('');
   const [masterStatusFilter, setMasterStatusFilter] = useState('ALL');
   const [detailSearch, setDetailSearch] = useState('');
   const [detailStatusFilter, setDetailStatusFilter] = useState('ALL');
 
   const [masterPage, setMasterPage] = useState(1);
-  const [masterPageSize, setMasterPageSize] = useState(3);
+  const [masterPageSize, setMasterPageSize] = useState(7);
   const [detailPage, setDetailPage] = useState(1);
   const [detailPageSize, setDetailPageSize] = useState(50);
 
   const [isAddMasterOpen, setIsAddMasterOpen] = useState(false);
   const [inspectedRow, setInspectedRow] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
+  const detailRequestRef = React.useRef(0);
   const missingOptionalTablesRef = React.useRef(
     (() => {
       try {
@@ -1099,7 +1332,9 @@ function PayrollContent({ currentUser = null }) {
   );
 
   const markOptionalTableMissing = useCallback((tableName) => {
-    const key = String(tableName || '').trim().toLowerCase();
+    const key = String(tableName || '')
+      .trim()
+      .toLowerCase();
     if (!key) return;
     missingOptionalTablesRef.current.add(key);
     try {
@@ -1142,7 +1377,10 @@ function PayrollContent({ currentUser = null }) {
     const batchSize = 500;
     let from = 0;
     while (true) {
-      const { data, error } = await supabase.from(tableName).select('*').range(from, from + batchSize - 1);
+      const { data, error } = await supabase
+        .from(tableName)
+        .select('*')
+        .range(from, from + batchSize - 1);
       if (error) throw error;
       const chunk = sanitizeRowsArray(Array.isArray(data) ? data : []);
       if (chunk.length === 0) break;
@@ -1153,46 +1391,51 @@ function PayrollContent({ currentUser = null }) {
     return all;
   }, []);
 
-  const safeFetchOptionalTable = useCallback(async (tableNames) => {
-    for (const name of tableNames) {
-      const normalizedTableKey = String(name || '').trim().toLowerCase();
-      if (!normalizedTableKey || missingOptionalTablesRef.current.has(normalizedTableKey)) {
-        continue;
-      }
-      try {
-        const { data, error } = await supabase.from(name).select('*').limit(1000);
-        if (error) {
-          const msg = String(error.message || '').toLowerCase();
+  const safeFetchOptionalTable = useCallback(
+    async (tableNames) => {
+      for (const name of tableNames) {
+        const normalizedTableKey = String(name || '')
+          .trim()
+          .toLowerCase();
+        if (!normalizedTableKey || missingOptionalTablesRef.current.has(normalizedTableKey)) {
+          continue;
+        }
+        try {
+          const { data, error } = await supabase.from(name).select('*').limit(1000);
+          if (error) {
+            const msg = String(error.message || '').toLowerCase();
+            if (
+              error.status === 404 ||
+              error.status === 400 ||
+              msg.includes('not found') ||
+              msg.includes('does not exist') ||
+              msg.includes('404')
+            ) {
+              markOptionalTableMissing(normalizedTableKey);
+            }
+            continue;
+          }
+          const rows = sanitizeRowsArray(Array.isArray(data) ? data : []);
+          if (rows.length > 0) {
+            return rows;
+          }
+        } catch (err) {
+          const msg = String(err?.message || '').toLowerCase();
           if (
-            error.status === 404 ||
-            error.status === 400 ||
+            !err ||
+            err.status === 404 ||
+            err.status === 400 ||
             msg.includes('not found') ||
-            msg.includes('does not exist') ||
-            msg.includes('404')
+            msg.includes('does not exist')
           ) {
             markOptionalTableMissing(normalizedTableKey);
           }
-          continue;
-        }
-        const rows = sanitizeRowsArray(Array.isArray(data) ? data : []);
-        if (rows.length > 0) {
-          return rows;
-        }
-      } catch (err) {
-        const msg = String(err?.message || '').toLowerCase();
-        if (
-          !err ||
-          err.status === 404 ||
-          err.status === 400 ||
-          msg.includes('not found') ||
-          msg.includes('does not exist')
-        ) {
-          markOptionalTableMissing(normalizedTableKey);
         }
       }
-    }
-    return [];
-  }, [markOptionalTableMissing]);
+      return [];
+    },
+    [markOptionalTableMissing]
+  );
 
   const loadMasterData = useCallback(
     async (keepSelectedId = '') => {
@@ -1203,57 +1446,79 @@ function PayrollContent({ currentUser = null }) {
         const sorted = [...rows].sort((a, b) => getCreatedOnTimestamp(b) - getCreatedOnTimestamp(a));
         setMasterRows(sorted);
 
-        if (sorted.length > 0) {
-          const targetId = keepSelectedId || selectedMasterId;
-          const matched = targetId
-            ? sorted.find((r) => String(getFieldValue(r, MASTER_ID_KEYS, '')).trim() === targetId)
-            : null;
-          setSelectedMasterRow(matched || sorted[0]);
-        } else {
-          setSelectedMasterRow(null);
-        }
+        // Tetap di halaman detail hanya jika master yang dibuka masih ada
+        setSelectedMasterRow((prev) => {
+          const targetId = keepSelectedId || String(getFieldValue(prev, MASTER_ID_KEYS, '')).trim();
+          if (!targetId) return null;
+          return sorted.find((r) => String(getFieldValue(r, MASTER_ID_KEYS, '')).trim() === targetId) || null;
+        });
       } catch (err) {
         setMasterError(err?.message || 'Failed to load payroll_master');
       } finally {
         setIsLoadingMaster(false);
       }
     },
-    [fetchAllRows, selectedMasterId]
+    [fetchAllRows]
   );
 
   const loadDetailData = useCallback(
     async (masterId) => {
+      // Abaikan respons lama jika user sudah berpindah ke master lain
+      detailRequestRef.current += 1;
+      const requestId = detailRequestRef.current;
+      const isCurrent = () => detailRequestRef.current === requestId;
       if (!masterId) {
         setDetailRows([]);
+        setIsLoadingDetail(false);
         return;
       }
       setIsLoadingDetail(true);
       setDetailError('');
       try {
         const allPayroll = await fetchAllRows(DETAIL_TABLE);
+        if (!isCurrent()) return;
         const filtered = allPayroll.filter(
           (r) => String(getFieldValue(r, MASTER_ID_KEYS, '')).trim() === String(masterId).trim()
         );
         const sorted = [...filtered].sort((a, b) => getCreatedOnTimestamp(b) - getCreatedOnTimestamp(a));
         setDetailRows(sorted);
       } catch (err) {
+        if (!isCurrent()) return;
         setDetailError(err?.message || 'Failed to load payroll records');
         setDetailRows([]);
       } finally {
-        setIsLoadingDetail(false);
+        if (isCurrent()) setIsLoadingDetail(false);
       }
     },
     [fetchAllRows]
   );
+
+  const loadEmployees = useCallback(async () => {
+    setIsLoadingEmployees(true);
+    setEmployeeError('');
+    try {
+      setEmployees(await fetchAllRows(EMPLOYEE_TABLE));
+    } catch (err) {
+      setEmployeeError(err?.message || 'Failed to load employee_directory');
+    } finally {
+      setIsLoadingEmployees(false);
+    }
+  }, [fetchAllRows]);
 
   useEffect(() => {
     loadMasterData();
   }, [loadMasterData]);
 
   useEffect(() => {
-    loadDetailData(selectedMasterId);
+    setDetailRows([]);
+    setDetailError('');
     setDetailPage(1);
-  }, [selectedMasterId, loadDetailData]);
+    setDetailSearch('');
+    setDetailStatusFilter('ALL');
+    setDetailSort(NO_SORT);
+    loadDetailData(selectedMasterId);
+    if (selectedMasterId) loadEmployees();
+  }, [selectedMasterId, loadDetailData, loadEmployees]);
 
   const alignPayloadToSchema = (payload, sampleRows = []) => {
     const sampleKeys = sampleRows.length > 0 ? Object.keys(sampleRows[0]) : [];
@@ -1336,11 +1601,15 @@ function PayrollContent({ currentUser = null }) {
       const userCompany = getLoggedInUserCompany(currentUser).toLowerCase();
       const allEmployees = await fetchAllRows(EMPLOYEE_TABLE);
       const eligibleEmployees = allEmployees.filter((emp) => {
-        const st = String(getFieldValue(emp, ['status', 'Status'], '')).trim().toLowerCase();
+        const st = String(getFieldValue(emp, ['status', 'Status'], ''))
+          .trim()
+          .toLowerCase();
         const isEligibleStatus = st === 'active' || st === 'off-boarding' || st === 'off boarding';
         if (!isEligibleStatus) return false;
         if (!userCompany) return true;
-        const empCompany = String(getFieldValue(emp, COMPANY_KEYS, '')).trim().toLowerCase();
+        const empCompany = String(getFieldValue(emp, COMPANY_KEYS, ''))
+          .trim()
+          .toLowerCase();
         return empCompany === userCompany;
       });
 
@@ -1356,13 +1625,13 @@ function PayrollContent({ currentUser = null }) {
       const createdAtNow = new Date().toISOString();
 
       for (const emp of eligibleEmployees) {
-        const computed = computePayrollForEmployee(
-          emp,
-          masterForm.date,
-          masterForm.month,
-          masterForm.year,
-          { bpjsRows, thrDatesRows, thrPaymentsRows, serviceChargeRows, incomeTaxRows }
-        );
+        const computed = computePayrollForEmployee(emp, masterForm.date, masterForm.month, masterForm.year, {
+          bpjsRows,
+          thrDatesRows,
+          thrPaymentsRows,
+          serviceChargeRows,
+          incomeTaxRows,
+        });
         const detailPayload = {
           'Payrol Master ID': finalMasterId,
           'payroll id': generateUniqueId('PAY'),
@@ -1376,8 +1645,8 @@ function PayrollContent({ currentUser = null }) {
       setFeedbackMessage(
         `Payroll Master (${finalMasterId}) created with ${eligibleEmployees.length} employee payroll records.`
       );
+      // Langsung membuka halaman detail master yang baru dibuat
       await loadMasterData(finalMasterId);
-      await loadDetailData(finalMasterId);
     } catch (err) {
       setFeedbackMessage(err?.message || 'Failed to create payroll master and records.');
     } finally {
@@ -1397,17 +1666,18 @@ function PayrollContent({ currentUser = null }) {
           const existingPayroll = await fetchAllRows(DETAIL_TABLE).catch(() => []);
           const matchingDetailRows = existingPayroll.filter((r) => {
             const rawVal = getFieldValue(r, MASTER_ID_KEYS, '');
-            return String(rawVal || '').trim().toLowerCase() === targetMasterId.toLowerCase();
+            return (
+              String(rawVal || '')
+                .trim()
+                .toLowerCase() === targetMasterId.toLowerCase()
+            );
           });
 
           for (const detailRow of matchingDetailRows) {
             const detailPk = detailRow?.id ?? detailRow?.ID;
             if (detailPk !== undefined && detailPk !== null && String(detailPk).trim() !== '') {
               const pkKey = Object.prototype.hasOwnProperty.call(detailRow, 'ID') ? 'ID' : 'id';
-              const { error: pkDelErr } = await supabase
-                .from(DETAIL_TABLE)
-                .delete()
-                .eq(pkKey, detailPk);
+              const { error: pkDelErr } = await supabase.from(DETAIL_TABLE).delete().eq(pkKey, detailPk);
               if (pkDelErr) throw pkDelErr;
               continue;
             }
@@ -1419,10 +1689,7 @@ function PayrollContent({ currentUser = null }) {
             );
             const actualVal = String(getFieldValue(detailRow, MASTER_ID_KEYS, '')).trim();
             if (matchedCol && actualVal) {
-              const { error: colDelErr } = await supabase
-                .from(DETAIL_TABLE)
-                .delete()
-                .eq(matchedCol, actualVal);
+              const { error: colDelErr } = await supabase.from(DETAIL_TABLE).delete().eq(matchedCol, actualVal);
               if (colDelErr) throw colDelErr;
             }
           }
@@ -1462,26 +1729,26 @@ function PayrollContent({ currentUser = null }) {
 
   const masterColumns = useMemo(() => {
     if (masterRows.length === 0) {
-      return ['Payrol Master ID', 'Month', 'Year', 'Date', 'status', 'Created On'];
+      return ['Payrol Master ID', 'Month', 'Year', 'Date', 'Created On', 'status'];
     }
     const keys = Object.keys(masterRows[0]).filter((k) => k !== 'id' && k !== 'ID');
-    return keys.length > 0 ? keys : ['Payrol Master ID', 'Month', 'Year', 'Date', 'status'];
+    if (keys.length === 0) return ['Payrol Master ID', 'Month', 'Year', 'Date', 'status'];
+    // Status selalu di kolom terakhir, tepat sebelum Action
+    const isStatus = (k) => STATUS_KEYS.some((sk) => normalizeColumn(sk) === normalizeColumn(k));
+    return [...keys.filter((k) => !isStatus(k)), ...keys.filter(isStatus)];
   }, [masterRows]);
 
   const detailColumns = useMemo(() => {
+    // Tiga kolom pertama tetap, sisanya mengikuti kolom tabel payroll
+    const leading = ['Employee Name', 'Employee', 'Employee ID'];
     if (detailRows.length === 0) {
-      return [
-        'payroll id',
-        'Payrol Master ID',
-        'Employee Name',
-        'Employee Email',
-        'Employee Status',
-        'Basic Salary',
-        'TAKE HOME PAY',
-      ];
+      return [...leading, 'Employee Email', 'Employee Status', 'Basic Salary', 'TAKE HOME PAY'];
     }
-    const keys = Object.keys(detailRows[0]).filter((k) => k !== 'id' && k !== 'ID');
-    return keys.length > 0 ? keys : ['payroll id', 'Employee Name', 'TAKE HOME PAY'];
+    const leadingNormalized = leading.map(normalizeColumn);
+    const rest = Object.keys(detailRows[0]).filter(
+      (k) => k !== 'id' && k !== 'ID' && !leadingNormalized.includes(normalizeColumn(k))
+    );
+    return [...leading, ...rest];
   }, [detailRows]);
 
   const masterStatusOptions = useMemo(() => {
@@ -1510,7 +1777,11 @@ function PayrollContent({ currentUser = null }) {
       const st = String(getFieldValue(r, STATUS_KEYS, '')).trim();
       if (masterStatusFilter !== 'ALL' && st !== masterStatusFilter) return false;
       if (!q) return true;
-      return Object.values(r).some((v) => String(v ?? '').toLowerCase().includes(q));
+      return Object.values(r).some((v) =>
+        String(v ?? '')
+          .toLowerCase()
+          .includes(q)
+      );
     });
   }, [masterRows, masterSearch, masterStatusFilter]);
 
@@ -1520,9 +1791,42 @@ function PayrollContent({ currentUser = null }) {
       const st = String(getFieldValue(r, STATUS_KEYS, '')).trim();
       if (detailStatusFilter !== 'ALL' && st !== detailStatusFilter) return false;
       if (!q) return true;
-      return Object.values(r).some((v) => String(v ?? '').toLowerCase().includes(q));
+      return Object.values(r).some((v) =>
+        String(v ?? '')
+          .toLowerCase()
+          .includes(q)
+      );
     });
   }, [detailRows, detailSearch, detailStatusFilter]);
+
+  const employeeIndex = useMemo(() => buildEmployeeIndex(employees), [employees]);
+
+  const expenses = useMemo(() => computePayrollExpenses(detailRows, employeeIndex), [detailRows, employeeIndex]);
+
+  const sortedMasterRows = useMemo(
+    () => sortRowsByColumn(filteredMasterRows, masterSort, (row, col) => getFieldValue(row, [col], '')),
+    [filteredMasterRows, masterSort]
+  );
+
+  const sortedDetailRows = useMemo(
+    () =>
+      sortRowsByColumn(filteredDetailRows, detailSort, (row, col) =>
+        col === 'Employee' || col === 'Employee Name'
+          ? getPayrollEmployeeName(row, findEmployeeForPayroll(row, employeeIndex))
+          : getFieldValue(row, [col], '')
+      ),
+    [filteredDetailRows, detailSort, employeeIndex]
+  );
+
+  const handleMasterSort = (column) => {
+    setMasterSort((prev) => nextSort(prev, column));
+    setMasterPage(1);
+  };
+
+  const handleDetailSort = (column) => {
+    setDetailSort((prev) => nextSort(prev, column));
+    setDetailPage(1);
+  };
 
   const masterTotalPages = useMemo(() => {
     if (masterPageSize === 'ALL') return 1;
@@ -1535,121 +1839,102 @@ function PayrollContent({ currentUser = null }) {
   }, [filteredDetailRows.length, detailPageSize]);
 
   const paginatedMasterRows = useMemo(() => {
-    if (masterPageSize === 'ALL') return filteredMasterRows;
+    if (masterPageSize === 'ALL') return sortedMasterRows;
     const start = (masterPage - 1) * masterPageSize;
-    return filteredMasterRows.slice(start, start + masterPageSize);
-  }, [filteredMasterRows, masterPage, masterPageSize]);
+    return sortedMasterRows.slice(start, start + masterPageSize);
+  }, [sortedMasterRows, masterPage, masterPageSize]);
 
   const paginatedDetailRows = useMemo(() => {
-    if (detailPageSize === 'ALL') return filteredDetailRows;
+    if (detailPageSize === 'ALL') return sortedDetailRows;
     const start = (detailPage - 1) * detailPageSize;
-    return filteredDetailRows.slice(start, start + detailPageSize);
-  }, [filteredDetailRows, detailPage, detailPageSize]);
+    return sortedDetailRows.slice(start, start + detailPageSize);
+  }, [sortedDetailRows, detailPage, detailPageSize]);
 
   return (
     <div className="p-3 sm:p-5 space-y-4 bg-slate-50 min-h-screen text-slate-800 tracking-[0.01em] leading-relaxed">
       {/* Header & Toolbar */}
       <div className="bg-white rounded-xl border border-slate-200 p-3.5 sm:p-4 shadow-xs flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-lg sm:text-xl font-bold text-slate-900 tracking-normal">Payroll Management</h1>
-          <p className="text-xs text-slate-500 tracking-[0.015em] leading-relaxed mt-0.5">
-            Select a row from{' '}
-            <span className="font-mono font-semibold text-slate-700 tracking-[0.04em] px-1">
-              {MASTER_TABLE}
-            </span>{' '}
-            to view matching{' '}
-            <span className="font-mono font-semibold text-slate-700 tracking-[0.04em] px-1">
-              Payrol Master ID
-            </span>{' '}
-            records.
-          </p>
-        </div>
+        {selectedMasterRow ? (
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setSelectedMasterRow(null)}
+              className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition shrink-0"
+            >
+              ← Back
+            </button>
+            <div className="min-w-0">
+              <h1 className="text-lg sm:text-xl font-bold text-slate-900 tracking-normal">Payroll Detail</h1>
+              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 mt-0.5">
+                <span className="font-mono font-semibold text-indigo-700 tracking-[0.04em]">
+                  {renderStrictChild(selectedMasterId, '-')}
+                </span>
+                <span>
+                  Period {toSafePrimitiveText(getFieldValue(selectedMasterRow, ['Month'], ''), '-')}/
+                  {toSafePrimitiveText(getFieldValue(selectedMasterRow, ['Year'], ''), '-')}
+                </span>
+                <StatusBadge statusValue={getFieldValue(selectedMasterRow, STATUS_KEYS, '')} />
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div>
+            <h1 className="text-lg sm:text-xl font-bold text-slate-900 tracking-normal">Payroll Management</h1>
+            <p className="text-xs text-slate-500 tracking-[0.015em] leading-relaxed mt-0.5">
+              Click a row to view its details.
+            </p>
+          </div>
+        )}
 
         <div className="flex flex-wrap items-center gap-2">
-          {/* Tombol switch tampilan Split / Stacked (icon saja) */}
-          <div
-            className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5"
-            role="group"
-            aria-label="Layout view switcher"
-          >
-            <button
-              type="button"
-              onClick={() => setViewMode('split')}
-              title="Split View"
-              aria-label="Split View"
-              className={`p-1.5 rounded-md transition ${
-                viewMode === 'split' ? 'bg-white text-blue-600 shadow-xs' : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <rect x="3" y="4" width="18" height="16" rx="2" />
-                <line x1="12" y1="4" x2="12" y2="20" />
-              </svg>
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('stacked')}
-              title="Stacked View"
-              aria-label="Stacked View"
-              className={`p-1.5 rounded-md transition ${
-                viewMode === 'stacked' ? 'bg-white text-blue-600 shadow-xs' : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <rect x="3" y="4" width="18" height="7" rx="1.5" />
-                <rect x="3" y="13" width="18" height="7" rx="1.5" />
-              </svg>
-            </button>
-          </div>
-
           <button
             type="button"
             onClick={() => {
               loadMasterData(selectedMasterId);
-              if (selectedMasterId) loadDetailData(selectedMasterId);
+              if (selectedMasterId) {
+                loadDetailData(selectedMasterId);
+                loadEmployees();
+              }
             }}
             className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition"
           >
             Refresh
           </button>
 
-          <button
-            type="button"
-            onClick={openAddMasterModal}
-            className="px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-xs transition"
-          >
-            + Add
-          </button>
+          {!selectedMasterRow && (
+            <button
+              type="button"
+              onClick={openAddMasterModal}
+              className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-xs transition"
+            >
+              + Add
+            </button>
+          )}
         </div>
       </div>
-            {/* Feedback Banner */}
+      {/* Feedback Banner */}
       {feedbackMessage && (
-        <div className="bg-blue-50 border border-blue-200 text-blue-800 rounded-xl px-4 py-2.5 text-xs font-medium flex items-center justify-between gap-2">
+        <div className="bg-indigo-50 border border-indigo-200 text-indigo-800 rounded-xl px-4 py-2.5 text-xs font-medium flex items-center justify-between gap-2">
           <span>{renderStrictChild(feedbackMessage, '')}</span>
           <button
             type="button"
             onClick={() => setFeedbackMessage('')}
-            className="text-blue-600 hover:text-blue-900 font-bold"
+            className="text-indigo-600 hover:text-indigo-900 font-bold"
           >
             ✕
           </button>
         </div>
       )}
 
-      {/* Area Utama Dua Tabel */}
-      <div className={viewMode === 'split' ? 'grid grid-cols-1 lg:grid-cols-12 gap-4 items-start' : 'space-y-4'}>
-        {/* TABEL 1: payroll_master */}
-        <section
-          className={`${
-            viewMode === 'split' ? 'lg:col-span-5' : 'w-full'
-          } bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden flex flex-col`}
-        >
+      {!selectedMasterRow ? (
+        /* HALAMAN 1: daftar payroll_master */
+        <section className="w-full bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden flex flex-col">
           <div className="p-3.5 border-b border-slate-200 flex items-center justify-between gap-2">
             <div>
               <h2 className="text-sm sm:text-base font-bold text-slate-900 tracking-normal">Payroll Master</h2>
               <p className="text-[11px] text-slate-500 tracking-[0.015em]">
-                Database source:{' '}
-                <span className="font-mono font-semibold tracking-[0.04em]">{MASTER_TABLE}</span> (Sorted by Created On)
+                Database source: <span className="font-mono font-semibold tracking-[0.04em]">{MASTER_TABLE}</span>{' '}
+                (Sorted by Created On, newest first)
               </p>
             </div>
             <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[11px] font-semibold tracking-[0.02em]">
@@ -1666,7 +1951,7 @@ function PayrollContent({ currentUser = null }) {
                 setMasterPage(1);
               }}
               placeholder="Search payroll master..."
-              className="flex-1 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs tracking-[0.015em] focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="flex-1 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs tracking-[0.015em] focus:outline-none focus:ring-2 focus:ring-indigo-500"
             />
             <select
               value={masterStatusFilter}
@@ -1674,7 +1959,7 @@ function PayrollContent({ currentUser = null }) {
                 setMasterStatusFilter(e.target.value);
                 setMasterPage(1);
               }}
-              className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs tracking-[0.015em] focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs tracking-[0.015em] focus:outline-none focus:ring-2 focus:ring-indigo-500"
             >
               <option value="ALL">All Status</option>
               {masterStatusOptions.map((st) => (
@@ -1695,14 +1980,8 @@ function PayrollContent({ currentUser = null }) {
             <table className="min-w-full text-left border-collapse text-xs tracking-[0.015em]">
               <thead className="bg-slate-100 text-slate-600 uppercase text-[11px] tracking-[0.05em] sticky top-0 z-10">
                 <tr>
-                  <th className="py-2.5 px-3 font-semibold border-b border-slate-200 whitespace-nowrap">Selection</th>
                   {masterColumns.map((col) => (
-                    <th
-                      key={col}
-                      className="py-2.5 px-3 font-semibold border-b border-slate-200 whitespace-nowrap"
-                    >
-                      {renderStrictChild(col, '-')}
-                    </th>
+                    <SortableHeader key={col} column={col} sort={masterSort} onSort={handleMasterSort} />
                   ))}
                   <th className="py-2.5 px-3 font-semibold border-b border-slate-200 whitespace-nowrap text-right">
                     Action
@@ -1712,31 +1991,19 @@ function PayrollContent({ currentUser = null }) {
               <tbody className="divide-y divide-slate-100">
                 {paginatedMasterRows.length === 0 ? (
                   <tr>
-                    <td colSpan={masterColumns.length + 2} className="py-8 px-4 text-center text-slate-400">
+                    <td colSpan={masterColumns.length + 1} className="py-8 px-4 text-center text-slate-400">
                       {isLoadingMaster ? 'Loading...' : 'No payroll master records found.'}
                     </td>
                   </tr>
                 ) : (
                   paginatedMasterRows.map((row, idx) => {
                     const rowMasterId = String(getFieldValue(row, MASTER_ID_KEYS, '')).trim();
-                    const isSelected = Boolean(rowMasterId && rowMasterId === selectedMasterId);
                     return (
                       <tr
                         key={toSafePrimitiveText(row?.id ?? rowMasterId ?? idx, String(idx))}
                         onClick={() => setSelectedMasterRow(row)}
-                        className={`cursor-pointer transition ${
-                          isSelected ? 'bg-blue-50/90 hover:bg-blue-100/70' : 'hover:bg-slate-50'
-                        }`}
+                        className="cursor-pointer hover:bg-indigo-50/70 transition"
                       >
-                        <td className="py-2.5 px-3 whitespace-nowrap">
-                          <span
-                            className={`inline-flex items-center px-2.5 py-1 rounded-md text-[11px] font-semibold tracking-[0.02em] ${
-                              isSelected ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-700'
-                            }`}
-                          >
-                            {isSelected ? 'Selected' : 'Select'}
-                          </span>
-                        </td>
                         {masterColumns.map((col) => {
                           const isIdCol = isCodeOrIdColumn(col);
                           return (
@@ -1782,7 +2049,8 @@ function PayrollContent({ currentUser = null }) {
                 }}
                 className="px-1.5 py-0.5 rounded border border-slate-300 bg-white text-xs"
               >
-                <option value={3}>3</option>
+                <option value={7}>7</option>
+                <option value={10}>10</option>
                 <option value={25}>25</option>
                 <option value={50}>50</option>
                 <option value={100}>100</option>
@@ -1815,102 +2083,133 @@ function PayrollContent({ currentUser = null }) {
             )}
           </div>
         </section>
-
-        {/* TABEL 2: Detail payroll berdasarkan Payrol Master ID yang dipilih */}
-        <section
-          className={`${
-            viewMode === 'split' ? 'lg:col-span-7' : 'w-full'
-          } bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden flex flex-col`}
-        >
-          <div className="p-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="text-sm sm:text-base font-bold text-slate-900 tracking-normal">Payroll Records</h2>
-              <p className="text-[11px] text-slate-500 tracking-[0.015em] flex flex-wrap items-center gap-1.5 mt-0.5">
-                <span>
-                  Filtered by <span className="font-semibold">Payrol Master ID</span>:
-                </span>
-                <span className="font-mono font-semibold text-blue-700 bg-blue-50 border border-blue-200/80 px-2 py-0.5 rounded tracking-[0.06em]">
-                  {renderStrictChild(selectedMasterId, '-')}
-                </span>
-              </p>
-            </div>
-            <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[11px] font-semibold tracking-[0.02em]">
-              {renderStrictChild(filteredDetailRows.length, 0)} rows
-            </span>
-          </div>
-
-          {!selectedMasterId ? (
-            <div className="py-12 px-4 text-center text-xs sm:text-sm text-slate-400">
-              Select a payroll master row to view matching records.
-            </div>
-          ) : (
-            <>
-              <div className="p-3 border-b border-slate-100 bg-slate-50/60 flex flex-col sm:flex-row gap-2">
-                <input
-                  type="text"
-                  value={detailSearch}
-                  onChange={(e) => {
-                    setDetailSearch(e.target.value);
-                    setDetailPage(1);
-                  }}
-                  placeholder="Search payroll records..."
-                  className="flex-1 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs tracking-[0.015em] focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
-                <select
-                  value={detailStatusFilter}
-                  onChange={(e) => {
-                    setDetailStatusFilter(e.target.value);
-                    setDetailPage(1);
-                  }}
-                  className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs tracking-[0.015em] focus:outline-none focus:ring-2 focus:ring-blue-500"
-                >
-                  <option value="ALL">All Status</option>
-                  {detailStatusOptions.map((st) => (
-                    <option key={st} value={st}>
-                      {renderStrictChild(st, '-')}
-                    </option>
-                  ))}
-                </select>
+      ) : (
+        /* HALAMAN 2: detail payroll master yang diklik */
+        <div className="space-y-4">
+          <section className="bg-white rounded-xl border border-slate-200 shadow-xs p-4 sm:p-5">
+            <h2 className="text-base font-bold text-slate-900 tracking-normal">Payroll Expenses</h2>
+            <p className="text-[11px] text-slate-500 mt-0.5">Based on {EXPENSE_AMOUNT_COLUMN}</p>
+            {employeeError && (
+              <div className="mt-3 p-2.5 rounded-lg text-xs text-rose-700 bg-rose-50 border border-rose-200">
+                Employee departments could not be loaded: {renderStrictChild(employeeError, '')}
               </div>
-
-              {detailError && (
-                <div className="p-3 text-xs text-rose-700 bg-rose-50 border-b border-rose-200">
-                  {renderStrictChild(detailError, '')}
+            )}
+            {isLoadingDetail || isLoadingEmployees ? (
+              <div className="py-8 text-center text-xs text-slate-400">Loading...</div>
+            ) : (
+              <dl className="mt-4 max-w-md space-y-3.5 text-sm">
+                {EXPENSE_CATEGORIES.map((c) => (
+                  <div key={c.key} className="grid grid-cols-2 gap-4">
+                    <dt className="text-xs text-slate-600">{c.label}</dt>
+                    <dd className="tabular-nums text-slate-900">Rp {formatRupiah(expenses.totals[c.key])}</dd>
+                  </div>
+                ))}
+                {expenses.otherCount > 0 && (
+                  <div className="grid grid-cols-2 gap-4">
+                    <dt className="text-xs text-slate-600">
+                      Other Expenses
+                      <span className="block text-[11px] text-slate-400 break-words">
+                        {expenses.otherDepartments.join(', ')}
+                      </span>
+                    </dt>
+                    <dd className="tabular-nums text-slate-900">Rp {formatRupiah(expenses.other)}</dd>
+                  </div>
+                )}
+                <div className="grid grid-cols-2 gap-4 pt-3 border-t border-slate-200 font-bold">
+                  <dt className="text-xs text-slate-800">Total Payroll</dt>
+                  <dd className="tabular-nums text-slate-900">Rp {formatRupiah(expenses.total)}</dd>
                 </div>
-              )}
+              </dl>
+            )}
+          </section>
 
-              <div className="overflow-auto max-h-[62vh] relative">
-                <table className="min-w-full text-left border-collapse text-xs tracking-[0.015em]">
-                  <thead className="bg-slate-100 text-slate-600 uppercase text-[11px] tracking-[0.05em] sticky top-0 z-10">
+          <section className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden flex flex-col">
+            <div className="p-3.5 border-b border-slate-200 flex items-center gap-2">
+              <h2 className="text-base font-bold text-slate-900 tracking-normal">Number of employee</h2>
+              <span className="px-2 py-0.5 rounded bg-slate-200 text-slate-700 text-[11px] font-semibold">
+                {filteredDetailRows.length === detailRows.length
+                  ? detailRows.length
+                  : `${filteredDetailRows.length} / ${detailRows.length}`}
+              </span>
+            </div>
+
+            <div className="p-3 border-b border-slate-100 bg-slate-50/60 flex flex-col sm:flex-row gap-2">
+              <input
+                type="text"
+                value={detailSearch}
+                onChange={(e) => {
+                  setDetailSearch(e.target.value);
+                  setDetailPage(1);
+                }}
+                placeholder="Search payroll records..."
+                className="flex-1 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs tracking-[0.015em] focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+              <select
+                value={detailStatusFilter}
+                onChange={(e) => {
+                  setDetailStatusFilter(e.target.value);
+                  setDetailPage(1);
+                }}
+                className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs tracking-[0.015em] focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              >
+                <option value="ALL">All Status</option>
+                {detailStatusOptions.map((st) => (
+                  <option key={st} value={st}>
+                    {renderStrictChild(st, '-')}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {detailError && (
+              <div className="p-3 text-xs text-rose-700 bg-rose-50 border-b border-rose-200">
+                {renderStrictChild(detailError, '')}
+              </div>
+            )}
+
+            <div className="overflow-auto max-h-[62vh] relative">
+              <table className="min-w-full text-left border-collapse text-xs tracking-[0.015em]">
+                <thead className="bg-slate-100 text-slate-600 uppercase text-[11px] tracking-[0.05em] sticky top-0 z-10">
+                  <tr>
+                    {detailColumns.map((col) => (
+                      <SortableHeader key={col} column={col} sort={detailSort} onSort={handleDetailSort} />
+                    ))}
+                    <th className="py-2.5 px-3 font-semibold border-b border-slate-200 whitespace-nowrap text-right">
+                      Action
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {paginatedDetailRows.length === 0 ? (
                     <tr>
-                      {detailColumns.map((col) => (
-                        <th
-                          key={col}
-                          className="py-2.5 px-3 font-semibold border-b border-slate-200 whitespace-nowrap"
-                        >
-                          {renderStrictChild(col, '-')}
-                        </th>
-                      ))}
-                      <th className="py-2.5 px-3 font-semibold border-b border-slate-200 whitespace-nowrap text-right">
-                        Action
-                      </th>
+                      <td colSpan={detailColumns.length + 1} className="py-8 px-4 text-center text-slate-400">
+                        {isLoadingDetail ? 'Loading...' : 'No payroll records found for this Payrol Master ID.'}
+                      </td>
                     </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {paginatedDetailRows.length === 0 ? (
-                      <tr>
-                        <td colSpan={detailColumns.length + 1} className="py-8 px-4 text-center text-slate-400">
-                          {isLoadingDetail ? 'Loading...' : 'No payroll records found for this Payrol Master ID.'}
-                        </td>
-                      </tr>
-                    ) : (
-                      paginatedDetailRows.map((row, idx) => (
+                  ) : (
+                    paginatedDetailRows.map((row, idx) => {
+                      const employee = findEmployeeForPayroll(row, employeeIndex);
+                      const employeeName = getPayrollEmployeeName(row, employee);
+                      return (
                         <tr
                           key={toSafePrimitiveText(row?.id ?? idx, String(idx))}
                           onClick={() => setInspectedRow(row)}
                           className="cursor-pointer hover:bg-slate-50 transition"
                         >
                           {detailColumns.map((col) => {
+                            if (col === 'Employee') {
+                              return (
+                                <td key={col} className="py-1.5 px-3 whitespace-nowrap text-slate-700 font-medium">
+                                  <div className="flex items-center gap-2">
+                                    <EmployeeAvatar
+                                      name={employeeName}
+                                      photo={toSafePrimitiveText(getFieldValue(employee, PHOTO_KEYS, ''), '')}
+                                    />
+                                    <span>{employeeName}</span>
+                                  </div>
+                                </td>
+                              );
+                            }
                             const isIdCol = isCodeOrIdColumn(col);
                             return (
                               <td
@@ -1919,7 +2218,9 @@ function PayrollContent({ currentUser = null }) {
                                   isIdCol ? 'font-mono tracking-[0.05em]' : 'tracking-[0.015em]'
                                 }`}
                               >
-                                {renderStrictChild(renderSafeCellContent(col, row), '-')}
+                                {col === 'Employee Name'
+                                  ? employeeName
+                                  : renderStrictChild(renderSafeCellContent(col, row), '-')}
                               </td>
                             );
                           })}
@@ -1936,59 +2237,59 @@ function PayrollContent({ currentUser = null }) {
                             </button>
                           </td>
                         </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
 
-              <div className="p-2.5 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2 text-xs">
-                <label className="flex items-center gap-1.5 text-slate-600">
-                  <span>Rows:</span>
-                  <select
-                    value={detailPageSize}
-                    onChange={(e) => {
-                      const val = e.target.value === 'ALL' ? 'ALL' : Number(e.target.value);
-                      setDetailPageSize(val);
-                      setDetailPage(1);
-                    }}
-                    className="px-1.5 py-0.5 rounded border border-slate-300 bg-white text-xs"
+            <div className="p-2.5 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <label className="flex items-center gap-1.5 text-slate-600">
+                <span>Rows:</span>
+                <select
+                  value={detailPageSize}
+                  onChange={(e) => {
+                    const val = e.target.value === 'ALL' ? 'ALL' : Number(e.target.value);
+                    setDetailPageSize(val);
+                    setDetailPage(1);
+                  }}
+                  className="px-1.5 py-0.5 rounded border border-slate-300 bg-white text-xs"
+                >
+                  <option value={25}>25</option>
+                  <option value={50}>50</option>
+                  <option value={100}>100</option>
+                  <option value="ALL">All</option>
+                </select>
+              </label>
+
+              {detailPageSize !== 'ALL' && detailTotalPages > 1 && (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={detailPage <= 1}
+                    onClick={() => setDetailPage((p) => Math.max(1, p - 1))}
+                    className="px-2.5 py-1 rounded border border-slate-300 bg-white disabled:opacity-40"
                   >
-                    <option value={25}>25</option>
-                    <option value={50}>50</option>
-                    <option value={100}>100</option>
-                    <option value="ALL">All</option>
-                  </select>
-                </label>
-
-                {detailPageSize !== 'ALL' && detailTotalPages > 1 && (
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      disabled={detailPage <= 1}
-                      onClick={() => setDetailPage((p) => Math.max(1, p - 1))}
-                      className="px-2.5 py-1 rounded border border-slate-300 bg-white disabled:opacity-40"
-                    >
-                      Prev
-                    </button>
-                    <span className="px-1.5 font-semibold">
-                      {renderStrictChild(detailPage, 1)} / {renderStrictChild(detailTotalPages, 1)}
-                    </span>
-                    <button
-                      type="button"
-                      disabled={detailPage >= detailTotalPages}
-                      onClick={() => setDetailPage((p) => Math.min(detailTotalPages, p + 1))}
-                      className="px-2.5 py-1 rounded border border-slate-300 bg-white disabled:opacity-40"
-                    >
-                      Next
-                    </button>
-                  </div>
-                )}
-              </div>
-            </>
-          )}
-        </section>
-      </div>
+                    Prev
+                  </button>
+                  <span className="px-1.5 font-semibold">
+                    {renderStrictChild(detailPage, 1)} / {renderStrictChild(detailTotalPages, 1)}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={detailPage >= detailTotalPages}
+                    onClick={() => setDetailPage((p) => Math.min(detailTotalPages, p + 1))}
+                    className="px-2.5 py-1 rounded border border-slate-300 bg-white disabled:opacity-40"
+                  >
+                    Next
+                  </button>
+                </div>
+              )}
+            </div>
+          </section>
+        </div>
+      )}
 
       {/* Modal Tambah Payroll Master */}
       {isAddMasterOpen && (
@@ -2046,7 +2347,7 @@ function PayrollContent({ currentUser = null }) {
                   max={monthBounds.maxDate}
                   value={masterForm.date}
                   onChange={(e) => setMasterForm((prev) => ({ ...prev, date: e.target.value }))}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 />
               </div>
 
@@ -2071,7 +2372,7 @@ function PayrollContent({ currentUser = null }) {
                 <button
                   type="submit"
                   disabled={isSaving}
-                  className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold disabled:opacity-50"
+                  className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold disabled:opacity-50"
                 >
                   {isSaving ? 'Saving...' : 'Save'}
                 </button>
@@ -2111,13 +2412,9 @@ function PayrollContent({ currentUser = null }) {
                   const safeDisplay = renderSafeModalValue(key, val);
                   return (
                     <div key={key} className="p-2.5 rounded-lg bg-slate-50 border border-slate-100">
-                      <div className="text-[11px] font-semibold text-slate-500">
-                        {renderStrictChild(key, '-')}
-                      </div>
+                      <div className="text-[11px] font-semibold text-slate-500">{renderStrictChild(key, '-')}</div>
                       <div className="mt-0.5 font-medium text-slate-800 break-words">
-                        {React.isValidElement(safeDisplay)
-                          ? safeDisplay
-                          : renderStrictChild(safeDisplay, '-')}
+                        {React.isValidElement(safeDisplay) ? safeDisplay : renderStrictChild(safeDisplay, '-')}
                       </div>
                     </div>
                   );
@@ -2133,8 +2430,8 @@ function PayrollContent({ currentUser = null }) {
           <div className="bg-white rounded-2xl border border-slate-200 shadow-xl w-full max-w-sm p-5 space-y-4 text-xs">
             <h3 className="text-base font-bold text-slate-900">Confirm Delete</h3>
             <p className="text-slate-600">
-              Are you sure you want to delete this{' '}
-              {deleteTarget.type === 'master' ? 'payroll master' : 'payroll'} record?
+              Are you sure you want to delete this {deleteTarget.type === 'master' ? 'payroll master' : 'payroll'}{' '}
+              record?
             </p>
             <div className="flex items-center justify-end gap-2 pt-2">
               <button
