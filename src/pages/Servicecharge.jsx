@@ -908,6 +908,27 @@ const allocationPerStaff = (percent) => (row) => {
   return count === 0 ? 0 : getDetailNumber(row, [`${percent}% Allocation`]) / count;
 };
 
+// Full SC per orang = total alokasi Full SC / jumlah staff Full SC
+function fullScPerStaff(row) {
+  const count = getDetailNumber(row, STAFF_COUNT_KEYS.full);
+  if (count === 0) return 0;
+  const perStaff = getDetailNumber(row, ['100% Allocation', 'Distributable Service Charge Final']) / count;
+  return Number.isNaN(perStaff) ? getDetailNumber(row, ['Full of SC per Person', 'Full SC per Person']) : perStaff;
+}
+
+// Total Allocation = jumlah semua baris alokasi di atasnya
+function sumAllocations(row) {
+  const values = [
+    ['100% Allocation', 'Distributable Service Charge Final'],
+    ...['75%', '50%', '25%', 'Prorated 100%', 'Prorated 75%', 'Prorated 50%', 'Prorated 25%'].map((name) => [
+      `${name} Allocation`,
+    ]),
+  ]
+    .map((keys) => getDetailNumber(row, keys))
+    .filter((value) => !Number.isNaN(value));
+  return values.length > 0 ? values.reduce((sum, value) => sum + value, 0) : NaN;
+}
+
 // Susunan Record Details untuk Service Charge Master, urut dari atas ke bawah
 const DETAIL_SECTIONS_TOP = [
   [
@@ -946,9 +967,7 @@ const DETAIL_SECTIONS_TOP = [
     {
       label: 'No of All Staff With Full SC',
       keys: STAFF_COUNT_KEYS.full,
-      extra: (row) =>
-        getDetailNumber(row, ['Full of SC per Person', 'Full SC per Person']) *
-        getDetailNumber(row, STAFF_COUNT_KEYS.full),
+      extra: fullScPerStaff,
     },
     { label: 'No. of Staff with 75% Allocation', keys: STAFF_COUNT_KEYS[75], extra: allocationPerStaff(75) },
     { label: 'No. of staff with 50% Allocation', keys: STAFF_COUNT_KEYS[50], extra: allocationPerStaff(50) },
@@ -969,7 +988,7 @@ const DETAIL_SECTIONS_MIDDLE = [
     { label: 'Prorated 75% Allocation', type: 'money' },
     { label: 'Prorated 50% Allocation', type: 'money' },
     { label: 'Prorated 25% Allocation', type: 'money' },
-    { label: 'Total Allocation', type: 'money', isTotal: true },
+    { label: 'Total Allocation', type: 'money', isTotal: true, compute: sumAllocations },
   ],
 ];
 const ELIGIBILITY_FIELDS = [
@@ -1055,7 +1074,11 @@ function DetailField({ row, field, readDate }) {
   else value = formatDetailValue(row?.[column], field.type);
 
   return (
-    <div className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-4">
+    <div
+      className={`grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-4 ${
+        field.isTotal ? 'pt-3 border-t border-slate-300' : ''
+      }`}
+    >
       <div className="text-slate-500 font-medium">{field.label}</div>
       <div
         className={`break-words text-[13px] ${field.isTotal ? 'font-bold text-emerald-600' : 'font-medium text-slate-800'}`}
@@ -1120,14 +1143,41 @@ function RelatedTable({ title, rows, columns, employees, isLoading, error }) {
     return map;
   }, [employees]);
 
-  const renderEmployee = (row) => {
+  const getEmployee = (row) => {
     const refs = [EMAIL_KEYS, ['Employee ID'], ['Employee']].map((keys) => String(getFieldValue(row, keys, '')).trim());
     const employee = refs.map((ref) => ref && directory.get(ref.toLowerCase())).find(Boolean);
     const name = String(
       getFieldValue(employee, EMPLOYEE_NAME_KEYS, '') || getFieldValue(row, ['Employee Name'], '') || refs.find(Boolean) || '-'
     );
-    return <EmployeeCell name={name} photo={String(getFieldValue(employee, EMPLOYEE_PHOTO_KEYS, ''))} />;
+    return { name, photo: String(getFieldValue(employee, EMPLOYEE_PHOTO_KEYS, '')) };
   };
+
+  // Klik judul kolom: urut naik, klik lagi: urut turun
+  const [sort, setSort] = useState({ label: '', isDescending: false });
+  const sortColumn = columns.find((col) => col.label === sort.label);
+  const getSortValue = (row, col) => {
+    if (col.isEmployee) return getEmployee(row).name.toLowerCase();
+    const value = row?.[findDetailColumn(row, col)];
+    if (value === null || value === undefined || value === '') return null;
+    if (col.type === 'month') return parseMonthIndex(value);
+    if (col.type === 'date') return parseDateValue(value)?.getTime() ?? null;
+    const num = col.type === 'percent' ? parseFloat(formatDetailValue(value, 'percent')) : parseNumericFlexible(value, NaN);
+    return Number.isNaN(num) ? String(value).toLowerCase() : num;
+  };
+  const sortedRows = !sortColumn
+    ? rows
+    : rows
+        .map((row) => ({ row, value: getSortValue(row, sortColumn) }))
+        .sort((a, b) => {
+          // Sel kosong selalu di bawah
+          if (a.value === null || b.value === null) return (a.value === null) - (b.value === null);
+          const result =
+            typeof a.value === 'number' && typeof b.value === 'number'
+              ? a.value - b.value
+              : String(a.value).localeCompare(String(b.value), 'id', { numeric: true });
+          return sort.isDescending ? -result : result;
+        })
+        .map((item) => item.row);
 
   return (
     <div className="my-4 rounded-xl border border-slate-200 overflow-hidden">
@@ -1145,11 +1195,27 @@ function RelatedTable({ title, rows, columns, employees, isLoading, error }) {
                 {columns.map((col) => (
                   <th
                     key={col.label}
+                    aria-sort={sort.label !== col.label ? 'none' : sort.isDescending ? 'descending' : 'ascending'}
                     className={`py-2 px-3 font-semibold border-b border-slate-200 whitespace-nowrap ${
                       col.isNumber ? 'text-right' : 'text-left'
                     }`}
                   >
-                    {col.label}
+                    <button
+                      type="button"
+                      title={`Sort by ${col.label}`}
+                      onClick={() =>
+                        setSort((prev) => ({
+                          label: col.label,
+                          isDescending: prev.label === col.label && !prev.isDescending,
+                        }))
+                      }
+                      className="inline-flex items-center gap-1 font-semibold hover:text-blue-600"
+                    >
+                      {col.label}
+                      <span className={`text-[10px] ${sort.label === col.label ? 'text-blue-600' : 'text-slate-300'}`}>
+                        {sort.label !== col.label ? '↕' : sort.isDescending ? '▼' : '▲'}
+                      </span>
+                    </button>
                   </th>
                 ))}
               </tr>
@@ -1162,7 +1228,7 @@ function RelatedTable({ title, rows, columns, employees, isLoading, error }) {
                   </td>
                 </tr>
               ) : (
-                rows.map((row, index) => (
+                sortedRows.map((row, index) => (
                   <tr key={toSafePrimitiveText(row?.id, `row-${index}`)}>
                     {columns.map((col) => (
                       <td
@@ -1170,7 +1236,7 @@ function RelatedTable({ title, rows, columns, employees, isLoading, error }) {
                         className={`py-1.5 px-3 whitespace-nowrap text-slate-700 ${col.isNumber ? 'text-right' : ''}`}
                       >
                         {col.isEmployee
-                          ? renderEmployee(row)
+                          ? <EmployeeCell {...getEmployee(row)} />
                           : formatDetailValue(row?.[findDetailColumn(row, col)], col.type)}
                       </td>
                     ))}
