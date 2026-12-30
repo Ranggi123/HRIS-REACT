@@ -141,11 +141,7 @@ function parseDateValue(val) {
       lowerKey.includes('total payroll'));
 
     if (isCurrencyKey && !Number.isNaN(num) && String(value).trim() !== '') {
-      return new Intl.NumberFormat('en-US', {
-        style: 'currency',
-        currency: 'IDR',
-        maximumFractionDigits: 0,
-      }).format(num);
+      return new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 }).format(num);
     }
     return String(value);
   };
@@ -856,7 +852,7 @@ function buildPaymentCsv({ masterRow, paidDate, paymentRows, employeeRows, bankR
       0
     );
     warnings.unshift(
-      `${fromOthers.length} payments (${formatCellValue('amount', otherTotal)}) have the same Month and Year but a different Service Charge ID.`
+      `${fromOthers.length} payments (${formatDetailValue(otherTotal, 'money')}) have the same Month and Year but a different Service Charge ID.`
     );
   }
 
@@ -2393,6 +2389,17 @@ function ServiceChargeContent({ currentUser = null }) {
         .delete()
         .eq(pkColumn || masterIdColumn, masterRow[pkColumn || masterIdColumn]);
       if (masterDelErr) throw masterDelErr;
+      const { data: remainingMaster, error: masterCheckErr } = await supabase
+        .from(MASTER_TABLE)
+        .select('*')
+        .eq(pkColumn || masterIdColumn, masterRow[pkColumn || masterIdColumn])
+        .limit(1);
+      if (masterCheckErr) throw masterCheckErr;
+      if (remainingMaster.length > 0) {
+        throw new Error(
+          `${MASTER_TABLE} could not be deleted (check the RLS delete policy), but its ${DETAIL_TABLE} and ${PRORATE_TABLE} records are already deleted.`
+        );
+      }
       setFeedbackMessage(
         `Deleted Service Charge ${targetMasterId}, with ${deletedCounts[DETAIL_TABLE]} ${DETAIL_TABLE} and ${deletedCounts[PRORATE_TABLE]} ${PRORATE_TABLE} records.`
       );
@@ -2836,7 +2843,7 @@ function ServiceChargeContent({ currentUser = null }) {
               <div className="px-5 py-2.5 text-xs border-b border-slate-200 space-y-1.5 max-h-[35vh] overflow-y-auto shrink-0">
                 <div className="font-semibold text-slate-700">
                   Downloaded {csvResult.fileName}: {csvResult.count} payments, total{' '}
-                  {formatCellValue('amount', csvResult.total)}
+                  {formatDetailValue(csvResult.total, 'money')}
                 </div>
                 {csvResult.warnings.map((warning) => (
                   <div
