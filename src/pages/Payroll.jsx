@@ -50,6 +50,49 @@ function getLoggedInUserCompany(propUser) {
   return String(getFieldValue(sessionUser, COMPANY_KEYS, '')).trim();
 }
 
+const ROLE_KEYS = [
+  'role',
+  'user_role',
+  'role_name',
+  'system_role',
+  'access_role',
+  'access_level',
+  'user_level',
+  'user_type',
+];
+
+// Hak akses user yang sedang login, dibaca dari props lalu sesi (hris_session_data)
+function isSuperAdminUser(propUser) {
+  const candidates = [propUser];
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem('hris_session_data') || 'null');
+    candidates.push(parsed?.user, parsed?.profile, parsed);
+  } catch {
+    // Abaikan jika localStorage tidak dapat diakses
+  }
+  for (const user of candidates) {
+    const roles = ROLE_KEYS.map((key) => getFieldValue(user, [key], ''))
+      .flat()
+      .map((role) =>
+        String(role?.name ?? role)
+          .toLowerCase()
+          .replace(/[^a-z]/g, '')
+      )
+      // 'authenticated' dan 'anon' adalah role bawaan Supabase, bukan role aplikasi
+      .filter((role) => role && role !== 'authenticated' && role !== 'anon');
+    if (roles.length > 0) return roles.includes('superadmin');
+  }
+  return false;
+}
+
+function isPendingPayroll(masterRow) {
+  return (
+    String(getFieldValue(masterRow, ['status'], ''))
+      .trim()
+      .toLowerCase() === 'pending'
+  );
+}
+
 function parseDateValue(val) {
   if (!val) return null;
   if (val instanceof Date) {
@@ -234,6 +277,7 @@ function createRestSupabaseClient(baseUrl) {
       selectCols: '*',
       filters: [],
       limitCount: null,
+      orderColumn: null,
       rangeFrom: null,
       rangeTo: null,
       payload: null,
@@ -255,6 +299,9 @@ function createRestSupabaseClient(baseUrl) {
           state.filters.forEach((f) => {
             params.set(f.column, `${f.op}.${f.value}`);
           });
+          if (state.orderColumn) {
+            params.set('order', `${state.orderColumn}.asc`);
+          }
           if (typeof state.limitCount === 'number') {
             params.set('limit', String(state.limitCount));
           }
@@ -310,6 +357,34 @@ function createRestSupabaseClient(baseUrl) {
             };
           }
           return { data: Array.isArray(json) ? json : json ? [json] : [], error: null };
+        }
+
+        if (state.mode === 'update') {
+          const params = new URLSearchParams();
+          state.filters.forEach((f) => {
+            params.set(f.column, `${f.op}.${f.value}`);
+          });
+          // Jangan pernah mengubah seluruh tabel tanpa filter
+          if (state.filters.length === 0) {
+            return { data: null, error: { message: 'Update requires a filter' } };
+          }
+          headers.Prefer = 'return=representation';
+          const url = `${cleanBase}/rest/v1/${encodeURIComponent(tableName)}?${params.toString()}`;
+          const res = await fetch(url, { method: 'PATCH', headers, body: JSON.stringify(state.payload) });
+          const text = await res.text();
+          let json = null;
+          try {
+            json = text ? JSON.parse(text) : null;
+          } catch {
+            json = null;
+          }
+          if (!res.ok) {
+            return {
+              data: null,
+              error: { message: json?.message || `HTTP ${res.status} (${res.statusText})`, status: res.status },
+            };
+          }
+          return { data: Array.isArray(json) ? json : [], error: null };
         }
 
         if (state.mode === 'delete') {
@@ -376,6 +451,15 @@ function createRestSupabaseClient(baseUrl) {
       insert(rows) {
         state.mode = 'insert';
         state.payload = rows;
+        return builder;
+      },
+      order(column) {
+        state.orderColumn = column;
+        return builder;
+      },
+      update(values) {
+        state.mode = 'update';
+        state.payload = values;
         return builder;
       },
       delete() {
@@ -538,11 +622,106 @@ class PayrollErrorBoundary extends React.Component {
   }
 }
 
-// Mengambil timestamp dari kolom Created On untuk mengurutkan record terbaru di atas
-function getCreatedOnTimestamp(row) {
-  const raw = getFieldValue(row, ['Created On', 'created on', 'created_on', 'created_at', 'Created At'], '');
-  const d = parseDateValue(raw);
-  return d ? d.getTime() : 0;
+const CREATED_ON_KEYS = ['Created On', 'created on', 'created_on', 'created_at', 'Created At'];
+const MONTHS_LONG_ID = [
+  'Januari',
+  'Februari',
+  'Maret',
+  'April',
+  'Mei',
+  'Juni',
+  'Juli',
+  'Agustus',
+  'September',
+  'Oktober',
+  'November',
+  'Desember',
+];
+const MONTHS_SHORT_ID = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+const SLASH_DATE_PATTERN =
+  /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})(?:[,\sT]+(\d{1,2})[:.](\d{2})(?:[:.](\d{2}))?\s*(AM|PM)?)?/i;
+
+// Tanggal seperti 05/06/2026 bisa berarti 5 Juni atau 6 Mei. Urutannya disimpulkan dari
+// nilai lain di kolom yang sama (angka > 12 pasti hari); bila tidak ada petunjuk, dd/mm/yyyy.
+function isDayFirstColumn(values) {
+  let monthFirstSeen = false;
+  for (const val of values) {
+    const match = String(val ?? '')
+      .trim()
+      .match(SLASH_DATE_PATTERN);
+    if (match) {
+      if (Number(match[1]) > 12) return true;
+      if (Number(match[2]) > 12) monthFirstSeen = true;
+    }
+  }
+  return !monthFirstSeen;
+}
+
+function parseTableDate(val, dayFirst = true) {
+  if (val === null || val === undefined || val === '') return null;
+  const str = String(val).trim();
+  const slash = str.match(SLASH_DATE_PATTERN);
+  if (slash) {
+    const day = Number(dayFirst ? slash[1] : slash[2]);
+    const month = Number(dayFirst ? slash[2] : slash[1]);
+    let hour = Number(slash[4] || 0);
+    if (slash[7]) hour = (hour % 12) + (slash[7].toUpperCase() === 'PM' ? 12 : 0);
+    if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+    return new Date(Number(slash[3]), month - 1, day, hour, Number(slash[5] || 0), Number(slash[6] || 0));
+  }
+  // Tanggal tanpa jam dibaca sebagai waktu lokal agar tidak bergeser satu hari
+  return parseDateValue(/^\d{4}-\d{2}-\d{2}$/.test(str) ? `${str}T00:00:00` : val);
+}
+
+function pad2(num) {
+  return String(num).padStart(2, '0');
+}
+
+// 30 Desember 2026
+function formatDateLongId(val, dayFirst) {
+  const d = parseTableDate(val, dayFirst);
+  if (!d) return toSafePrimitiveText(val, '-');
+  return `${pad2(d.getDate())} ${MONTHS_LONG_ID[d.getMonth()]} ${d.getFullYear()}`;
+}
+
+// 30 Des 2026 15:44
+function formatDateTimeShortId(val, dayFirst) {
+  const d = parseTableDate(val, dayFirst);
+  if (!d) return toSafePrimitiveText(val, '-');
+  const time = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  return `${pad2(d.getDate())} ${MONTHS_SHORT_ID[d.getMonth()]} ${d.getFullYear()} ${time}`;
+}
+
+function getDateColumnKind(col) {
+  const name = String(col || '')
+    .toLowerCase()
+    .replace(/[\s_-]/g, '');
+  if (name === 'date') return 'date';
+  if (name === 'createdon' || name === 'createdat') return 'datetime';
+  return '';
+}
+
+// Mengembalikan fungsi (kolom) => apakah tanggal di kolom itu berformat dd/mm
+function createDayFirstLookup(rows) {
+  const cache = new Map();
+  return (col) => {
+    if (!cache.has(col)) cache.set(col, isDayFirstColumn(rows.map((r) => getFieldValue(r, [col], ''))));
+    return cache.get(col);
+  };
+}
+
+function formatDateColumn(col, val, isDayFirst) {
+  return getDateColumnKind(col) === 'date'
+    ? formatDateLongId(val, isDayFirst(col))
+    : formatDateTimeShortId(val, isDayFirst(col));
+}
+
+// Record terbaru di atas
+function sortByCreatedOnDesc(rows) {
+  const read = (row) => getFieldValue(row, CREATED_ON_KEYS, '');
+  const dayFirst = isDayFirstColumn(rows.map(read));
+  const time = (row) => parseTableDate(read(row), dayFirst)?.getTime() ?? 0;
+  return [...rows].sort((a, b) => time(b) - time(a));
 }
 
 function getDaysInMonth(year, monthIndex0) {
@@ -595,6 +774,9 @@ function parseNumericFlexible(val, fallback = 0) {
 
 // Kolom payroll yang dijumlahkan. Ganti ke 'Total Bruto' bila ingin memakai angka bruto.
 const EXPENSE_AMOUNT_COLUMN = 'TAKE HOME PAY';
+
+const TOTAL_EMPLOYEE_COLUMN = 'Total Employee';
+const TOTAL_EXPENSE_COLUMN = 'Total Expense';
 
 const DEPARTMENT_KEYS = ['Department', 'Department Name', 'Dept', 'Departemen', 'Division', 'Divisi'];
 
@@ -714,8 +896,9 @@ function nextSort(current, column) {
   return NO_SORT;
 }
 
-function sortRowsByColumn(rows, sort, getValue) {
+function sortRowsByColumn(rows, sort, getValue, isDayFirst) {
   if (!sort.column) return rows;
+  const readDate = (raw) => parseTableDate(raw, isDayFirst(sort.column));
   const entries = rows.map((row) => {
     const raw = getValue(row, sort.column);
     const isBlank = raw === null || raw === undefined || String(raw).trim() === '' || raw === '-';
@@ -728,8 +911,8 @@ function sortRowsByColumn(rows, sort, getValue) {
   let toComparable = (raw) => toSafePrimitiveText(raw, '');
   if (filled.every((e) => toNumberOrNull(e.raw) !== null)) {
     toComparable = toNumberOrNull;
-  } else if (/date|created|updated/i.test(sort.column) && filled.every((e) => parseDateValue(e.raw))) {
-    toComparable = (raw) => parseDateValue(raw).getTime();
+  } else if (/date|created|updated/i.test(sort.column) && filled.every((e) => readDate(e.raw))) {
+    toComparable = (raw) => readDate(raw).getTime();
   }
 
   const factor = sort.direction === 'desc' ? -1 : 1;
@@ -758,14 +941,6 @@ function formatMonthName(val) {
   const month = toNumberOrNull(val);
   if (!Number.isInteger(month) || month < 1 || month > 12) return toSafePrimitiveText(val, '-');
   return new Date(2000, month - 1, 1).toLocaleDateString('en-US', { month: 'long' });
-}
-
-function formatDisplayDate(val) {
-  // Tanggal tanpa jam dibaca sebagai waktu lokal agar tidak bergeser satu hari
-  const isDateOnly = /^\d{4}-\d{2}-\d{2}$/.test(String(val).trim());
-  const date = parseDateValue(isDateOnly ? `${String(val).trim()}T00:00:00` : val);
-  if (!date) return toSafePrimitiveText(val, '-');
-  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
 function toCsvCell(val) {
@@ -1364,6 +1539,10 @@ function PayrollContent({ currentUser = null }) {
   const [isAddMasterOpen, setIsAddMasterOpen] = useState(false);
   const [inspectedRow, setInspectedRow] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
+  const [approveTarget, setApproveTarget] = useState(null);
+  const [payrollRows, setPayrollRows] = useState([]);
+  const [payrollTotalsState, setPayrollTotalsState] = useState('loading');
+  const payrollRequestRef = React.useRef(0);
   const detailRequestRef = React.useRef(0);
   const missingOptionalTablesRef = React.useRef(
     (() => {
@@ -1402,7 +1581,6 @@ function PayrollContent({ currentUser = null }) {
     const now = new Date();
     const year = now.getFullYear();
     const month = now.getMonth() + 1;
-    const pad2 = (n) => String(n).padStart(2, '0');
     const lastDay = getDaysInMonth(year, now.getMonth());
     const minDate = `${year}-${pad2(month)}-01`;
     const maxDate = `${year}-${pad2(month)}-${pad2(lastDay)}`;
@@ -1424,17 +1602,25 @@ function PayrollContent({ currentUser = null }) {
   }, [selectedMasterRow]);
 
   const fetchAllRows = useCallback(async (tableName) => {
-    const all = [];
+    let all = [];
     const batchSize = 500;
     let from = 0;
+    let orderColumn = '';
     while (true) {
-      const { data, error } = await supabase
-        .from(tableName)
-        .select('*')
-        .range(from, from + batchSize - 1);
+      const query = supabase.from(tableName).select('*');
+      if (orderColumn) query.order(orderColumn);
+      const { data, error } = await query.range(from, from + batchSize - 1);
       if (error) throw error;
       const chunk = sanitizeRowsArray(Array.isArray(data) ? data : []);
       if (chunk.length === 0) break;
+      // Tabel lebih dari satu halaman harus diurutkan agar tidak ada baris yang terlewat atau dobel
+      if (from === 0 && !orderColumn && chunk.length === batchSize) {
+        orderColumn = ['id', 'ID', 'payroll id', 'payroll_id'].find((k) => k in chunk[0]) || '';
+        if (orderColumn) {
+          all = [];
+          continue;
+        }
+      }
       all.push(...chunk);
       if (chunk.length < batchSize) break;
       from += chunk.length;
@@ -1488,13 +1674,32 @@ function PayrollContent({ currentUser = null }) {
     [markOptionalTableMissing]
   );
 
+  // Semua baris payroll, dipakai untuk total per master dan isi pop up
+  const fetchPayrollRows = useCallback(async () => {
+    payrollRequestRef.current += 1;
+    const requestId = payrollRequestRef.current;
+    try {
+      const rows = await fetchAllRows(DETAIL_TABLE);
+      if (payrollRequestRef.current === requestId) {
+        setPayrollRows(rows);
+        setPayrollTotalsState('ready');
+      }
+      return rows;
+    } catch (err) {
+      if (payrollRequestRef.current === requestId) setPayrollTotalsState('error');
+      throw err;
+    }
+  }, [fetchAllRows]);
+
   const loadMasterData = useCallback(
     async (keepSelectedId = '') => {
       setIsLoadingMaster(true);
       setMasterError('');
+      // Total dimuat terpisah agar daftar tetap tampil walau tabel payroll gagal dibaca
+      fetchPayrollRows().catch(() => {});
       try {
         const rows = await fetchAllRows(MASTER_TABLE);
-        const sorted = [...rows].sort((a, b) => getCreatedOnTimestamp(b) - getCreatedOnTimestamp(a));
+        const sorted = sortByCreatedOnDesc(rows);
         setMasterRows(sorted);
 
         // Tetap di halaman detail hanya jika master yang dibuka masih ada
@@ -1509,7 +1714,7 @@ function PayrollContent({ currentUser = null }) {
         setIsLoadingMaster(false);
       }
     },
-    [fetchAllRows]
+    [fetchAllRows, fetchPayrollRows]
   );
 
   const loadDetailData = useCallback(
@@ -1526,12 +1731,12 @@ function PayrollContent({ currentUser = null }) {
       setIsLoadingDetail(true);
       setDetailError('');
       try {
-        const allPayroll = await fetchAllRows(DETAIL_TABLE);
+        const allPayroll = await fetchPayrollRows();
         if (!isCurrent()) return;
         const filtered = allPayroll.filter(
           (r) => String(getFieldValue(r, MASTER_ID_KEYS, '')).trim() === String(masterId).trim()
         );
-        const sorted = [...filtered].sort((a, b) => getCreatedOnTimestamp(b) - getCreatedOnTimestamp(a));
+        const sorted = sortByCreatedOnDesc(filtered);
         setDetailRows(sorted);
       } catch (err) {
         if (!isCurrent()) return;
@@ -1541,7 +1746,7 @@ function PayrollContent({ currentUser = null }) {
         if (isCurrent()) setIsLoadingDetail(false);
       }
     },
-    [fetchAllRows]
+    [fetchPayrollRows]
   );
 
   const loadEmployees = useCallback(async () => {
@@ -1628,7 +1833,9 @@ function PayrollContent({ currentUser = null }) {
   const handleSubmitMaster = async (e) => {
     e.preventDefault();
     if (!masterForm.date || masterForm.date < monthBounds.minDate || masterForm.date > monthBounds.maxDate) {
-      setFeedbackMessage(`Payment Date must be within the current month (${monthBounds.minDate} to ${monthBounds.maxDate}).`);
+      setFeedbackMessage(
+        `Payment Date must be within the current month (${monthBounds.minDate} to ${monthBounds.maxDate}).`
+      );
       return;
     }
 
@@ -1705,8 +1912,51 @@ function PayrollContent({ currentUser = null }) {
     }
   };
 
+  // Super admin boleh menghapus semua; user lain hanya payroll yang masih Pending
+  const isSuperAdmin = isSuperAdminUser(currentUser);
+  const canDeletePayroll = (masterRow) => isSuperAdmin || isPendingPayroll(masterRow);
+  const canDeleteDetail = canDeletePayroll(selectedMasterRow);
+
+  const handleConfirmApprove = async () => {
+    if (!approveTarget) return;
+    setIsSaving(true);
+    setFeedbackMessage('');
+    try {
+      const findKey = (names) =>
+        Object.keys(approveTarget).find((k) => names.some((name) => normalizeColumn(name) === normalizeColumn(k)));
+      const statusKey = findKey(['status']);
+      const idKey = ['id', 'ID'].find((k) => String(approveTarget[k] ?? '') !== '') || findKey(MASTER_ID_KEYS);
+      // Filter status memastikan hanya payroll yang masih Pending yang berubah
+      const { data, error } = await supabase
+        .from(MASTER_TABLE)
+        .update({ [statusKey]: 'Approved' })
+        .eq(idKey, approveTarget[idKey])
+        .eq(statusKey, approveTarget[statusKey])
+        .select();
+      if (error) throw error;
+      // Supabase mengembalikan 0 baris (tanpa error) bila ditolak RLS atau status sudah berubah
+      if (data.length === 0) {
+        throw new Error('Payroll was not approved. Its status may have changed, or you may not have permission.');
+      }
+      setFeedbackMessage(
+        `Payroll ${getFieldValue(approveTarget, ['Month'], '-')}/${getFieldValue(approveTarget, ['Year'], '-')} approved.`
+      );
+    } catch (err) {
+      setFeedbackMessage(err?.message || 'Failed to approve payroll.');
+    } finally {
+      setApproveTarget(null);
+      setIsSaving(false);
+    }
+    await loadMasterData();
+  };
+
   const handleConfirmDelete = async () => {
     if (!deleteTarget) return;
+    if (!canDeletePayroll(deleteTarget.type === 'master' ? deleteTarget.row : selectedMasterRow)) {
+      setDeleteTarget(null);
+      setFeedbackMessage('Only a super admin can delete a payroll that is no longer pending.');
+      return;
+    }
     setIsSaving(true);
     setFeedbackMessage('');
     try {
@@ -1780,15 +2030,64 @@ function PayrollContent({ currentUser = null }) {
     }
   };
 
-  const masterColumns = useMemo(() => {
-    if (masterRows.length === 0) {
-      return ['Month', 'Year', 'Date', 'Created On', 'status'];
+  // Jumlah karyawan dan total expense per Payrol Master ID
+  const payrollTotals = useMemo(() => {
+    const totals = new Map();
+    payrollRows.forEach((row) => {
+      const id = String(getFieldValue(row, MASTER_ID_KEYS, '')).trim();
+      const entry = totals.get(id) || { count: 0, amount: 0 };
+      entry.count += 1;
+      entry.amount += toNumberOrNull(getFieldValue(row, [EXPENSE_AMOUNT_COLUMN], '')) || 0;
+      totals.set(id, entry);
+    });
+    return totals;
+  }, [payrollRows]);
+
+  // null = belum tersedia (masih dimuat atau gagal)
+  const getMasterValue = useCallback(
+    (row, col) => {
+      if (col !== TOTAL_EMPLOYEE_COLUMN && col !== TOTAL_EXPENSE_COLUMN) return getFieldValue(row, [col], '');
+      if (col === TOTAL_EXPENSE_COLUMN) {
+        // Pakai kolom Total Payroll di payroll_master bila terisi, selain itu jumlah dari tabel payroll
+        const stored = toNumberOrNull(getFieldValue(row, ['Total Payroll'], ''));
+        if (stored !== null) return stored;
+      }
+      if (payrollTotalsState !== 'ready') return null;
+      const entry = payrollTotals.get(String(getFieldValue(row, MASTER_ID_KEYS, '')).trim());
+      return (col === TOTAL_EMPLOYEE_COLUMN ? entry?.count : entry?.amount) || 0;
+    },
+    [payrollTotals, payrollTotalsState]
+  );
+
+  const masterDayFirst = useMemo(() => createDayFirstLookup(masterRows), [masterRows]);
+  const detailDayFirst = useMemo(() => createDayFirstLookup(detailRows), [detailRows]);
+
+  const renderMasterCell = (row, col) => {
+    if (getDateColumnKind(col)) return formatDateColumn(col, getFieldValue(row, [col], ''), masterDayFirst);
+    if (col === TOTAL_EMPLOYEE_COLUMN || col === TOTAL_EXPENSE_COLUMN) {
+      const value = getMasterValue(row, col);
+      if (value === null) return payrollTotalsState === 'loading' ? '...' : '-';
+      return col === TOTAL_EXPENSE_COLUMN ? `Rp ${formatRupiah(value)}` : value;
     }
-    const keys = Object.keys(masterRows[0]).filter((k) => !isHiddenColumn(k));
-    if (keys.length === 0) return ['Month', 'Year', 'Date', 'status'];
+    return renderStrictChild(renderSafeCellContent(col, row), '-');
+  };
+
+  const masterColumns = useMemo(() => {
+    const totals = [TOTAL_EMPLOYEE_COLUMN, TOTAL_EXPENSE_COLUMN];
+    if (masterRows.length === 0) {
+      return ['Month', 'Year', 'Date', ...totals, 'Created On', 'status'];
+    }
+    const keys = Object.keys(masterRows[0]).filter(
+      (k) => !isHiddenColumn(k) && !['totalemployee', 'totalexpense', 'totalpayroll'].includes(normalizeColumn(k))
+    );
+    if (keys.length === 0) return ['Month', 'Year', 'Date', ...totals, 'status'];
     // Status selalu di kolom terakhir, tepat sebelum Action
     const isStatus = (k) => STATUS_KEYS.some((sk) => normalizeColumn(sk) === normalizeColumn(k));
-    return [...keys.filter((k) => !isStatus(k)), ...keys.filter(isStatus)];
+    const columns = keys.filter((k) => !isStatus(k));
+    // Total Employee dan Total Expense tepat di kanan kolom Date
+    const dateIndex = columns.findIndex((k) => getDateColumnKind(k) === 'date');
+    columns.splice(dateIndex >= 0 ? dateIndex + 1 : columns.length, 0, ...totals);
+    return [...columns, ...keys.filter(isStatus)];
   }, [masterRows]);
 
   const detailColumns = useMemo(() => {
@@ -1857,18 +2156,22 @@ function PayrollContent({ currentUser = null }) {
   const expenses = useMemo(() => computePayrollExpenses(detailRows, employeeIndex), [detailRows, employeeIndex]);
 
   const sortedMasterRows = useMemo(
-    () => sortRowsByColumn(filteredMasterRows, masterSort, (row, col) => getFieldValue(row, [col], '')),
-    [filteredMasterRows, masterSort]
+    () => sortRowsByColumn(filteredMasterRows, masterSort, getMasterValue, masterDayFirst),
+    [filteredMasterRows, masterSort, getMasterValue, masterDayFirst]
   );
 
   const sortedDetailRows = useMemo(
     () =>
-      sortRowsByColumn(filteredDetailRows, detailSort, (row, col) =>
-        col === 'Employee' || col === 'Employee Name'
-          ? getPayrollEmployeeName(row, findEmployeeForPayroll(row, employeeIndex))
-          : getFieldValue(row, [col], '')
+      sortRowsByColumn(
+        filteredDetailRows,
+        detailSort,
+        (row, col) =>
+          col === 'Employee' || col === 'Employee Name'
+            ? getPayrollEmployeeName(row, findEmployeeForPayroll(row, employeeIndex))
+            : getFieldValue(row, [col], ''),
+        detailDayFirst
       ),
-    [filteredDetailRows, detailSort, employeeIndex]
+    [filteredDetailRows, detailSort, employeeIndex, detailDayFirst]
   );
 
   // Mengunduh baris yang sedang tampil sesuai pencarian, filter, dan urutan aktif
@@ -1886,16 +2189,17 @@ function PayrollContent({ currentUser = null }) {
 
   // Escape menutup pop up yang paling atas
   useEffect(() => {
-    if (!selectedMasterRow && !inspectedRow && !deleteTarget) return undefined;
+    if (!selectedMasterRow && !inspectedRow && !deleteTarget && !approveTarget) return undefined;
     const handleKeyDown = (e) => {
       if (e.key !== 'Escape' || isSaving) return;
       if (deleteTarget) setDeleteTarget(null);
+      else if (approveTarget) setApproveTarget(null);
       else if (inspectedRow) setInspectedRow(null);
       else setSelectedMasterRow(null);
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectedMasterRow, inspectedRow, deleteTarget, isSaving]);
+  }, [selectedMasterRow, inspectedRow, deleteTarget, approveTarget, isSaving]);
 
   const handleMasterSort = (column) => {
     setMasterSort((prev) => nextSort(prev, column));
@@ -2062,21 +2366,37 @@ function PayrollContent({ currentUser = null }) {
                               isIdCol ? 'font-mono tracking-[0.05em]' : 'tracking-[0.015em]'
                             }`}
                           >
-                            {renderStrictChild(renderSafeCellContent(col, row), '-')}
+                            {renderMasterCell(row, col)}
                           </td>
                         );
                       })}
                       <td className="py-2.5 px-3 whitespace-nowrap text-right">
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setDeleteTarget({ type: 'master', row });
-                          }}
-                          className="px-2.5 py-1 rounded-md text-[11px] font-semibold tracking-[0.02em] bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 transition"
-                        >
-                          Delete
-                        </button>
+                        <div className="inline-flex items-center gap-1.5">
+                          {isPendingPayroll(row) && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setApproveTarget(row);
+                              }}
+                              className="px-2.5 py-1 rounded-md text-[11px] font-semibold tracking-[0.02em] bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200 transition"
+                            >
+                              Approve
+                            </button>
+                          )}
+                          {canDeletePayroll(row) && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setDeleteTarget({ type: 'master', row });
+                              }}
+                              className="px-2.5 py-1 rounded-md text-[11px] font-semibold tracking-[0.02em] bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 transition"
+                            >
+                              Delete
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );
@@ -2182,7 +2502,7 @@ function PayrollContent({ currentUser = null }) {
                   {toSafePrimitiveText(getFieldValue(selectedMasterRow, ['Year'], ''), '-')}
                 </DetailField>
                 <DetailField label="Date">
-                  {formatDisplayDate(getFieldValue(selectedMasterRow, ['Date'], ''))}
+                  {formatDateLongId(getFieldValue(selectedMasterRow, ['Date'], ''), masterDayFirst('Date'))}
                 </DetailField>
               </dl>
 
@@ -2277,15 +2597,20 @@ function PayrollContent({ currentUser = null }) {
                         {detailColumns.map((col) => (
                           <SortableHeader key={col} column={col} sort={detailSort} onSort={handleDetailSort} />
                         ))}
-                        <th className="py-2.5 px-3 font-semibold border-b border-slate-200 whitespace-nowrap text-right">
-                          Action
-                        </th>
+                        {canDeleteDetail && (
+                          <th className="py-2.5 px-3 font-semibold border-b border-slate-200 whitespace-nowrap text-right">
+                            Action
+                          </th>
+                        )}
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {paginatedDetailRows.length === 0 ? (
                         <tr>
-                          <td colSpan={detailColumns.length + 1} className="py-8 px-4 text-center text-slate-400">
+                          <td
+                            colSpan={detailColumns.length + (canDeleteDetail ? 1 : 0)}
+                            className="py-8 px-4 text-center text-slate-400"
+                          >
                             {isLoadingDetail ? 'Loading...' : 'No payroll records found for this payroll.'}
                           </td>
                         </tr>
@@ -2323,22 +2648,26 @@ function PayrollContent({ currentUser = null }) {
                                   >
                                     {col === 'Employee Name'
                                       ? employeeName
-                                      : renderStrictChild(renderSafeCellContent(col, row), '-')}
+                                      : getDateColumnKind(col)
+                                        ? formatDateColumn(col, getFieldValue(row, [col], ''), detailDayFirst)
+                                        : renderStrictChild(renderSafeCellContent(col, row), '-')}
                                   </td>
                                 );
                               })}
-                              <td className="py-2.5 px-3 whitespace-nowrap text-right">
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setDeleteTarget({ type: 'detail', row });
-                                  }}
-                                  className="px-2.5 py-1 rounded-md text-[11px] font-semibold tracking-[0.02em] bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 transition"
-                                >
-                                  Delete
-                                </button>
-                              </td>
+                              {canDeleteDetail && (
+                                <td className="py-2.5 px-3 whitespace-nowrap text-right">
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setDeleteTarget({ type: 'detail', row });
+                                    }}
+                                    className="px-2.5 py-1 rounded-md text-[11px] font-semibold tracking-[0.02em] bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 transition"
+                                  >
+                                    Delete
+                                  </button>
+                                </td>
+                              )}
                             </tr>
                           );
                         })
@@ -2515,7 +2844,9 @@ function PayrollContent({ currentUser = null }) {
                     key !== '_source'
                 )
                 .map(([key, val]) => {
-                  const safeDisplay = renderSafeModalValue(key, val);
+                  const safeDisplay = getDateColumnKind(key)
+                    ? formatDateColumn(key, val, detailDayFirst)
+                    : renderSafeModalValue(key, val);
                   return (
                     <div key={key} className="p-2.5 rounded-lg bg-slate-50 border border-slate-100">
                       <div className="text-[11px] font-semibold text-slate-500">{renderStrictChild(key, '-')}</div>
@@ -2525,6 +2856,45 @@ function PayrollContent({ currentUser = null }) {
                     </div>
                   );
                 })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Konfirmasi Approve */}
+      {approveTarget && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" style={{ margin: 0 }}>
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xl w-full max-w-sm p-5 space-y-4 text-xs">
+            <h3 className="text-base font-bold text-slate-900">Confirm Approve</h3>
+            <p className="text-slate-600">
+              Approve payroll {formatMonthName(getFieldValue(approveTarget, ['Month'], ''))}{' '}
+              {toSafePrimitiveText(getFieldValue(approveTarget, ['Year'], ''), '-')}?
+            </p>
+            <dl className="space-y-2">
+              <DetailField label={TOTAL_EMPLOYEE_COLUMN}>
+                {renderMasterCell(approveTarget, TOTAL_EMPLOYEE_COLUMN)}
+              </DetailField>
+              <DetailField label={TOTAL_EXPENSE_COLUMN}>
+                {renderMasterCell(approveTarget, TOTAL_EXPENSE_COLUMN)}
+              </DetailField>
+            </dl>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={isSaving}
+                onClick={() => setApproveTarget(null)}
+                className="px-3.5 py-2 rounded-lg border border-slate-300 text-slate-700 font-semibold hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isSaving}
+                onClick={handleConfirmApprove}
+                className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold disabled:opacity-50"
+              >
+                {isSaving ? 'Approving...' : 'Approve'}
+              </button>
             </div>
           </div>
         </div>
