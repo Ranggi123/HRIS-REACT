@@ -456,6 +456,26 @@ function createRestSupabaseClient(baseUrl) {
 
 const supabase = createRestSupabaseClient(DEFAULT_SUPABASE_URL);
 
+// Daftar kolom dari skema API Supabase, dipakai saat tabel masih kosong. Hasil null jika skema tidak boleh dibaca.
+let schemaPromise = null;
+function fetchTableColumns(tableName) {
+  if (!schemaPromise) {
+    schemaPromise = fetch(`${DEFAULT_SUPABASE_URL}/rest/v1/`, {
+      headers: {
+        apikey: DEFAULT_SUPABASE_ANON_KEY,
+        Authorization: `Bearer ${resolveAuthBearerToken()}`,
+        Accept: 'application/openapi+json',
+      },
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .catch(() => null);
+  }
+  return schemaPromise.then((schema) => {
+    const columns = Object.keys(schema?.definitions?.[tableName]?.properties || {});
+    return columns.length > 0 ? columns : null;
+  });
+}
+
 // Membuat ID unik untuk SC Master ID maupun SC Payment ID
 function generateUniqueId(prefix = 'SC') {
   const randomPart = Math.random().toString(36).substring(2, 8).toUpperCase();
@@ -1417,24 +1437,41 @@ function calculateServiceCharge({ month, year, revenue, revenueSc5, payrollRows,
       : Infinity;
     const storedServiceMonth = parseNumericFlexible(getFieldValue(employee, ['Month Service Charge'], ''), 0);
     const serviceMonth = storedServiceMonth >= 1 ? storedServiceMonth : Math.max(1, monthsFromJoin + 1);
-    const monthsSinceJoin = parseNumericFlexible(
-      getFieldValue(employee, ['Months Since Join Date'], ''),
-      monthsFromJoin + 1
-    );
-    const percent = { 1: 25, 2: 50, 3: 75 }[serviceMonth] || 100;
+    const storedMonthsSinceJoin = parseNumericFlexible(getFieldValue(employee, ['Months Since Join Date'], ''), NaN);
+    const hasStoredMonths = !Number.isNaN(storedMonthsSinceJoin);
+    const monthsSinceJoin = hasStoredMonths ? storedMonthsSinceJoin : monthsFromJoin;
+    const groupPercent = { 1: 25, 2: 50, 3: 75 }[serviceMonth] || 100;
 
-    const joinedMidMonth = Boolean(joinDate) && joinDate.getDate() > 1 && [0, 1].includes(monthsSinceJoin);
+    // Syarat Prorated sesuai SELECT Employee ID pada SERVICE CHARGE PRO RATE CALCULATIONS
+    const joinDay = joinDate ? joinDate.getDate() : 0;
+    const joinedMidMonth =
+      joinDay > 1 &&
+      ((hasStoredMonths && monthsSinceJoin === 1) || (monthsSinceJoin === 0 && joinDate.getMonth() === month - 1));
     const leftMidMonth =
       Boolean(lastDate) &&
       lastDate.getFullYear() === year &&
       lastDate.getMonth() === month - 1 &&
       lastDate.getDate() !== monthDays;
-    // 25% penuh hanya untuk yang masuk tanggal 1
     const isProrated = joinedMidMonth || leftMidMonth;
 
+    // Days Worked sesuai rumus
+    let daysWorked;
+    if (lastDate) {
+      daysWorked = monthsSinceJoin === 0 ? lastDate.getDate() - (joinDay - 1) : lastDate.getDate();
+    } else {
+      daysWorked = joinDay > 1 ? monthDays - (joinDay - 1) || 1 : monthDays;
+    }
+    daysWorked = Math.max(0, daysWorked);
+
+    // Hari kerja menurut kalender, hanya untuk memeriksa hasil rumus
     const from = joinDate && joinDate > monthStart ? joinDate : monthStart;
     const to = lastDate && lastDate < monthEnd ? lastDate : monthEnd;
-    const daysWorked = Math.max(0, Math.round((to - from) / 86400000) + 1);
+    const calendarDays = Math.max(0, Math.round((to - from) / 86400000) + 1);
+
+    // Pro Rate % sesuai rumus
+    const proratePercent =
+      monthsSinceJoin === 1 && joinDay > 15 ? 25 : { 0: 25, 1: 50, 2: 75 }[monthsSinceJoin] || 100;
+    const percent = isProrated ? proratePercent : groupPercent;
 
     staff.push({
       email,
@@ -1444,6 +1481,8 @@ function calculateServiceCharge({ month, year, revenue, revenueSc5, payrollRows,
       percent,
       isProrated,
       daysWorked,
+      calendarDays,
+      monthsSinceJoin: Number.isFinite(monthsSinceJoin) ? monthsSinceJoin : null,
       lastDate,
       joinDate,
       factor: SC_RATES[percent] * (isProrated ? daysWorked / monthDays : 1),
@@ -1497,6 +1536,14 @@ function calculateServiceCharge({ month, year, revenue, revenueSc5, payrollRows,
   if (unmatched.length > 0) {
     warnings.push(`Not counted, email not found in ${EMPLOYEE_TABLE} (${unmatched.length}): ${unmatched.join('; ')}.`);
   }
+  const differentDays = prorated.filter((p) => p.daysWorked !== p.calendarDays);
+  if (differentDays.length > 0) {
+    warnings.push(
+      `Days Worked from the formula differs from the calendar (${differentDays.length}): ${differentDays
+        .map((p) => `${p.name} (formula ${p.daysWorked}, calendar ${p.calendarDays})`)
+        .join('; ')}. The formula result is used.`
+    );
+  }
   const leftEarlier = staff.filter((p) => p.lastDate && p.lastDate < monthStart);
   if (leftEarlier.length > 0) {
     warnings.push(
@@ -1512,6 +1559,7 @@ function calculateServiceCharge({ month, year, revenue, revenueSc5, payrollRows,
 
   return {
     paidDate,
+    monthDays,
     staff,
     groups,
     prorated,
@@ -1563,6 +1611,14 @@ function mapFieldsToColumns(fields, sampleRows) {
     payload[column] = value;
   });
   return payload;
+}
+
+// Nama lain untuk tiap kolom, dicoba berurutan saat nama kolom di database belum diketahui
+function getColumnAliases(fields) {
+  const toSnake = (name) => name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+  return Object.fromEntries(
+    fields.map(({ keys }) => [keys[0], [...new Set([...keys.slice(1), ...keys.map(toSnake)])].filter((k) => k !== keys[0])])
+  );
 }
 
 const getMissingFields = (fields, savedRow) =>
@@ -1755,27 +1811,69 @@ function ServiceChargeContent({ currentUser = null }) {
     return '';
   };
 
-  // Menyimpan beberapa baris sekaligus; kolom yang tidak ada di database dilepas dari data yang dikirim
-  const insertRows = async (tableName, rows) => {
+  // Menyimpan beberapa baris sekaligus. Kolom yang tidak dikenal dicoba dengan nama lain, lalu dilepas
+  const insertRows = async (tableName, rows, columnAliases = {}) => {
     let candidates = rows;
-    const maxAttempts = Object.keys(rows[0]).length;
-    for (let attempt = 0; attempt <= maxAttempts; attempt += 1) {
+    const aliases = Object.fromEntries(Object.entries(columnAliases).map(([key, names]) => [key, [...names]]));
+    for (let attempt = 0; attempt < 300; attempt += 1) {
       const { data, error } = await supabase.from(tableName).insert(candidates).select();
       if (!error) return data.length > 0 ? data : candidates;
       const message = String(error.message || '');
-      const badColumn = (message.match(/Could not find the '([^']+)' column/i) ||
+
+      const badColumn = (message.match(/Could not find the '(.+)' column of/i) ||
         message.match(/column "([^"]+)" of relation .* does not exist/i) ||
         [])[1];
-      if (!badColumn || !(badColumn in candidates[0])) throw new Error(`${tableName}: ${message}`);
-      candidates = candidates.map((row) => Object.fromEntries(Object.entries(row).filter(([key]) => key !== badColumn)));
+      if (badColumn && badColumn in candidates[0]) {
+        const names = aliases[badColumn] || [];
+        let nextName = names.shift();
+        while (nextName && nextName in candidates[0]) nextName = names.shift();
+        if (nextName) aliases[nextName] = names;
+        candidates = candidates.map((row) =>
+          Object.fromEntries(
+            Object.entries(row)
+              .filter(([key]) => key !== badColumn || nextName)
+              .map(([key, value]) => [key === badColumn ? nextName : key, value])
+          )
+        );
+        continue;
+      }
+
+      // Primary key tanpa nilai otomatis: isi dengan ID unik
+      const emptyColumn = (message.match(/null value in column "([^"]+)"/i) || [])[1];
+      const looseName = toLooseKey(emptyColumn);
+      if (
+        emptyColumn &&
+        candidates[0][emptyColumn] === undefined &&
+        (looseName === 'id' || /^(sc|servicecharge)?(prorate|payment|master)(calc|calculations?)?id$/.test(looseName))
+      ) {
+        candidates = candidates.map((row) => ({ ...row, [emptyColumn]: generateUniqueId('SC') }));
+        continue;
+      }
+
+      // Pesan tipe data dari Postgres hanya menyebut nilainya, jadi cari kolom yang berisi nilai itu
+      const badValue = (message.match(/(?:invalid input syntax for type|out of range for type)[^:]*: "(.*)"$/i) || [])[1];
+      const columns =
+        badValue === undefined
+          ? []
+          : Object.keys(candidates[0]).filter((key) => candidates.some((row) => String(row[key] ?? '') === badValue));
+      throw new Error(
+        `${tableName}: ${message}${columns.length > 0 ? ` (column: ${columns.join(' or ')})` : ''}.`.replace(/\.\.$/, '.')
+      );
     }
     throw new Error(`Unable to insert into ${tableName}.`);
+  };
+
+  // Contoh baris untuk mengetahui nama kolom; jika tabel kosong, nama kolom diambil dari skema API
+  const withColumnSample = async (tableName, rows) => {
+    if (rows.length > 0) return rows;
+    const columns = await fetchTableColumns(tableName);
+    return columns ? [Object.fromEntries(columns.map((column) => [column, null]))] : [];
   };
 
   const fetchSampleRows = async (tableName) => {
     const { data, error } = await supabase.from(tableName).select('*').limit(200);
     if (error) throw new Error(`Could not read ${tableName}: ${error.message}`);
-    return sanitizeRowsArray(data);
+    return withColumnSample(tableName, sanitizeRowsArray(data));
   };
 
   const openAddMasterModal = async () => {
@@ -1880,9 +1978,10 @@ function ServiceChargeContent({ currentUser = null }) {
 
       // Pastikan semua kolom penghubung tersedia sebelum ada data yang disimpan
       const [paymentSample, prorateSample] = [await fetchSampleRows(DETAIL_TABLE), await fetchSampleRows(PRORATE_TABLE)];
+      const masterSample = await withColumnSample(MASTER_TABLE, masterRows);
       const linkColumns = {};
       for (const [tableName, sample] of [
-        [MASTER_TABLE, masterRows],
+        [MASTER_TABLE, masterSample],
         [PRORATE_TABLE, prorateSample],
         [DETAIL_TABLE, paymentSample],
       ]) {
@@ -1962,23 +2061,26 @@ function ServiceChargeContent({ currentUser = null }) {
 
       const optional = (fields) => fields.map((f) => ({ ...f, optional: true }));
       const prorateFieldsOf = (p) => [
+        { keys: ['SC Pro Rate Calc ID', 'SC Prorate ID', 'Prorate ID'], value: generateUniqueId('SCR') },
+        // Employee ID adalah referensi ke employee_directory, berisi Employee Email dari payroll
+        { keys: ['Employee ID'], value: p.email },
+        { keys: ['Employee Name', 'Name'], value: p.name },
+        { keys: ['Join Date'], value: p.joinDate ? toDateKey(p.joinDate) : null },
+        { keys: ['Last Working Date', 'Last Working'], value: p.lastDate ? toDateKey(p.lastDate) : null },
+        { keys: ['Months Since Join Date'], value: p.monthsSinceJoin },
+        { keys: ['Days Worked', 'No of Days Worked'], value: p.daysWorked },
+        { keys: ['Month Days'], value: calc.monthDays },
+        { keys: ['Pro Rate %', 'Pro Rate Percentage'], value: SC_RATES[p.percent] },
+        { keys: ['Eligibility Factor'], value: factor(p.factor) },
+        { keys: ['Allocation'], value: p.amount },
+        { keys: ['Recalculate'], value: nowIso },
+        ...auditFields,
         ...optional([
-          { keys: ['SC Prorate ID', 'Prorate ID', 'Pro Rate ID', 'Service Charge Prorate ID'], value: generateUniqueId('SCR') },
           { keys: ['Employee Email', 'Email'], value: p.email },
-          { keys: ['Employee Name', 'Name'], value: p.name },
-          { keys: ['Employee'], value: { email: p.email, id: p.employeeId }, kind: 'employee' },
-          { keys: ['Join Date'], value: p.joinDate ? toDateKey(p.joinDate) : null },
           { keys: ['Month'], value: formMonth, kind: 'month' },
           { keys: ['Year'], value: formYear },
           { keys: ['Payroll ID'], value: p.payrollId },
-          { keys: ['Last Working Date', 'Last Working'], value: p.lastDate ? toDateKey(p.lastDate) : null },
-          ...auditFields,
         ]),
-        { keys: ['Employee ID'], value: { email: p.email, id: p.employeeId }, kind: 'employee' },
-        { keys: ['Pro Rate %', 'Pro Rate Percentage'], value: SC_RATES[p.percent] },
-        { keys: ['Days Worked', 'No of Days Worked'], value: p.daysWorked },
-        { keys: ['Eligibility Factor'], value: factor(p.factor) },
-        { keys: ['Allocation'], value: p.amount },
       ];
 
       // Month di sc_payment bisa bulan revenue atau bulan pembayaran: ikuti data yang sudah ada
@@ -2014,12 +2116,12 @@ function ServiceChargeContent({ currentUser = null }) {
       const save = async (tableName, fieldSets, sample) => {
         const column = linkColumns[tableName];
         const rows = fieldSets.map((fields) => ({ ...mapFieldsToColumns(fields, sample), [column]: masterId }));
-        const saved = await insertRows(tableName, rows);
+        const saved = await insertRows(tableName, rows, sample.length > 0 ? {} : getColumnAliases(fieldSets[0]));
         savedTargets.unshift({ tableName, column, value: masterId });
         const absent = getMissingFields(fieldSets[0], saved[0]);
         if (absent.length > 0) missing.push(`${tableName}: ${absent.join(', ')}`);
       };
-      await save(MASTER_TABLE, [masterFields], masterRows);
+      await save(MASTER_TABLE, [masterFields], masterSample);
       if (calc.prorated.length > 0) await save(PRORATE_TABLE, calc.prorated.map(prorateFieldsOf), prorateSample);
       await save(DETAIL_TABLE, calc.staff.map(paymentFieldsOf), paymentSample);
 
