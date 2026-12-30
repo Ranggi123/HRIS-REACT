@@ -2354,7 +2354,10 @@ function PayrollContent({ currentUser = null }) {
                   return (
                     <tr
                       key={toSafePrimitiveText(row?.id ?? rowMasterId ?? idx, String(idx))}
-                      onClick={() => setSelectedMasterRow(row)}
+                      onClick={() => {
+                        setFeedbackMessage('');
+                        setSelectedMasterRow(row);
+                      }}
                       className="cursor-pointer hover:bg-indigo-50/70 transition"
                     >
                       {masterColumns.map((col) => {
@@ -2482,6 +2485,16 @@ function PayrollContent({ currentUser = null }) {
                 >
                   Download CSV
                 </button>
+                {isPendingPayroll(selectedMasterRow) && (
+                  <button
+                    type="button"
+                    disabled={isLoadingDetail || isSaving}
+                    onClick={() => setApproveTarget(selectedMasterRow)}
+                    className="px-3 py-1.5 rounded-lg border border-emerald-600 bg-emerald-600 hover:bg-emerald-700 text-xs font-semibold text-white transition disabled:opacity-50"
+                  >
+                    Approve
+                  </button>
+                )}
               </div>
               <button
                 type="button"
